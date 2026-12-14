@@ -74,4 +74,14 @@ Brand assets add two Expo modules and enable one existing module's config plugin
 
 The planner's time chip uses `@react-native-community/datetimepicker` 8.4.7 (SDK 54 core has no date/time dialog and `@expo/ui` is beta). SDK 54 lists exactly 8.4.4, but its Kotlin sources call `getCurrentActivity()`, which the Kotlin 2.2.20 pinned by the navigation plugin rejects (`MaterialDatePickerModule.kt`/`MaterialTimePickerModule.kt`: "Function invocation 'getCurrentActivity()' expected"); 8.4.5 and later use `reactApplicationContext.currentActivity`. The package is therefore listed in `expo.install.exclude` so `bun run doctor` accepts the exact 8.4.7 pin; revisit when the SDK's expected version catches up. Only the imperative `DateTimePickerAndroid.open` API is used, with `timeZoneName: 'Europe/Rome'`; it shows the platform `DatePickerDialog`/`TimePickerDialog`. Its Android library depends on AndroidX `core-ktx` and `com.google.android.material:material` 1.12.0 (Material Components, Apache-2.0, a UI library with no Google Play services, location or network use). No config plugin is needed for the default dialogs, so none is added. It requires a rebuilt APK; verify the merged dependency graph and manifest stay free of `com.google.android.gms` and add no permission. The web preview uses the browser's date/time input instead.
 
-**Apri in un’altra app** calls `Linking.openURL` with a `geo:` URI. It needs no `<queries>` entry because the app never asks which handlers exist; with no map app installed the failure is reported in Italian.
+## Map renderer
+
+The native map renders into a `TextureView` (`androidView="texture"` in `MapCanvas.native.tsx`). With the default `SurfaceView`, the map area stayed black for about 0.6–1.1 s when the app returned from the background with a route on screen. That was on an Android 16 emulator with software rendering: the surface buffer is released while the activity is stopped. `TextureView` keeps the last frame. On that emulator, cold start, pan frame delivery and memory showed no measurable difference. GPU cost, battery and gesture smoothness on real hardware remain to be checked before a release.
+
+## Android map links
+
+The Android task module handles `VIEW` intents for the `geo:` scheme. Its no-history activity starts the regular launcher with a clean intent. A single bounded, in-memory link expires after 30 seconds and is consumed once. Recents returns to the current task. The sender’s extras and raw URI never enter the saved view or pass to another app.
+
+Coordinates open a pin without trusting a supplied label. A plain name or address opens local search. Editing the imported text keeps it local until the user submits it or clears the field. Regular map tile requests can reveal the area in view. Opening a link over another task requires confirmation. Active guidance discards the link.
+
+**Apri in un’altra app** uses the Android chooser with this receiver excluded. A package visibility query restricted to `VIEW` and `geo:` lets the app report a missing handler in Italian. The chooser sends the selected point and its label only to the chosen map app. No additional permission is required.
