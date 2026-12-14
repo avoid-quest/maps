@@ -43,6 +43,8 @@ const config: ExpoConfig = {
     ] } }],
     './plugins/withLocalReleaseSigning',
     './plugins/withNavigation',
+    './plugins/withAndroidDisplayChanges',
+    './plugins/withAndroidTaskState',
   ],
   web: { bundler: 'metro', name: 'avoid maps', favicon: './assets/brand/favicon.png' },
 };

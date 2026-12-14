@@ -1,34 +1,55 @@
-import type { LineString } from "geojson";
-import { useMemo } from "react";
+import type { Coordinate, Place } from "../../domain/types";
+import { disputedPin } from "../../services/branch-review";
+import { pointAsPlace } from "../../services/coordinate-query";
+import { validCoordinate } from "../../services/geo";
+import { enrichMapPlace } from "../../services/search";
+import { getNearbyStops } from "../../services/transit";
+import { stopAsPlace } from "../../services/transit-search";
+import { matchJourneyStop } from "../../services/transit-stop-matching";
+import { catalogVersion, subscribeCatalog } from "../../transit-data/stop-catalog";
+import { useMemo, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { toCoordinate, toMapCoordinate } from "../map/coordinates";
 import MapCanvas from "../map/MapCanvas";
-import { placeMarker, stopMarker, taskMarkers } from "../map/map-layers";
-import { resultFrameBounds } from "../map/map-presentation";
-import { searchMapStops } from "../search/search-rows";
+import type { MapCompass } from "../map/map-compass";
+import type { MapCoordinate, MapMarker, MapRoute, MapScreenPoint } from "../map/MapCanvas.types";
+import { matchingStop, stopLabel } from "../map/map-selection";
+import { placeMarker, resultMarkers, stopMarker, taskMarkers } from "../map/map-layers";
+import { placeResultFrame, plannerCoversPoint, resultFrameBounds } from "../map/map-presentation";
+import { searchMapStops, searchRows } from "../search/search-rows";
 import { useMapContext } from "../map/useMapModel";
 import { useNavigationContext } from "../navigation/useNavigation";
+import { sessionPlan } from "../navigation/transit-follow";
+import { boardingMarkers, transitMapGeometry, transitTarget } from "../navigation/transit-map";
 import { useGuidanceCamera } from "../navigation/useGuidanceCamera";
 import type { GuidanceViewport } from "../navigation/guidance-camera";
 import { usePlacesContext } from "../places/usePlaces";
 import { usePlannerContext } from "../planner/usePlanner";
 import { useSearchContext } from "../search/useSearch";
 import { useTransitContext } from "../transit/useTransit";
-import { boardStop, journeyStop, rootTab, selectedPlace, selectedStop } from "./task-model";
+import { savedSections } from "../transit/saved-travel-panel";
+import { boardStop, detailKey, mapEndpoint, plannerInFront, rootTab, selectedPlace, selectedStation, topTask } from "./task-model";
 import { useTaskState } from "./useTaskModel";
+import { useSheet } from "./sheet";
 import { useTheme } from "../../theme";
 
+const catalogHash = () => catalogVersion().packageHash;
+
 /** The one mounted map: task pins, planning or guidance route, and camera intent. */
-export function AppMap({ height, padding, attributionLeft, attributionTop, guidanceViewport }: {
+export function AppMap({ height, compass, covered, padding, originAbove, attributionLeft, attributionTop, guidanceViewport }: {
   height: number;
+  compass: MapCompass;
+  covered: boolean;
   /** The unobscured map between the guidance banner and the bottom strip. */
   guidanceViewport: GuidanceViewport;
   padding: { top: number; right: number; bottom: number; left: number };
+  originAbove: boolean;
   attributionLeft: number;
   attributionTop: number;
 }) {
   const theme = useTheme();
   const tasks = useTaskState();
+  const sheet = useSheet();
   const { camera, location, userPanned } = useMapContext();
   const navigation = useNavigationContext();
   const search = useSearchContext();
@@ -36,49 +57,120 @@ export function AppMap({ height, padding, attributionLeft, attributionTop, guida
   const transit = useTransitContext();
   const planner = usePlannerContext();
   const tab = rootTab(tasks);
-  const selected = selectedPlace(tasks);
-  const board = boardStop(tasks);
-  const picking = planner.task?.originStep === "picking";
+  const selection = selectedPlace(tasks);
+  const selected = selection && disputedPin(selection) ? null : selection;
+  const openedBoard = boardStop(tasks);
+  const board = transit.stop;
+  const station = selectedStation(tasks);
+  const top = topTask(tasks);
+  const picking = mapEndpoint(tasks);
+  const navigating = navigation.visible;
+  const selectable = !navigating && !planner.task && top.kind !== "settings";
   const searchPlaces = search.result.places;
-  const shownPlaces = useMemo(() => tab === "saved" ? places.saved : search.hasSearch ? searchPlaces : [], [tab, places.saved, search.hasSearch, searchPlaces]);
+  const saved = tasks.root.kind === "saved" ? savedSections(transit.savedTravel, places.saved.length, tasks.root.section).current : undefined;
+  const shownPlaces = useMemo(() => tab === "saved" ? saved === "places" ? places.saved.filter(item => !disputedPin(item)) : [] : search.hasSearch ? searchPlaces : [],
+    [tab, saved, places.saved, search.hasSearch, searchPlaces]);
   const nearbyStops = transit.nearbyStops;
   // A typed stop code or line leads the results; its stops are pinned and framed.
   const searchStops = useMemo(() => tab === "explore" && search.hasSearch
     ? searchMapStops(search.transit, searchPlaces.length) : { pinned: [], framed: [] }, [tab, search.hasSearch, search.transit, searchPlaces.length]);
-  const leadStops = searchStops.pinned;
-  const markers = useMemo(() => taskMarkers(
-    tab === "transit" ? nearbyStops.map(stopMarker) : [...leadStops.map(stopMarker), ...shownPlaces.map(placeMarker)], selected, board,
-  ), [tab, nearbyStops, leadStops, shownPlaces, selected, board]);
+  const leadStops = useMemo(() => saved === "stops"
+    ? transit.savedTravel.stops.flatMap(item => item.current ? [item.current] : [])
+    : searchStops.pinned, [saved, transit.savedTravel, searchStops.pinned]);
+  const origin = planner.task?.origin;
+  const route = planner.routes.route;
+  const catalog = useSyncExternalStore(subscribeCatalog, catalogHash, catalogHash);
+  const preview = !navigating && plannerInFront(tasks) && planner.mode === "transit" && route?.mode === "transit" ? route : null;
+  const boardings = useMemo(() => {
+    void catalog;
+    return preview ? boardingMarkers(preview, matchJourneyStop) : [];
+  }, [preview, catalog]);
+  const step = top.kind === "roadSteps" && top.index !== undefined ? planner.steps[top.index] : undefined;
+  const markers = useMemo(() => {
+    if (station) return [{ id: `rail:${station.key}`, coordinate: toMapCoordinate(station.coordinate), label: station.name, kind: "stop" } satisfies MapMarker];
+    const listed = tab === "transit" ? nearbyStops.map(stopMarker)
+      : tab === "explore" && leadStops.length ? resultMarkers(searchRows(shownPlaces, search.transit, search.term))
+        : [...leadStops.map(stopMarker), ...shownPlaces.map(placeMarker)];
+    const pins = taskMarkers(listed, selected, board, !planner.task);
+    for (const pin of pins) {
+      const label = places.pinNames?.get(pin.id);
+      if (label) pin.label = label;
+      else if (planner.task && pin.id === selected?.id && pin.id.startsWith("point:")) pin.label = "Arrivo";
+    }
+    if (origin?.ready) pins.unshift({
+      id: "route:origin", coordinate: toMapCoordinate(origin.coordinate), kind: "origin", labelAbove: originAbove,
+      label: origin.place?.category === "Fermata GTT" ? `Da ${origin.label}` : "Partenza",
+    });
+    if (step?.coordinate) pins.push({ id: "route:step", kind: "place", coordinate: toMapCoordinate(step.coordinate) });
+    pins.push(...boardings);
+    return pins;
+  }, [tab, station, nearbyStops, leadStops, shownPlaces, selected, board, origin, originAbove, planner.task, step, boardings, places.pinNames, search.transit, search.term]);
   // Submitted searches and category choices frame their settled results once (see MapCanvas).
   const frame = search.frame;
   const resultFrame = useMemo(() => {
     if (tab !== "explore" || !search.hasSearch || !frame) return undefined;
-    const coordinates = searchStops.framed.length ? searchStops.framed.map(stop => stop.coordinate) : searchPlaces.map(place => place.coordinate);
-    const ready = frame.settled && !selected && !board && coordinates.length > 0;
-    return { key: frame.key, ready, bounds: ready ? resultFrameBounds(coordinates, camera.searchCenter) : null };
-  }, [tab, search.hasSearch, frame, selected, board, searchPlaces, searchStops, camera.searchCenter]);
-  const route = planner.routes.route;
-  const routeGeometry = useMemo<LineString | null>(
-    () => route && route.geometry.length > 1 ? { type: "LineString", coordinates: route.geometry.map(toMapCoordinate) } : null,
-    [route],
-  );
+    const ready = frame.settled && !selected && !openedBoard;
+    const view = !ready ? { bounds: null } : searchStops.framed.length
+      ? { bounds: resultFrameBounds(searchStops.framed.map(stop => stop.coordinate), search.center) }
+      : placeResultFrame(searchPlaces, search.center);
+    return { key: frame.key, ready, ...view };
+  }, [tab, search.hasSearch, frame, selected, openedBoard, searchPlaces, searchStops, search.center]);
+  const routeEndpoints = useMemo(() => origin?.ready && selected
+    ? [toMapCoordinate(origin.coordinate), toMapCoordinate(selected.coordinate), ...boardings.map(pin => pin.coordinate)] : undefined, [origin, selected, boardings]);
+  const routeGeometry = useMemo<MapRoute | null>(() => {
+    if (!route) return null;
+    if (route.mode === "transit") return transitMapGeometry(route.legs);
+    return route.geometry.length > 1 ? { type: "LineString", coordinates: route.geometry.map(toMapCoordinate) } : null;
+  }, [route]);
   const navGeometry = navigation.snapshot.route?.geometry;
-  const navRoute = useMemo<LineString | null>(() => navGeometry && navGeometry.length > 1
-    ? { type: "LineString", coordinates: navGeometry.map(toMapCoordinate) } : null, [navGeometry]);
+  const activePlan = sessionPlan(navigation.snapshot, navigation.transitPlan);
+  const navMode = navigation.snapshot.mode;
+  const navRoute = useMemo<MapRoute | null>(() => {
+    if (navMode === "transit") return activePlan ? transitMapGeometry(activePlan.legs) : null;
+    return navGeometry && navGeometry.length > 1 ? { type: "LineString", coordinates: navGeometry.map(toMapCoordinate) } : null;
+  }, [navGeometry, activePlan, navMode]);
+  const target = transitTarget(navigation.snapshot, navigation.transitPlan);
   const navCenter = navigation.snapshot.location ?? navigation.snapshot.destination ?? camera.center;
-  const navigating = navigation.visible;
+  function markerLine(id: string) {
+    if (saved === "stops") return transit.savedStop(id)?.line;
+    const line = tab === "explore" ? search.transit.line : undefined;
+    return line?.stops.some(item => item.id === id) ? line.name : undefined;
+  }
+  function choosePoint(point: MapScreenPoint, coordinate: Coordinate, place?: Place) {
+    planner.choosePoint(coordinate, place, plannerCoversPoint(point, height, padding, sheet.heights.current?.half));
+  }
+  function pickPoint(at: MapCoordinate, point: MapScreenPoint) {
+    const coordinate = toCoordinate(at);
+    if (!validCoordinate(coordinate)) return;
+    if (picking) choosePoint(point, coordinate);
+    else if (selectable) places.openPlace(pointAsPlace(coordinate, "Punto scelto sulla mappa"));
+  }
+  function selectPoi(place: Place, point: MapScreenPoint) {
+    const stop = stopLabel(place) ? matchingStop(place, getNearbyStops(place.coordinate, { radiusMeters: 16 })) : null;
+    if (picking) {
+      const endpoint = stop ? stopAsPlace(stop) : place;
+      choosePoint(point, endpoint.coordinate, endpoint);
+    } else if (stop) transit.openStop(stop);
+    else places.openPlace(place.amenity?.unnamed ? place : enrichMapPlace(place));
+  }
   // Road guidance: the app-controlled first-person camera; the map never follows on its own.
   const guidance = useGuidanceCamera({ snapshot: navigation.snapshot, camera, viewport: guidanceViewport, active: navigating, transitPlan: navigation.transitPlan });
   return (
-    <View testID="map-viewport" style={{ position: "absolute", top: 0, left: 0, right: 0, height, backgroundColor: theme.map.background }}>
+    <View testID="map-viewport" collapsable={false} accessibilityElementsHidden={covered}
+      importantForAccessibility={covered ? "no-hide-descendants" : "auto"}
+      style={{ position: "absolute", top: 0, left: 0, right: 0, height, backgroundColor: theme.map.background }}>
       <MapCanvas
+        compass={compass}
         center={toMapCoordinate(navigating ? navCenter : camera.center)}
-        markers={navigating ? [] : markers}
-        selectedMarkerId={journeyStop(tasks)?.id ?? selected?.id ?? selectedStop(tasks)?.id}
-        userLocation={navigating ? !guidance && navigation.snapshot.location ? toMapCoordinate(navigation.snapshot.location) : null : location.coordinate ? toMapCoordinate(location.coordinate) : null}
+        markers={navigating ? guidance?.endpoints?.markers ?? (target ? [target] : []) : markers}
+        selectedMarkerId={navigating ? guidance?.endpoints?.selected ?? target?.id : step ? "route:step" : board?.id ?? (station ? `rail:${station.key}` : selected?.id)}
+        userLocation={navigating ? !guidance && navigation.snapshot.location ? toMapCoordinate(navigation.snapshot.location) : null : location.usableForDistances && location.coordinate ? toMapCoordinate(location.coordinate) : null}
         guidance={guidance}
         route={navigating ? navRoute : routeGeometry}
         routeFitKey={navigating ? undefined : planner.fitKey}
+        routeUnavailable={!navigating && !routeGeometry && (!!planner.routes.error || !!route)}
+        preserveRouteView={top.kind === "journeyStop" || top.kind === "roadSteps" || (planner.routes.resumed && camera.frameRevision === 0)}
+        routeEndpoints={navigating ? undefined : routeEndpoints}
         resultFrame={navigating ? undefined : resultFrame}
         // Guidance follows the live position: those camera moves are never the saved browsing view.
         onViewChanged={navigating ? undefined : (coordinate, zoom) => camera.viewSettled(toCoordinate(coordinate), zoom)}
@@ -89,25 +181,43 @@ export function AppMap({ height, padding, attributionLeft, attributionTop, guida
         coverageBounds={!navigating && tab === "explore" && search.hasSearch && !selected ? search.result.coverage.bounds : undefined}
         zoom={navigating ? 17 : camera.zoom}
         cameraRevision={camera.revision}
-        onMapPress={navigating ? undefined : coordinate => planner.chooseOrigin(toCoordinate(coordinate))}
+        selectionKey={`${navigating}:${detailKey(tasks)}:${planner.task?.session}:${picking}:${search.term}`}
+        onMapPress={!navigating && picking ? pickPoint : undefined}
+        onDropPin={!navigating && (picking || selectable) ? pickPoint : undefined}
+        onPressPlace={selectable || (!navigating && picking) ? selectPoi : undefined}
+        onGestureStart={navigating ? undefined : () => {
+          camera.touch("gesture");
+          if (location.locating) location.cancel();
+        }}
         onRegionChanged={(coordinate, zoom) => {
           // Guidance enters free at gesture start (see MapCanvas); this settles later.
           if (navigating) { if (!guidance) camera.stopFollowing(); return; }
           userPanned(toCoordinate(coordinate), zoom);
         }}
-        onPressMarker={(id) => {
+        onPressMarker={(id, point) => {
           if (navigating) return;
           if (picking) {
             const marker = markers.find((item) => item.id === id);
-            if (marker) planner.chooseOrigin(toCoordinate(marker.coordinate));
+            const stop = (tab === "transit" ? nearbyStops : leadStops).find(item => item.id === id);
+            if (marker) choosePoint(point, toCoordinate(marker.coordinate), stop ? stopAsPlace(stop, markerLine(id)) : shownPlaces.find(place => place.id === id));
             return;
           }
+          const boarding = boardings.find(pin => pin.id === id);
+          if (boarding) {
+            if (boarding.stop) transit.openJourneyStop(boarding.stop, boarding.line);
+            else sheet.revealItem("timeline", "boarding:" + boarding.legIndex);
+            return;
+          }
+          if (!selectable || selected?.id === id || board?.id === id) return;
           if (tab === "transit") {
             const next = nearbyStops.find((item) => item.id === id);
             if (next) transit.openStop(next);
           } else {
             const stop = leadStops.find((item) => item.id === id);
-            if (stop) { transit.openStop(stop); return; }
+            if (stop) {
+              transit.openStop(stop, markerLine(id));
+              return;
+            }
             const next = shownPlaces.find((item) => item.id === id);
             if (next) places.openPlace(next);
           }

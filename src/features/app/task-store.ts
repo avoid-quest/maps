@@ -10,11 +10,10 @@ export interface TaskStore {
 }
 
 /**
- * Keeps a synchronous copy of the task state alongside React's reducer. `apply`
- * enqueues the same action for React, in the same order as this copy changes, so
- * re-entrant dispatches and throwing listeners cannot make the two disagree.
+ * Reduce each event once. Queue that exact snapshot for React before notifying
+ * the controllers, including for re-entrant dispatches and throwing listeners.
  */
-export function createTaskStore(apply: (action: TaskAction) => void, initial: TaskState = initialTaskState): TaskStore {
+export function createTaskStore(apply: (next: TaskState) => void, initial: TaskState = initialTaskState): TaskStore {
   let current = initial;
   const listeners = new Set<TaskTransitionListener>();
   return {
@@ -25,7 +24,7 @@ export function createTaskStore(apply: (action: TaskAction) => void, initial: Ta
       if (next === previous) return;
       current = next;
       // Enqueue first: React renders only after this event, so listeners still precede it.
-      apply(action);
+      apply(next);
       for (const listener of listeners) listener(previous, next);
     },
     subscribe(listener) {

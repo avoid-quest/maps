@@ -1,4 +1,6 @@
 import { distinctSnap, SHEET_SNAPS, type SheetHeights, type SheetSnap } from '../../ui/sheet-snaps';
+import { boardingLabel } from '../map/map-selection';
+import { needsFullWidthName } from '../places/place-detail-model';
 import { hasTaskAboveRoot, searchRoot, selectedPlace, sheetVisible, taskReducer, topTask, type TaskState } from './task-model';
 
 export { SHEET_SNAPS, type SheetHeights, type SheetSnap };
@@ -13,32 +15,60 @@ const MIN_HEIGHT = 120;
 
 const rank = (snap: SheetSnap) => SHEET_SNAPS.indexOf(snap);
 
-/** The empty search shows only its shortcut row; every other task peeks at its title plus a row or two. */
-export function peekContentHeight(tasks: TaskState, hasSearch: boolean): number {
+export function placeNameInBody(tasks: TaskState, width: number, fontScale: number): boolean {
+  const top = topTask(tasks);
+  return top.kind === 'place' && !top.place.id.startsWith('point:') &&
+    needsFullWidthName(top.place.name, width, fontScale, sheetHeaderNavigation(tasks).back);
+}
+
+/** Leave the primary action visible when a long title moves below the
+ * header, even with hours, or an address and a separate position warning. */
+export function peekContentHeight(tasks: TaskState, hasSearch: boolean, width: number, fontScale: number): number {
+  if (placeNameInBody(tasks, width, fontScale)) return 272;
   const search = searchRoot(tasks);
   return search?.inputOpen && !hasSearch && !selectedPlace(tasks) && !hasTaskAboveRoot(tasks) ? 152 : 220;
+}
+
+/** Leave room for a direction as well as a departure time. The stop
+ * code, actions and service status can each wrap at large font sizes.
+ * Size once, before the schedule or live data arrive, keeping a strip
+ * of map for the platform marker and location controls. */
+export function stopBoardHeight(availableHeight: number, fontScale: number) {
+  const minimum = 320 + Math.round(160 * Math.min(1, Math.max(0, fontScale - 1)));
+  return Math.min(minimum, Math.max(0, availableHeight - 124));
 }
 
 /**
  * Fixed heights per task and window, so asynchronous content never moves the sheet. A smaller window
  * (keyboard, split screen) shrinks the upper snaps first and never inverts their order.
  */
-export function sheetHeights({ availableHeight, fontScale, peekContent }: { availableHeight: number; fontScale: number; peekContent: number }): SheetHeights {
+export function sheetHeights({ availableHeight, fontScale, peekContent, searchBar = true, minimumHalf = 0, peekHeight }: {
+  availableHeight: number; fontScale: number; peekContent: number; searchBar?: boolean; minimumHalf?: number; peekHeight?: number;
+}): SheetHeights {
   // Whole dp: the library unlocks content scrolling only when the sheet position equals its top
   // detent exactly (a float comparison); integer snaps keep that comparison exact.
-  const full = Math.max(MIN_HEIGHT, Math.floor(availableHeight - SHEET_TOP_RESERVE));
-  const peek = Math.min(full, Math.max(MIN_HEIGHT, Math.round(peekContent * Math.min(Math.max(fontScale, 1), 1.5))));
-  const half = Math.min(full, Math.max(peek, Math.round(availableHeight * 0.5)));
+  const full = Math.max(MIN_HEIGHT, Math.floor(availableHeight - (searchBar ? SHEET_TOP_RESERVE : 16)));
+  // Keep the number of native detents constant. Gorhom reads the new index before
+  // Reanimated publishes the new detents when Android closes the keyboard.
+  const gap = Math.min(44, Math.max(1, Math.floor((full - MIN_HEIGHT) / 2)));
+  const peek = Math.min(full - gap * 2, Math.max(MIN_HEIGHT, peekHeight ?? Math.round(peekContent * Math.min(Math.max(fontScale, 1), 1.5))));
+  const half = Math.min(full - gap, Math.max(peek + gap, minimumHalf, Math.round(availableHeight * 0.5)));
   return { peek, half, full };
 }
 
 /** Where a task opens: content-first tasks (results, stops, routes) share the screen; a place peeks. */
-export function defaultSnap(tasks: TaskState, hasSearch: boolean): SheetSnap {
+export function defaultSnap(tasks: TaskState): SheetSnap {
   const top = topTask(tasks);
   switch (top.kind) {
-    case 'settings': return 'full';
-    case 'place': return 'peek';
-    case 'search': return hasSearch ? 'half' : 'peek';
+    case 'settings':
+    // The operator disclosure or first trains should be reachable in the
+    // initial viewport. The map can still be uncovered with one tap.
+    case 'station': return 'full';
+    case 'roadSteps': return top.index === undefined ? 'full' : 'peek';
+    case 'place': return boardingLabel(top.place) ? 'half' : 'peek';
+    // Shortcut chips wrap to three rows on most phones. Keep them within
+    // reach on Android Back and when the user has a hardware keyboard.
+    case 'search': return 'half';
     case 'browse': return 'peek';
     // Searching for an endpoint needs room for results above the keyboard.
     case 'planner': return top.editing ? 'full' : 'half';

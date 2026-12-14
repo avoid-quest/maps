@@ -1,4 +1,4 @@
-import { Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, useWindowDimensions, View } from "react-native";
 import { useThemeColors } from "../theme/ThemeProvider";
 import { chipColors, segmentColors } from "./control-styles";
 import { Icon, type IconName } from "./Icon";
@@ -35,6 +35,9 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
   options: readonly SegmentOption<T>[]; value: T; onChange: (value: T) => void; accessibilityLabel: string; disabled?: boolean;
 }) {
   const colors = useThemeColors();
+  const { width, fontScale } = useWindowDimensions();
+  // Let “Sistema” and “Fermate” use the room next to shorter labels.
+  const compact = !options.some(option => option.icon) && (width >= 850 ? 434 : width) < 64 + options.length * 55 * fontScale;
   return (
     <View accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} style={{ backgroundColor: colors.surfaceMuted }} className="flex-row rounded-full p-1">
       {options.map(option => {
@@ -49,10 +52,10 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
             disabled={disabled}
             onPress={() => onChange(option.value)}
             style={{ backgroundColor: tone.backgroundColor, borderColor: tone.borderColor, borderWidth: StyleSheet.hairlineWidth, opacity: disabled ? 0.4 : 1 }}
-            className="min-h-12 flex-1 items-center justify-center gap-0.5 rounded-full px-1"
+            className={`min-h-12 items-center justify-center gap-0.5 rounded-full px-1 ${compact ? "min-w-12 grow" : "flex-1"}`}
           >
             {option.icon ? <Icon name={option.icon} size={20} color={tone.foreground} /> : null}
-            <Text numberOfLines={1} style={{ color: tone.foreground }} className={`text-sm ${selected ? "font-semibold" : "font-medium"}`}>{option.label}</Text>
+            <Text numberOfLines={1} style={{ color: tone.foreground }} className={`${compact ? "text-xs" : "text-sm"} ${selected ? "font-semibold" : "font-medium"}`}>{option.label}</Text>
           </Pressable>
         );
       })}

@@ -24,18 +24,18 @@ const lookup = createLocationLookup(async request => {
     const [hasCoarse, hasFine] = await Promise.all([PermissionsAndroid.check(coarse), PermissionsAndroid.check(fine)]);
     if (hasCoarse || hasFine) {
       diagnostics.record({ type: 'location', state: hasFine ? 'precise' : 'approximate' });
-      return true;
+      return hasFine ? true : 'approximate';
     }
     if (!request) return false;
     const results = await PermissionsAndroid.requestMultiple([coarse, fine]);
     const precise = results[fine] === PermissionsAndroid.RESULTS.GRANTED;
     const authorized = precise || results[coarse] === PermissionsAndroid.RESULTS.GRANTED;
     if (authorized) diagnostics.record({ type: 'location', state: precise ? 'precise' : 'approximate' });
-    return authorized;
+    return precise ? true : authorized ? 'approximate' : false;
   }
   // The MapLibre iOS API cannot check permission without potentially prompting.
   return request && await LocationManager.requestPermissions();
-}, async () => {
+}, async options => {
   diagnostics.record({ type: 'location', state: 'requested' });
   try {
     const unavailable = providerLocationError(await readProviderStatus(), false);
@@ -44,7 +44,7 @@ const lookup = createLocationLookup(async request => {
       const subscription = AppState.addEventListener('change', state => { if (state !== 'active') inactive(); });
       if (AppState.currentState === 'background' || AppState.currentState === 'inactive') inactive();
       return () => subscription.remove();
-    });
+    }, options);
     diagnostics.record({ type: 'location', state: 'fix' });
     return position;
   } catch (error) {
@@ -55,6 +55,7 @@ const lookup = createLocationLookup(async request => {
 });
 
 export const getAuthorizedLocation = lookup.getAuthorizedLocation;
+export const locationAuthorized = lookup.isAuthorized;
 export async function getCurrentLocation() {
   try { return await lookup.getCurrentLocation(); }
   catch (error) {

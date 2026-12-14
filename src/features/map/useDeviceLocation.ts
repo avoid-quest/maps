@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Coordinate } from '../../domain/types';
-import { getAuthorizedLocation, getCurrentLocation } from '../../platform/location';
+import { getAuthorizedLocation, getCurrentLocation, locationAuthorized } from '../../platform/location';
 import type { TaskModel } from '../app/useTaskModel';
-import { toCoordinate } from './coordinates';
+import { browsingFix, isCurrentFix, locationZoom, usableForDistances, type BrowsingFix } from './browsing-fix';
+import { DISTANCE_FIX_MAX_AGE_MS } from './distance-reference';
 import { createLocationRequests, type LocationOutcome } from './location-requests';
 import type { MapCamera } from './useMapCamera';
 
@@ -10,8 +11,14 @@ export type { LocationOutcome };
 export interface DeviceLocation {
   /** The last browsing fix; never a navigation-quality position. */
   coordinate: Coordinate | null;
-  /** When `coordinate` was received (device clock), for freshness decisions such as distances. */
+  /** Source timestamp, including the age of a cached sample. */
   fixedAt: number | null;
+  accuracy: number | null;
+  usableForDistances: boolean;
+  /** Android already granted precise location: a planner may request a fresh origin without asking. */
+  authorized: boolean;
+  /** Reads the current precise grant without prompting. */
+  checkAuthorized(): Promise<boolean>;
   locating: boolean;
   message: string;
   setMessage(message: string): void;
@@ -24,7 +31,7 @@ export interface DeviceLocation {
    */
   acquire(options?: { recenter?: boolean }): Promise<LocationOutcome | null>;
   /** Adopts a position accepted elsewhere, such as the last guidance position. */
-  accept(coordinate: Coordinate): void;
+  accept(fix: BrowsingFix): void;
 }
 
 /**
@@ -34,40 +41,51 @@ export interface DeviceLocation {
 export function useDeviceLocation({ tasks, camera, appActive, navigationVisible }: {
   tasks: TaskModel; camera: MapCamera; appActive: boolean; navigationVisible: boolean;
 }): DeviceLocation {
-  const [fix, setFix] = useState<{ coordinate: Coordinate; at: number } | null>(null);
+  const [fix, setFix] = useState<BrowsingFix | null>(null);
   const [locating, setLocating] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
   const [message, setMessage] = useState('');
   const { dispatch } = tasks;
   const { adoptInitialFix, centerOnFix } = camera;
-  const record = useCallback((coordinate: Coordinate | null) => setFix(coordinate ? { coordinate, at: Date.now() } : null), []);
+  const record = useCallback((sample: BrowsingFix | null) => setFix(previous =>
+    previous && sample && isCurrentFix(previous, Date.now()) && previous.fixedAt > sample.fixedAt ? previous : sample), []);
+  // Expire the browsing marker even if the user leaves the map untouched in the foreground.
+  useEffect(() => {
+    if (!fix) return;
+    const timer = setTimeout(() => setFix(current => current === fix ? null : current),
+      Math.max(0, fix.fixedAt + DISTANCE_FIX_MAX_AGE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [fix]);
   const latest = useRef({ record, centerOnFix, adoptInitialFix, dispatch });
   useLayoutEffect(() => { latest.current = { record, centerOnFix, adoptInitialFix, dispatch }; });
   const [requests] = useState(() => createLocationRequests({
-    locate: async () => toCoordinate((await getCurrentLocation()).coordinate),
+    locate: async () => browsingFix(await getCurrentLocation()),
     now: Date.now,
-    record: coordinate => latest.current.record(coordinate),
-    center: coordinate => latest.current.centerOnFix(coordinate),
-    adopt: coordinate => latest.current.adoptInitialFix(coordinate),
+    record: sample => latest.current.record(sample),
+    center: sample => latest.current.centerOnFix(sample.coordinate, locationZoom(sample)),
+    adopt: sample => latest.current.adoptInitialFix(sample.coordinate, locationZoom(sample)),
     setLocating,
     cancelled: () => latest.current.dispatch({ type: 'locationRequestCancelled' }),
   }));
-  const { suspend, cancel, acquire } = requests;
+  const { suspend, acquire } = requests;
+  // A chosen alternative supersedes both the pending fix and its recovery advice.
+  const cancel = useCallback(() => { setMessage(''); requests.cancel(); }, [requests]);
 
   useEffect(() => {
     if (!appActive) { suspend(); record(null); return; }
     if (navigationVisible) return;
     let active = true;
+    void locationAuthorized().then(granted => { if (active) setAuthorized(granted); }, () => undefined);
     const id = requests.current();
     setLocating(true);
     void getAuthorizedLocation().then(position => {
+      if (!active) return;
       // Only this check's own outcome may end the intent; a newer Locate is not cancelled by it.
       if (!position) { requests.foregroundFailed(id); return; }
-      if (!active) return;
-      setMessage('');
-      requests.foregroundFix(toCoordinate(position.coordinate), id);
+      if (id === requests.current()) setMessage('');
+      requests.foregroundFix(browsingFix(position), id);
     }).catch(error => {
       if (active && id === requests.current()) {
-        record(null);
         setMessage(error instanceof Error ? error.message : 'Posizione non disponibile. Riprova dal pulsante posizione.');
         requests.foregroundFailed(id, error);
       }
@@ -77,5 +95,8 @@ export function useDeviceLocation({ tasks, camera, appActive, navigationVisible 
     return () => { active = false; };
   }, [appActive, navigationVisible, suspend, record, requests]);
 
-  return { coordinate: fix?.coordinate ?? null, fixedAt: fix?.at ?? null, locating, message, setMessage, cancel, acquire, accept: record };
+  const now = Date.now();
+  const current = appActive && isCurrentFix(fix, now) ? fix : null;
+  return { coordinate: current?.coordinate ?? null, fixedAt: current?.fixedAt ?? null, accuracy: current?.accuracy ?? null,
+    usableForDistances: usableForDistances(current, now), authorized, checkAuthorized: locationAuthorized, locating, message, setMessage, cancel, acquire, accept: record };
 }

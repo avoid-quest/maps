@@ -1,0 +1,10 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": [
+      "quest.avoid.maps.task.AvoidTaskModule",
+      "quest.avoid.maps.task.GeoLinksModule",
+      "quest.avoid.maps.task.SheetViewportModule"
+    ]
+  }
+}

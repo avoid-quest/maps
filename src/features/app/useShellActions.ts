@@ -5,12 +5,13 @@ import type { MapCamera } from '../map/useMapCamera';
 import type { Search } from '../search/useSearch';
 import { createFeatureContext } from './feature-context';
 import type { SheetState } from './sheet';
-import { hasTaskAboveRoot, topTask, type RootTab } from './task-model';
+import { hasTaskAboveRoot, searchParent, topTask, type RootTab, type SavedSection } from './task-model';
 import type { TaskModel } from './useTaskModel';
 
 export interface ShellActions {
   /** Starts a root task from the map, closing everything else. */
   openTab(tab: RootTab): void;
+  showSaved(section: SavedSection): void;
   /** Returns to the unselected map. */
   closeTask(): void;
   /** The sheet's back arrow. */
@@ -37,17 +38,22 @@ export function useShellController({ tasks, camera, location, sheet, search }: {
   }, [openTab, search.inputRef]);
   const closeTopTask = useCallback(() => {
     const state = getState();
-    if (!hasTaskAboveRoot(state)) { closeTask(); return; }
+    if (!hasTaskAboveRoot(state)) {
+      if (!searchParent(state)) { closeTask(); return; }
+      Keyboard.dismiss();
+      search.inputRef.current?.blur();
+    }
     const top = topTask(state);
     // Closing the endpoint editor keeps the planner and any pending origin fix.
     if (top.kind === 'planner' && !top.editing) location.cancel();
     dispatch({ type: 'closeTopTask' });
-  }, [getState, closeTask, location, dispatch]);
+  }, [getState, closeTask, location, dispatch, search.inputRef]);
   const toggleSettings = useCallback(() => {
     Keyboard.dismiss();
     dispatch({ type: 'toggleSettings' });
   }, [dispatch]);
-  return { openTab, closeTask, closeTopTask, toggleSettings };
+  const showSaved = useCallback((section: SavedSection) => dispatch({ type: 'savedSection', section }), [dispatch]);
+  return { openTab, showSaved, closeTask, closeTopTask, toggleSettings };
 }
 
 export const [ShellActionsProvider, useShellActions] = createFeatureContext<ShellActions>('ShellActions');

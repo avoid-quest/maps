@@ -26,7 +26,7 @@ export function useAndroidBack(dependencies: {
         { text: 'Interrompi', style: 'destructive', onPress: stop },
       ], { cancelable: true }))) return true;
       const state = tasks.getState();
-      const resting = defaultSnap(state, search.hasSearch);
+      const resting = defaultSnap(state);
       const step = sheetBackStep(state, resolveSnap(sheet.requested, resting), resting, sheet.heights.current);
       if (step === 'collapse') { sheet.collapse(); return true; }
       if (step === 'exit') return false;

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { recentPlaces } from '../../services/recent-places';
 import { savedTravel } from '../../services/saved-travel';
 import { searchPreferences } from '../../services/search-preferences';
 import { transitousConsent } from '../../services/transitous-consent';
@@ -13,11 +14,12 @@ import { SearchProvider, useSearch } from '../search/useSearch';
 import { TransitProvider, useTransit } from '../transit/useTransit';
 import { FeedbackProvider, useAppFeedback } from './feedback';
 import { SheetProvider, useSheetState } from './sheet';
-import { detailKey } from './task-model';
 import { useAndroidBack } from './useAndroidBack';
 import { useAppActive } from './useAppActive';
+import { useGeoLinks } from './useGeoLinks';
 import { ShellActionsProvider, useShellController } from './useShellActions';
 import { TaskStateProvider, useTaskModel } from './useTaskModel';
+import { useRestoredTask, useTaskRecovery } from './useTaskRecovery';
 
 /**
  * Composes the feature hooks in dependency order and exposes each through its own
@@ -27,21 +29,26 @@ export function AppProviders({ children }: { children: ReactNode }) {
   const suspendActiveWork = useRef(() => {});
   const appActive = useAppActive(active => { if (!active) suspendActiveWork.current(); });
   const navigation = useNavigation(appActive);
-  const tasks = useTaskModel();
-  const sheet = useSheetState(detailKey(tasks.state));
-  const feedback = useAppFeedback();
-  const camera = useMapCamera();
+  const initial = useRestoredTask();
+  const tasks = useTaskModel(initial?.state);
+  const feedback = useAppFeedback(tasks);
+  const camera = useMapCamera(initial?.view);
+  const sheet = useSheetState(tasks, camera, initial?.pages);
   const location = useDeviceLocation({ tasks, camera, appActive, navigationVisible: navigation.visible });
   const map = useMapModel({ tasks, camera, location });
-  const places = usePlaces({ tasks, camera, location, sheet, feedback });
-  const search = useSearch({ tasks, camera, location, sheet, appActive, navigationVisible: navigation.visible });
-  const transit = useTransit({ tasks, camera, location, sheet, appActive, navigation });
-  const planner = usePlanner({ tasks, camera, location, places, navigation, sheet, appActive, suspendBoard: transit.suspend });
+  const places = usePlaces({ tasks, camera, location, feedback });
+  const search = useSearch({ tasks, camera, location, sheet, saved: places.saved, pinNames: places.pinNames,
+    initialQuery: initial?.query, appActive, navigationVisible: navigation.visible });
+  const transit = useTransit({ tasks, camera, location, appActive, navigation, initial });
+  const planner = usePlanner({ tasks, camera, location, navigation, sheet, appActive, suspendBoard: transit.suspend, initial });
   const shell = useShellController({ tasks, camera, location, sheet, search });
-  suspendActiveWork.current = () => { planner.suspend(); transit.suspend(); };
+  const stage = useTaskRecovery({ tasks, camera, sheet, search, planner, transit, navigating: navigation.visible });
+  suspendActiveWork.current = () => { stage.current(); search.suspend(); planner.suspend(); transit.suspend(); };
   useAndroidBack({ tasks, navigation, sheet, search, location });
+  useGeoLinks({ appActive, tasks, navigation, search, places });
   useEffect(() => {
     void searchPreferences.initialize(AsyncStorage);
+    void recentPlaces.initialize(AsyncStorage);
     void savedTravel.initialize(AsyncStorage);
     void transitousConsent.initialize(AsyncStorage);
   }, []);
