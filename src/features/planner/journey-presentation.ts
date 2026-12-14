@@ -1,4 +1,5 @@
-import type { RouteLeg, TransitTime, TravelMode } from '../../domain/types';
+import type { Coordinate, RouteLeg, TransitTime, TravelMode } from '../../domain/types';
+import { distanceMeters, validCoordinate } from '../../services/geo';
 import { resolveTransitTime, romeDateTime } from '../../services/transit-time';
 
 export const journeyTime = (value?: number) => value == null ? 'Orario non disponibile' :
@@ -13,6 +14,15 @@ export function journeyDuration(seconds: number): string {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 export const journeyDistance = (meters: number) => meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1).replace('.', ',')} km`;
+
+/** Endpoints remain useful when no provider route is available. The distance
+ * between them says nothing about road access or a safe walking path. */
+export function directDistanceLabel(from: Coordinate, to: Coordinate): string | undefined {
+  if (!validCoordinate(from) || !validCoordinate(to)) return;
+  const meters = distanceMeters(from, to);
+  return meters >= 1 ? `${journeyDistance(meters)} in linea d’aria` : undefined;
+}
+
 export function nextRomeDate(days: number, now = new Date()): string {
   const date = romeDateTime(now).date;
   return new Date(new Date(`${date}T12:00:00Z`).getTime() + days * 86_400_000).toISOString().slice(0, 10);

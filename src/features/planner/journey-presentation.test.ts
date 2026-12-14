@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RouteLeg } from '../../domain/types';
-import { createTransitTimeDraft, draftTransitTime, journeyDuration, journeyTime, journeyTimingLabel, nextRomeDate, savedJourneyTimeLabel, transitTimeDraftReducer, waitBefore } from './journey-presentation';
+import { createTransitTimeDraft, directDistanceLabel, draftTransitTime, journeyDuration, journeyTime, journeyTimingLabel, nextRomeDate, savedJourneyTimeLabel, transitTimeDraftReducer, waitBefore } from './journey-presentation';
+
+test('a failed plan only reports the direct distance between the chosen pins, without a travel time', () => {
+  const origin = { latitude: 45.07, longitude: 7.69 };
+  assert.equal(directDistanceLabel(origin, { ...origin, latitude: 45.073 }), '334 m in linea d’aria');
+  assert.equal(directDistanceLabel({ ...origin, latitude: 45.11 }, origin), '4,4 km in linea d’aria');
+  assert.equal(directDistanceLabel(origin, origin), undefined);
+  assert.equal(directDistanceLabel(origin, { ...origin, latitude: NaN }), undefined);
+});
 
 const leg: RouteLeg = {
   id: 'test', mode: 'bus', from: 'A', to: 'B', durationSeconds: 600, distanceMeters: 1000,

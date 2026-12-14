@@ -60,6 +60,14 @@ export function pickerValue(value: TransitTime, now = new Date()): Date {
   if (value.kind === 'now') return now;
   return romeInstant(value.date, value.time);
 }
+/** The Android time dialog returns a timestamp. On a spring transition
+ * Calendar silently converts a chosen 02:30 to 03:30. Give a time-only
+ * dialog a fixed winter date so every chosen minute reaches validation
+ * unchanged. withCivilChange applies it to the real journey date. */
+export function androidPickerValue(mode: 'date' | 'time', value: Date) {
+  return mode === 'time' ? romeInstant('2000-01-15', pickedCivil(value).time) : value;
+}
+
 /** What a native picker returned, read as a Rome civil date and minute. */
 export function pickedCivil(picked: Date): { date: string; time: string } {
   const local = romeDateTime(picked);

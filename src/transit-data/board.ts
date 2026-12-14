@@ -1,12 +1,14 @@
 import type { TransitRealtimeState, TransitTimeBasis } from '../domain/types';
-import { GTT_ATTRIBUTION, GTT_URL, LABELS, LIVE_MAX_AGE_MS, modeForRouteType, type BoardNotice, type GttBoardRow, type GttRealtimeDetail, type RealtimeSummary, type StopBoard } from './board-model';
+import { GTT_ATTRIBUTION, GTT_URL, headlineAt, LABELS, LIVE_MAX_AGE_MS, modeForRouteType, shownUntil, type BoardNotice, type GttBoardRow, type GttRealtimeDetail, type RealtimeSummary, type StopBoard } from './board-model';
 import { joinFeed, type FeedJoin } from './identity-join';
 import { frequencyInstances, predictEvent, updateForEvent, type Prediction, type RealtimeSnapshot } from './realtime';
 import type { TimetableReader } from './reader';
 import { confirmedAt, scheduleNotices, type RefreshState } from './refresh-policy';
 import { DEFAULT_WINDOW, eventsForTrips, scheduledEvents, scheduledSeconds, type BoardWindow, type ScheduledEvent } from './scheduled-board';
+import { stopCoverageNotice } from './stop-coverage';
 
 export const BOARD_LIMIT = 40;
+export const NEXT_SERVICE_HORIZON_MS = 18 * 3_600_000;
 export const SOURCES_URL = 'https://www.gtt.to.it/gtt_gtfs_license.html';
 
 export interface RealtimeInput {
@@ -47,7 +49,7 @@ function toRow(event: ScheduledEvent, prediction: Prediction, context: {
   const neutral = detail === 'fresh' && prediction.updatedAt === undefined ? NEUTRAL.unverifiable : NEUTRAL[detail];
   const note = detail === 'not-provided' ? LABELS.metroScheduledOnly
     : detail === 'before-first-update' ? 'Il mezzo potrebbe essere già transitato: previsioni disponibili solo per le fermate successive.'
-    : event.extended ? 'Corsa fuori dal calendario installato: orari del pacchetto, abbinati alla corsa in tempo reale GTT per linea, direzione, percorso e partenza.' : undefined;
+    : event.extended ? 'Corsa fuori dal calendario installato. Orari del pacchetto abbinati ai dati GTT per linea, direzione, percorso e partenza.' : undefined;
   return {
     // Headway rows and realtime-named instances of the same frequency must not share a key.
     id: `gtt:${event.trip.tripId}:${event.serviceDate}:${event.position}:${event.start}${event.frequency ? ':headway' : event.inexact ? ':instance' : ''}`,
@@ -88,7 +90,7 @@ function toRow(event: ScheduledEvent, prediction: Prediction, context: {
  * rows joined by exact trip_id and service date. Unmatched feed counts stay out of the rows.
  */
 export async function composeBoard(reader: TimetableReader, stopId: string, now: number, options: {
-  refresh: RefreshState; updatesConfigured?: boolean; realtime?: RealtimeInput; window?: BoardWindow; limit?: number; nextRefreshAt?: number;
+  refresh: RefreshState; updatesConfigured?: boolean; realtime?: RealtimeInput; window?: BoardWindow; limit?: number; nextRefreshAt?: number; line?: string;
 }): Promise<StopBoard> {
   const { meta } = reader;
   const manifest = meta.manifest;
@@ -114,6 +116,8 @@ export async function composeBoard(reader: TimetableReader, stopId: string, now:
   const extended = joinable && join?.extensions.length ? await eventsForTrips(reader, stopId, join.extensions, now, options.window ?? DEFAULT_WINDOW) : [];
   for (const scheduledEvent of [...scheduled.events, ...extended]) {
     const route = routes.get(scheduledEvent.trip.routeId);
+    const line = route?.shortName || scheduledEvent.trip.routeId;
+    if (options.line && line !== options.line) continue;
     const mode = modeForRouteType(route?.routeType);
     // Inexact frequency service: the headway row stays; realtime may name concrete instances.
     const instances = scheduledEvent.frequency && joinable && snapshot ? frequencyInstances(snapshot, scheduledEvent) : [];
@@ -131,19 +135,43 @@ export async function composeBoard(reader: TimetableReader, stopId: string, now:
       // Scheduled after the horizon: only an early prediction brings it onto the board.
       if (event.beyondHorizon && !((prediction.predictedAt ?? Infinity) <= now + (options.window ?? DEFAULT_WINDOW).horizonMs)) continue;
       const row = toRow(event, prediction, {
-        stop, line: route?.shortName || event.trip.routeId, mode, operator: route ? agencies.get(route.agencyId) : undefined,
+        stop, line, mode, operator: route ? agencies.get(route.agencyId) : undefined,
         feedVersion: meta.feedVersion, retrievedAt, scheduleUpdatedAt, joinedBy: joined?.via,
       });
       const template = event.origin + (event.start + event.vector.departures[event.position]!) * 1000;
-      const sortAt = row.predictedAt ?? row.providerTimeAt ?? row.scheduledAt ?? (event.frequency ? Math.max(now, event.frequency.from) : template);
-      // A vehicle whose scheduled (or predicted) time has passed is not shown as upcoming.
-      if (sortAt < now - 60_000) continue;
+      // Order by the time the row leads with: an old estimate gives way to the timetable.
+      const sortAt = headlineAt(row, now) ?? row.providerTimeAt ?? (event.frequency ? Math.max(now, event.frequency.from) : template);
+      // A timetable departure leaves the board as its time passes. An estimate keeps its
+      // vehicle for a short grace: it is due, often still arriving, not gone.
+      if ((shownUntil(row, now) ?? sortAt) < now) continue;
       rows.push({ ...row, sortAt });
     }
   }
-  rows.sort((a, b) => a.sortAt - b.sortAt || (a.line ?? '').localeCompare(b.line ?? ''));
+  // Keep the next two departures of a sparse line visible as the first one enters
+  // the three-hour window. An unfiltered board only needs the overnight fallback.
+  if (!options.window && scheduled.coverage === 'covered') {
+    let needed = Math.min(options.line ? 2 : 1, options.limit ?? BOARD_LIMIT);
+    for (const row of rows) {
+      if (row.realtimeState === 'cancelled' || row.gtt.report || row.gtt.realtime === 'before-first-update') continue;
+      // A vehicle due now is about to leave; it does not stand in for the next departure.
+      if (row.sortAt < now) continue;
+      if (--needed <= 0) break;
+    }
+    if (needed > 0) return composeBoard(reader, stopId, now, {
+      ...options, window: { ...DEFAULT_WINDOW, horizonMs: NEXT_SERVICE_HORIZON_MS },
+      realtime: realtime && join ? { ...realtime, join } : realtime,
+    });
+  }
+  // The package and SQLite can enumerate same-line departures in a different order.
+  // Resolve ties before clipping so refreshing cannot swap a row at the cutoff.
+  rows.sort((a, b) => a.sortAt - b.sortAt
+    || (a.line ?? '').localeCompare(b.line ?? '')
+    || (a.headsign ?? '').localeCompare(b.headsign ?? '')
+    || a.id.localeCompare(b.id));
 
   const notices: BoardNotice[] = scheduleNotices(meta, options.refresh, now, { updatesConfigured: options.updatesConfigured });
+  const warning = scheduled.coverage === 'covered' ? await stopCoverageNotice(reader, stopId, options.line, now) : undefined;
+  if (warning) notices.unshift(warning.notice);
   if (summary.state === 'unmatched') notices.push({ code: 'realtime-unmatched', text: LABELS.unmatched, action: 'update-schedules' });
   else if (summary.state === 'unavailable') notices.push({ code: 'realtime-unavailable', text: `Tempo reale GTT non disponibile: mostrati gli orari programmati.${realtime?.error ? ` ${realtime.error}` : ''}` });
   else if (summary.state === 'ok' && (summary.feedUpdatedAt === undefined || now - summary.feedUpdatedAt > LIVE_MAX_AGE_MS)) notices.push({ code: 'realtime-feed-stale', text: 'Il feed tempo reale GTT non è aggiornato: le previsioni sono mostrate con la loro età.' });
@@ -158,7 +186,7 @@ export async function composeBoard(reader: TimetableReader, stopId: string, now:
     generatedAt: now,
     schedule: {
       packageHash: meta.packageHash, feedVersion: meta.feedVersion, validFrom: meta.validFrom, validTo: meta.validTo,
-      packageSource: meta.source, coverage: scheduled.coverage,
+      packageSource: meta.source, coverage: warning?.coverage ?? scheduled.coverage,
       ...(scheduleUpdatedAt !== undefined ? { sourceUpdatedAt: scheduleUpdatedAt } : {}),
       ...(confirmed ? { upstreamCheckedAt: confirmed } : {}),
       ...(parseTime(manifest.built_at) !== undefined ? { builtAt: parseTime(manifest.built_at) } : {}),

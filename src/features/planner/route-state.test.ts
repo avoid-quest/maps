@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RoutePlan } from '../../domain/types';
-import { emptyRouteState, routeQueryKey, routeReducer, selectedRoute, visibleRouteState } from './route-state';
+import { emptyRouteState, routePreview, routeQueryKey, routeReducer, savedRoadPreview, selectedRoute, visibleRouteState } from './route-state';
+
+test('a provider snapping both pins to the same access point offers a correction instead of a zero-length plan', () => {
+  const snapped = { ...plan('snapped'), mode: 'walk' as const, distanceMeters: 0 };
+  for (const distanceMeters of [0, 0.2, 1, 200]) {
+    const saved = routeReducer(emptyRouteState, { type: 'restore', queryKey: 'q', request: 1, plan: { ...snapped, distanceMeters } });
+    const preview = routePreview(saved);
+    assert.equal(preview.changeEndpoint, distanceMeters < 0.5);
+    assert.equal(preview.route === null, distanceMeters < 0.5);
+  }
+  assert.match(routePreview({ ...emptyRouteState, plans: [snapped], selectedId: snapped.id }).error, /Sposta/);
+});
 
 function plan(id: string, fetchedAt = 1000): RoutePlan {
   return {
@@ -119,36 +130,36 @@ test('failed explicit refresh keeps a restored copy; successful refresh changes 
 
 test('restored view identity survives refresh success before delayed deletion, then rejects late results after dismissal', () => {
   let state = routeReducer(emptyRouteState, { type: 'restore', queryKey: 'A', request: 10, plan: plan('saved', 500) });
-  const restoredViewId = state.restoredViewId;
-  assert.equal(restoredViewId, 10);
+  const savedSourceKey = state.savedSourceKey;
+  assert.equal(savedSourceKey, 'A:saved');
   state = routeReducer(state, { type: 'start', queryKey: 'A', request: 11 });
   // Deletion is pending while this same-query refresh completes successfully.
   state = routeReducer(state, { type: 'success', queryKey: 'A', request: 11, plans: [plan('fresh', 900)] });
   assert.equal(state.saved, true);
   assert.equal(state.retainedSelection?.id, 'saved');
-  assert.equal(state.restoredViewId, restoredViewId);
+  assert.equal(state.savedSourceKey, savedSourceKey);
   // A successful removal can still identify and dismiss this restored view.
   state = routeReducer(state, { type: 'reset' });
-  assert.equal(state.restoredViewId, null);
+  assert.equal(state.savedSourceKey, null);
   assert.equal(routeReducer(state, { type: 'success', queryKey: 'A', request: 11, plans: [plan('late')] }), state);
   state = routeReducer(state, { type: 'restore', queryKey: 'A', request: 12, plan: plan('reopened', 600) });
-  assert.equal(state.restoredViewId, 12);
+  assert.equal(state.savedSourceKey, 'A:reopened');
   assert.equal(routeReducer(state, { type: 'success', queryKey: 'A', request: 11, plans: [plan('late')] }), state);
 });
 
 test('leaving a restored view before delayed deletion cannot dismiss an unrelated new route', () => {
   let state = routeReducer(emptyRouteState, { type: 'restore', queryKey: 'A', request: 1, plan: plan('saved') });
   state = routeReducer(state, { type: 'start', queryKey: 'A', request: 2 });
-  assert.equal(visibleRouteState(state, 'B').restoredViewId, null);
+  assert.equal(visibleRouteState(state, 'B').savedSourceKey, null);
   state = routeReducer(state, { type: 'start', queryKey: 'B', request: 3 });
-  assert.equal(state.restoredViewId, null);
+  assert.equal(state.savedSourceKey, null);
   state = routeReducer(state, { type: 'success', queryKey: 'B', request: 3, plans: [plan('unrelated')] });
-  assert.equal(state.restoredViewId, null);
+  assert.equal(state.savedSourceKey, null);
   assert.equal(state.selectedId, 'unrelated');
   assert.equal(routeReducer(state, { type: 'success', queryKey: 'A', request: 2, plans: [plan('obsolete')] }), state);
   state = routeReducer(state, { type: 'reset' });
   state = routeReducer(state, { type: 'start', queryKey: 'A', request: 4 });
-  assert.equal(state.restoredViewId, null, 'a new ordinary route to the same endpoints is not a restored view');
+  assert.equal(state.savedSourceKey, null, 'a new ordinary route to the same endpoints is not a restored view');
 });
 
 
@@ -180,4 +191,65 @@ test('activity suspension settles loading without hiding matching data or accept
   assert.equal(selectedRoute(visibleRouteState(state, 'A')), original);
   state = routeReducer(state, { type: 'start', queryKey: 'A', request: 3 });
   assert.equal(routeReducer(state, { type: 'settled', queryKey: 'A', request: 2 }), state);
+});
+
+test('automatic refresh replaces an expired default while protecting an explicitly chosen first alternative', () => {
+  const initial = loaded();
+  const refresh = (chosen: typeof initial) => routeReducer(routeReducer(chosen, { type: 'start', queryKey: 'A', request: 2 }),
+    { type: 'success', queryKey: 'A', request: 2, plans: [plan('next', 3000)] });
+  assert.equal(selectedRoute(refresh(initial))?.id, 'next');
+  assert.equal(refresh(initial).retainedSelection, null);
+  const explicit = routeReducer(initial, { type: 'select', id: 'one' });
+  assert.equal(refresh(explicit).retainedSelection?.id, 'one');
+});
+
+test('a recalculated road with new geometry replaces the saved preview without editing the saved journey', () => {
+  for (const mode of ['walk', 'bicycle', 'car'] as const) {
+    const saved = { ...plan('before'), mode, distanceMeters: 120 };
+    const replacement = { ...plan('after', 2300), mode, distanceMeters: 130 };
+    let state = routeReducer(emptyRouteState, { type: 'restore', queryKey: 'q', request: 1, plan: saved });
+    state = routeReducer(state, { type: 'start', queryKey: 'q', request: 2 });
+    state = routeReducer(state, { type: 'success', queryKey: 'q', request: 2, plans: [replacement] });
+    assert.equal(selectedRoute(state), replacement);
+    assert.equal(state.retainedSelection, null);
+    assert.equal(state.saved, false);
+    assert.equal(saved.distanceMeters, 120);
+  }
+});
+
+test('a failed connection can reuse an exact saved road in the same direction, never a conflicting route or departure', () => {
+  const from = { latitude: 45.06, longitude: 7.68 };
+  const to = { latitude: 45.08, longitude: 7.66 };
+  const query = { from, to, mode: 'bicycle', transitTime: { kind: 'now' } } as const;
+  const queryKey = routeQueryKey(query);
+  const road = { ...plan('bike', 123), mode: query.mode };
+  const saved = { query, plan: road, originLabel: 'A', destinationLabel: 'B' };
+  const start = routeReducer(emptyRouteState, { type: 'start', queryKey, request: 1 });
+  const failure = { type: 'failure', queryKey, request: 1, error: 'Errore', kind: 'network' } as const;
+  const failed = routeReducer(start, failure);
+  assert.equal(savedRoadPreview(start, [saved]), undefined);
+  assert.equal(savedRoadPreview(failed, [saved]), road);
+  assert.equal(savedRoadPreview(failed, [{ ...saved, query: { ...query, to: from, from: to } }]), undefined);
+  assert.equal(savedRoadPreview(failed, [{ ...saved, query: { ...query, mode: 'car' } }]), undefined);
+  assert.equal(savedRoadPreview(failed, [{ ...saved, query: { ...query, to: { ...to, latitude: to.latitude + 0.00001 } } }]), undefined);
+  assert.equal(savedRoadPreview(failed, [{ ...saved, plan: { ...road, distanceMeters: 0 } }]), undefined);
+  const transit = { ...saved, query: { ...query, mode: 'transit' as const }, plan: plan('late') };
+  assert.equal(savedRoadPreview({ ...failed, queryKey: routeQueryKey(transit.query) }, [transit]), undefined);
+  for (const kind of ['invalid', 'unavailable', 'rate-limit'] as const) {
+    assert.equal(savedRoadPreview(routeReducer(start, { ...failure, kind }), [saved]), undefined);
+  }
+  const retry = routeReducer(failed, { type: 'start', queryKey, request: 2 });
+  assert.equal(savedRoadPreview(retry, [saved]), road);
+  assert.equal(savedRoadPreview(retry, []), undefined, 'removing the saved plan withdraws its geometry immediately');
+  const current = routeReducer(retry, { type: 'success', queryKey, request: 2, plans: [{ ...road, fetchedAt: 456 }] });
+  assert.equal(savedRoadPreview(current, [saved]), undefined);
+  assert.equal(road.fetchedAt, 123, 'using a copy cannot change its age');
+  const resumed = routeReducer(emptyRouteState, { type: 'resume', queryKey, request: 1, savedSourceKey: null, plan: null });
+  assert.equal(savedRoadPreview(resumed, [saved]), undefined, 'an empty planner is not a request for a saved road');
+  assert.equal(savedRoadPreview({ ...resumed, savedSourceKey: queryKey }, [saved]), road);
+  for (const failureKind of ['network', 'unavailable', 'rate-limit', 'invalid'] as const) {
+    const restored = routeReducer(emptyRouteState, { type: 'resume', queryKey, request: 1, savedSourceKey: null, plan: null, failureKind });
+    assert.equal(savedRoadPreview(restored, [saved]), failureKind === 'network' ? road : undefined);
+    assert.ok(restored.error);
+  }
 });

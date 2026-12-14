@@ -14,6 +14,7 @@ export function traveledFraction(route: RouteMeasure | null, progress: RouteProg
 
 /** `line-gradient` hiding the travelled part of the active route (a muted full route shows beneath). */
 export function remainingGradient(color: string, fraction: number): unknown[] {
+  if (fraction >= 1) return ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)'];
   const cut = Math.min(0.999998, Math.max(0, fraction));
   if (cut <= 0) return ['interpolate', ['linear'], ['line-progress'], 0, color, 1, color];
   return ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', cut, 'rgba(0,0,0,0)', cut + 0.000001, color, 1, color];

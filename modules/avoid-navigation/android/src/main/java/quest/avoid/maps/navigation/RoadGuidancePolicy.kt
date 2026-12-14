@@ -27,7 +27,10 @@ data class ModeFixPolicy(
   val startTimeoutMillis: Long,
   /** GPS and the platform fused provider can deliver the same sample; closer samples count once. */
   val duplicateSampleWindowMillis: Long,
-)
+) {
+  /** Upper bound for identifying jumps between two accepted position samples. */
+  val maximumPlausibleSpeed = when (mode) { "transit" -> 110; "car" -> 75; "bicycle" -> 25; else -> 9 }
+}
 
 /** The packaged policy is also replayed against the pinned Rust core by tests/navigation-core. */
 internal object RoadGuidancePolicy {
@@ -38,7 +41,8 @@ internal object RoadGuidancePolicy {
     val selected = policy.getJSONObject(mode)
     ModeFixPolicy(
       mode = mode,
-      maximumFixAgeMillis = maximumFixAgeMillis,
+      // A perfectly accurate cached stop fix can be hundreds of metres behind a moving bus.
+      maximumFixAgeMillis = selected.optLong("maximumFixAgeMillis", maximumFixAgeMillis),
       startAccuracyMeters = selected.getDouble("startAccuracyMeters"),
       normalGuidanceAccuracyMeters = selected.getDouble("normalGuidanceAccuracyMeters"),
       maximumGuidanceAccuracyMeters = policy.getDouble("maximumGuidanceAccuracyMeters"),
@@ -55,6 +59,10 @@ internal object RoadGuidancePolicy {
 
   fun fix(mode: String): ModeFixPolicy = requireNotNull(fixPolicies[mode]) { "Unsupported mode" }
 
+  fun maximumDeviationMeters(mode: String) = policy.getJSONObject(mode).getDouble("maximumRouteDeviationMeters")
+
+  fun finalPromptMeters(mode: String) = policy.getJSONObject(mode).getDouble("finalPromptMeters")
+
   fun controllerConfig(mode: String): NavigationControllerConfig {
     val selected = policy.getJSONObject(mode)
     val entry = selected.getInt("entryRadiusMeters").toUShort()
@@ -70,7 +78,7 @@ internal object RoadGuidancePolicy {
     return NavigationControllerConfig(
       WaypointAdvanceMode.WaypointWithinRange(arrivalRadiusMeters.toDouble()), advance,
       stepAdvanceDistanceToEndOfStep(arrivalRadiusMeters, guidance),
-      RouteDeviationTracking.StaticThreshold(deviation, selected.getDouble("maximumRouteDeviationMeters")),
+      RouteDeviationTracking.StaticThreshold(deviation, maximumDeviationMeters(mode)),
       CourseFiltering.SNAP_TO_ROUTE,
     )
   }

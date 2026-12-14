@@ -284,3 +284,89 @@ test('route types: GTFS basic and extended ranges', () => {
   assert.deepEqual([0, 1, 2, 3, 4, 7, 11, 12, 109, 300, 401, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 200].map(modeForRouteType),
     ['tram', 'metro', 'rail', 'bus', 'ferry', 'funicular', 'bus', 'rail', 'rail', 'rail', 'metro', 'bus', 'bus', 'tram', 'ferry', 'other', 'ferry', 'aerial-lift', 'funicular', 'coach']);
 });
+
+test('night boards find the first actual service beyond three hours, retaining the Rome date and respecting calendar coverage', async () => {
+  const now = rome('20261021', '02:00');
+  const board = await composeBoard(reader, 'A', now, { refresh: INITIAL_REFRESH_STATE });
+  assert.equal(board.rows[0]?.scheduledAt, rome('20261021', '08:00'));
+  assert.equal(board.rows[0]?.realtimeState, 'scheduled');
+  assert.equal(board.rows[0]?.gtt.serviceDate, '20261021');
+  const bounded = await composeBoard(reader, 'A', now, { refresh: INITIAL_REFRESH_STATE, window: { lookbackMs: 0, horizonMs: 3 * 3_600_000 } });
+  assert.deepEqual(bounded.rows, [], 'an explicit lookup window is never widened');
+  const tomorrow = await composeBoard(reader, 'M1', rome('20261021', '22:30'), { refresh: INITIAL_REFRESH_STATE });
+  assert.equal(tomorrow.rows[0]?.scheduledAt, rome('20261022', '08:05'));
+  assert.equal(tomorrow.rows[0]?.gtt.realtime, 'not-provided');
+  const last = await composeBoard(reader, 'M1', rome('20261130', '22:30'), { refresh: INITIAL_REFRESH_STATE });
+  assert.deepEqual(last.rows, [], 'nothing invented past the calendar');
+});
+
+test('a sparse line keeps its following departure when the first becomes less than three hours away', async () => {
+  const boundary = rome('20261021', '22:32');
+  const options = { refresh: INITIAL_REFRESH_STATE, line: '4' };
+  for (const now of [boundary - 1, boundary, boundary + 1]) {
+    for (const realtime of [undefined, { error: 'Rete assente.' }]) {
+      const { rows } = await composeBoard(reader, 'B', now, { ...options, realtime });
+      assert.deepEqual(rows.slice(0, 2).map(row => [row.scheduledAt, row.gtt.serviceDate]), [
+        [rome('20261022', '01:32'), '20261021'],
+        [rome('20261022', '08:02'), '20261022'],
+      ]);
+    }
+  }
+  const bounded = await composeBoard(reader, 'B', boundary, { ...options, window: { lookbackMs: 0, horizonMs: 3 * 3_600_000 } });
+  assert.deepEqual(bounded.rows.map(row => row.gtt.tripId), ['TLATE']);
+  const allLines = await composeBoard(reader, 'B', boundary, { refresh: INITIAL_REFRESH_STATE });
+  assert.deepEqual(allLines.rows.map(row => row.gtt.tripId), ['TLATE'], 'all lines keep the shorter window');
+  const last = await composeBoard(reader, 'B', rome('20261130', '22:32'), options);
+  assert.deepEqual(last.rows.map(row => row.gtt.tripId), ['TLATE'], 'no extrapolation beyond the installed calendar');
+});
+
+test('a cancellation stays visible without counting as an available departure of a filtered line', async () => {
+  const cancelled = update([], { trip: { tripId: 'T1', startDate: '20261021', scheduleRelationship: 'CANCELED' } });
+  const snapshot = indexFeed(feed([cancelled]), NOW);
+  const board = await composeBoard(reader, 'C', NOW, { refresh: INITIAL_REFRESH_STATE, line: '4', realtime: { snapshot } });
+  assert.deepEqual(board.rows.slice(0, 2).map(row => row.gtt.tripId), ['T1', 'T2']);
+  assert.deepEqual(board.rows[0]?.gtt.report, { kind: 'cancelled', reportedAt: NOW - 30_000 });
+  assert.equal(board.rows[0]?.realtimeState, 'cancelled');
+  assert.ok(board.rows.some(row => row.scheduledAt && row.scheduledAt > NOW + 3 * 3_600_000));
+  assert.equal(board.realtime.matchedTrips, 1);
+});
+
+test('filter departures by exact line before limiting rows, and hide a departure as soon as its time passes', async () => {
+  const now = rome('20261021', '08:00') + 1;
+  const board = await composeBoard(reader, 'A', now, { refresh: INITIAL_REFRESH_STATE, limit: 1 });
+  assert.equal(board.rows[0]?.gtt.tripId, 'T2', 'T1 has already left the list');
+  const line = await composeBoard(reader, 'A', now, { refresh: INITIAL_REFRESH_STATE, line: '10', limit: 1 });
+  assert.equal(line.rows.length, 1);
+  assert.equal(line.rows[0]?.gtt.tripId, 'L1');
+  assert.equal(line.rows[0]?.line, '10');
+  const absent = await composeBoard(reader, 'A', now, { refresh: INITIAL_REFRESH_STATE, line: '1' });
+  assert.deepEqual(absent.rows, [], 'a short prefix must not show departures for other lines');
+});
+
+test('a vehicle at its estimated time stays on the board for one minute; a timetable-only time does not', async () => {
+  // T1 is scheduled at C at 08:05; GTT predicts it one minute late.
+  const compose = (at: number) => {
+    const late = { ...update([{ stopSequence: 7, arrival: { delay: 60 } }]), timestamp: sec(at - 20_000) };
+    return composeBoard(reader, 'C', at, { refresh: INITIAL_REFRESH_STATE, realtime: { snapshot: indexFeed(feed([late], sec(at)), at) } });
+  };
+  const due = (await compose(rome('20261021', '08:06') + 30_000)).rows.find(row => row.gtt.tripId === 'T1');
+  assert.equal(due?.predictedAt, rome('20261021', '08:06'));
+  assert.equal(due?.realtimeState, 'realtime-with-source-time');
+  const gone = await compose(rome('20261021', '08:07') + 1_000);
+  assert.equal(gone.rows.find(row => row.gtt.tripId === 'T1'), undefined);
+  const scheduled = await composeBoard(reader, 'C', rome('20261021', '08:05') + 1_000, { refresh: INITIAL_REFRESH_STATE });
+  assert.equal(scheduled.rows.find(row => row.gtt.tripId === 'T1'), undefined, 'no estimate: gone as its time passes');
+});
+
+test('an estimate older than five minutes cannot hide a timetable departure still ahead', async () => {
+  // T1 is scheduled at C at 08:05. A six-minute-old update said five minutes early (08:00).
+  const early = update([{ stopSequence: 7, arrival: { delay: -300 } }], { timestamp: sec(NOW - 6 * 60_000) });
+  const board = await composeBoard(reader, 'C', NOW, { refresh: INITIAL_REFRESH_STATE, realtime: { snapshot: indexFeed(feed([early]), NOW) } });
+  const row = board.rows.find(candidate => candidate.gtt.tripId === 'T1');
+  assert.equal(row?.gtt.realtime, 'stale');
+  assert.equal(row?.providerTimeAt, rome('20261021', '08:00'));
+  assert.equal(row?.scheduledAt, rome('20261021', '08:05'), 'kept: its timetable time is ahead');
+  const recent = update([{ stopSequence: 7, arrival: { delay: -300 } }], { timestamp: sec(NOW - 3 * 60_000) });
+  const dropped = await composeBoard(reader, 'C', NOW, { refresh: INITIAL_REFRESH_STATE, realtime: { snapshot: indexFeed(feed([recent]), NOW) } });
+  assert.equal(dropped.rows.find(candidate => candidate.gtt.tripId === 'T1'), undefined, 'a recent estimate still governs');
+});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browserCivil, pickedCivil, pickerValue, romeDayLabel, romeInstant, timeChipLabel, withCivilChange, withDirection } from './transit-time-control';
+import { androidPickerValue, browserCivil, pickedCivil, pickerValue, romeDayLabel, romeInstant, timeChipLabel, withCivilChange, withDirection } from './transit-time-control';
 
 const evening = new Date('2026-10-11T21:58:00Z'); // 23:58 in Rome
 
@@ -46,4 +46,18 @@ test('a browser-picked spring-forward minute is validated as chosen, not shifted
   assert.deepEqual(browserCivil('date', '2027-03-28'), { date: '2027-03-28' });
   assert.equal(browserCivil('time', ''), null);
   assert.equal(browserCivil('date', '28/03/2027'), null);
+});
+
+test('an Android clock choice reaches Rome DST validation without Calendar normalising the spring gap', () => {
+  const request = { kind: 'arrive-by', date: '2027-03-28', time: '01:30' } as const;
+  const initial = pickerValue(request);
+  assert.equal(androidPickerValue('date', initial), initial);
+  const clock = pickedCivil(androidPickerValue('time', initial));
+  assert.equal(clock.time, request.time);
+  // Calendar on the real day shifts a nonexistent minute to the next hour.
+  const converted = pickedCivil(romeInstant(clock.date, '02:30'));
+  assert.equal(converted.time, '02:30');
+  assert.throws(() => withCivilChange(request, { time: converted.time }), /inesistente/);
+  const summer = pickerValue({ kind: 'depart-at', date: '2027-07-01', time: '23:59' });
+  assert.equal(pickedCivil(androidPickerValue('time', summer)).time, '23:59');
 });

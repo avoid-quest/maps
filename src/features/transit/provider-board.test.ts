@@ -71,3 +71,28 @@ test('metro-only stops say they have timetable times only', () => {
   assert.equal(nearbyStopSubtitle({ code: '8221', lines: ['M1'] }), 'Fermata 8221 · M1 · Solo orari programmati — tempo reale non disponibile');
   assert.equal(nearbyStopSubtitle({ code: '472', lines: ['4', '15'] }), 'Fermata 472 · 4, 15');
 });
+
+test('a retained board ages on the visible time, including early or delayed trains, with tomorrow shown at midnight', async () => {
+  const { upcomingProviderRows } = await import('./provider-board');
+  const delayed = row({ id: 'later', scheduledAt: min(-5), predictedAt: min(3), realtimeState: 'declared-realtime-no-source-time' });
+  const early = row({ id: 'early', scheduledAt: min(3), predictedAt: min(-1), realtimeState: 'declared-realtime-no-source-time' });
+  const inconsistent = row({ id: 'unknown', scheduledAt: min(-1), providerTimeAt: min(2), realtimeState: 'unknown', timeBasis: 'inconsistent' });
+  assert.deepEqual(upcomingProviderRows([delayed, early, inconsistent], T).map(item => item.id), ['later']);
+  assert.deepEqual(upcomingProviderRows([delayed], min(4)), []);
+  const midnight = Date.parse('2026-11-02T23:00:00Z');
+  const next = providerRowView(row({ scheduledAt: midnight + 60_000 }), midnight - 60_000);
+  assert.equal(next.day, 'Domani');
+  assert.match(next.accessibilityLabel, /Domani, alle 00:01/);
+});
+
+test('a valid citywide feed without upcoming predictions here can offer the explicit alternative, a fresh cancellation cannot', () => {
+  const view = (realtime: 'fresh' | 'cancelled' | 'not-provided') => ({
+    realtime: { state: 'ok' },
+    rows: [{ ...row(), provider: 'gtt', predictedAt: min(5), sourceUpdatedAt: T, gtt: { realtime },
+      realtimeState: realtime === 'fresh' ? 'realtime-with-source-time' : realtime === 'cancelled' ? 'cancelled' : 'scheduled' }],
+  }) as StopBoard;
+  assert.equal(transitousFallbackOffered(view('not-provided'), '', T), true);
+  assert.equal(transitousFallbackOffered(view('fresh'), '', T), false);
+  assert.equal(transitousFallbackOffered(view('cancelled'), '', T), false);
+  assert.equal(transitousFallbackOffered(view('fresh'), '', min(3)), true, 'prediction has aged');
+});

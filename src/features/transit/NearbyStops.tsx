@@ -1,53 +1,28 @@
 import { useMemo } from "react";
-import { View } from "react-native";
-import { useThemeColors } from "../../theme";
-import { EmptyState, Icon, ListRow, SectionHeader, SheetFlatList } from "../../ui";
-import { distanceFrom } from "../map/distance-reference";
+import { EmptyState, ListRow, SheetFlatList } from "../../ui";
 import { useDistanceReference } from "../map/useDistanceReference";
-import { nearbyStopSubtitle } from "./stop-labels";
+import { nearbyRows } from "./stop-labels";
+import { StopRow } from "./StopRow";
 import { useTransitContext } from "./useTransit";
 
-/** Trasporti: pilot rail stations and GTT stops around the explicit search area. */
+/** Trasporti: the nearest stops and rail stations share one distance-sorted list. */
 export function NearbyStops() {
-  const colors = useThemeColors();
   const { nearbyStops, nearbyStations, openStop, openStation } = useTransitContext();
-  const reference = useDistanceReference();
-  // The column shows distances from the device (or the map centre); list the stops in that order.
-  const rows = useMemo(() => nearbyStops.map(stop => ({ stop, distance: distanceFrom(reference, stop.coordinate) }))
-    .sort((a, b) => a.distance.meters - b.distance.meters), [nearbyStops, reference]);
-  const stations = useMemo(() => nearbyStations.map(station => ({ station, distance: distanceFrom(reference, station.coordinate) }))
-    .sort((a, b) => a.distance.meters - b.distance.meters), [nearbyStations, reference]);
-  const header = stations.length ? <View>
-    <SectionHeader title="Stazioni ferroviarie" />
-    {stations.map(({ station, distance }) => <ListRow
-      key={station.key}
-      title={station.name}
-      subtitle="Treni · orari da Transitous"
-      meta={distance.value}
-      metaNote={distance.note ?? undefined}
-      accessibilityLabel={`${station.name}, stazione ferroviaria, orari da Transitous, ${distance.spoken}`}
-      leading={<View className="w-7 items-center"><Icon name="train-outline" size={20} color={colors.textSecondary} /></View>}
-      onPress={() => openStation(station)}
-    />)}
-    <SectionHeader title="Fermate GTT" />
-  </View> : null;
+  const reference = useDistanceReference("search");
+  const rows = useMemo(() => nearbyRows(nearbyStops, nearbyStations, reference), [nearbyStops, nearbyStations, reference]);
   return (
     <SheetFlatList
       data={rows}
-      keyExtractor={row => row.stop.id}
-      ListHeaderComponent={header}
-      renderItem={({ item: { stop: item, distance } }) => {
-        const subtitle = nearbyStopSubtitle(item);
-        return <ListRow
-          title={item.name}
-          subtitle={subtitle}
-          meta={distance.value}
-          metaNote={distance.note ?? undefined}
-          accessibilityLabel={`${item.name}, ${subtitle.replace(/^Fermata/, "fermata")}, ${distance.spoken}`}
-          leading={<View className="w-7 items-center"><Icon name="bus-outline" size={20} color={colors.textSecondary} /></View>}
-          onPress={() => openStop(item)}
-        />;
-      }}
+      keyExtractor={row => row.key}
+      renderItem={({ item }) => "station" in item ? <ListRow
+        icon="train-outline"
+        title={item.station.name}
+        subtitle="Treni · orari da Transitous"
+        meta={item.distance.value}
+        metaNote={item.distance.note ?? undefined}
+        accessibilityLabel={`${item.station.name}, stazione ferroviaria, orari da Transitous, ${item.distance.spoken}`}
+        onPress={() => openStation(item.station)}
+      /> : <StopRow stop={item.stop} reference={reference} onPress={() => openStop(item.stop)} />}
       ListEmptyComponent={<EmptyState icon="bus-outline" title="Nessuna fermata in quest’area" description="Sposta la mappa verso Torino e cerca di nuovo nell’area." />}
       contentContainerStyle={{ paddingBottom: 24 }}
     />

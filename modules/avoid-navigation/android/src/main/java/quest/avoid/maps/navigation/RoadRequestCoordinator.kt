@@ -1,6 +1,7 @@
 package quest.avoid.maps.navigation
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import expo.modules.kotlin.exception.CodedException
 import java.io.IOException
@@ -11,11 +12,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -42,6 +44,7 @@ internal data class Point(val latitude: Double, val longitude: Double) {
 /** The only Android road HTTP owner, shared by previews, Start and service rerouting. */
 internal class RoadRequestCoordinator(context: Context) {
   private val preferences = context.getSharedPreferences("navigation-provider-budget", Context.MODE_PRIVATE)
+  private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
   private val jobs = ConcurrentHashMap<String, Job>()
   private val client = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS)
     .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
@@ -51,6 +54,15 @@ internal class RoadRequestCoordinator(context: Context) {
     initialCooldownMs = (preferences.getLong("blocked-until-wall", 0L) - System.currentTimeMillis()).coerceAtLeast(0),
     started = { preferences.edit().putLong("last-start-wall", System.currentTimeMillis()).commit() },
     blocked = { duration -> preferences.edit().putLong("blocked-until-wall", RoadRequestGate.deadline(System.currentTimeMillis(), duration)).commit() },
+    beforeStart = {
+      // Android can leave an idle socket behind when the previous network disappears. Waiting for
+      // it to time out delays both failure and Retry. A usable network need not be OS-validated.
+      val offline = try { connectivity != null && connectivity.activeNetwork == null } catch (_: SecurityException) { false }
+      if (offline) {
+        client.connectionPool.evictAll()
+        throw NavigationFailure("network")
+      }
+    },
   )
   private val cancelled = linkedSetOf<String>()
 
@@ -69,12 +81,15 @@ internal class RoadRequestCoordinator(context: Context) {
     if (jobs.putIfAbsent(requestId, job) != null) throw NavigationFailure("invalid")
     try {
       if (synchronized(cancelled) { cancelled.remove(requestId) }) throw CancellationException()
-      return gate.request {
-        val profile = mapOf("walk" to "routed-foot", "bicycle" to "routed-bike", "car" to "routed-car").getValue(mode)
-        val url = "https://routing.openstreetmap.de/$profile/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=polyline6&alternatives=false"
-        val request = Request.Builder().url(url)
-          .header("User-Agent", "AvoidMaps/0.1 (https://github.com/avoid-quest/maps)").build()
-        execute(client.newCall(request))
+      // The service calls from Main. Socket cleanup and durable spacing writes can block.
+      return withContext(Dispatchers.IO) {
+        gate.request {
+          val profile = mapOf("walk" to "routed-foot", "bicycle" to "routed-bike", "car" to "routed-car").getValue(mode)
+          val url = "https://routing.openstreetmap.de/$profile/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=polyline6&alternatives=false"
+          val request = Request.Builder().url(url)
+            .header("User-Agent", "AvoidMaps/0.1 (https://github.com/avoid-quest/maps)").build()
+          execute(client.newCall(request))
+        }
       }
     } catch (_: RoadCooldown) { throw NavigationFailure("rate-limit")
     } catch (cancelled: CancellationException) { throw cancelled

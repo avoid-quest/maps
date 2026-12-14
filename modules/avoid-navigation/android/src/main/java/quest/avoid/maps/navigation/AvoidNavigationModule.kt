@@ -76,7 +76,8 @@ class AvoidNavigationModule : Module() {
       val network = LocationManager.NETWORK_PROVIDER in manager.allProviders && manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
       val other = manager.getProviders(true).any { it !in setOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER) }
       mapOf("locationEnabled" to (if (Build.VERSION.SDK_INT >= 28) manager.isLocationEnabled else gps || network || other),
-        "gpsEnabled" to gps, "networkEnabled" to network, "otherEnabled" to other)
+        "gpsEnabled" to gps, "networkEnabled" to network, "otherEnabled" to other,
+        "guidanceEnabled" to PlatformLocationSource.available(context))
     }
     AsyncFunction("getSnapshot") Coroutine { -> withContext(Dispatchers.Main.immediate) { runtime.snapshot() } }
     AsyncFunction("startNavigation") Coroutine { options: Map<String, Any?> ->
@@ -95,7 +96,10 @@ class AvoidNavigationModule : Module() {
         val origin = Point.from(options["origin"] as? Map<String, Any?> ?: throw NavigationFailure("invalid"))
         @Suppress("UNCHECKED_CAST")
         val destination = Point.from(options["destination"] as? Map<String, Any?> ?: throw NavigationFailure("invalid"))
-        fenced { runtime.startTransit(plan, origin, destination) }
+        fenced {
+          if (!firstBoardingAvailable(plan, System.currentTimeMillis())) throw NavigationFailure("transit-replan-needed")
+          runtime.startTransit(plan, origin, destination)
+        }
       } }
     }
     AsyncFunction("confirmTransitStep") Coroutine { sessionId: String, action: String ->

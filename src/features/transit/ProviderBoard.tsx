@@ -3,7 +3,7 @@ import { TRANSITOUS_PRIVACY_URL, TRANSITOUS_SOURCES_URL } from '../../services/t
 import { useThemeColors } from '../../theme';
 import { Button, EmptyState, IconButton, Notice, Num, Text, TransitLineBadge, useHairlines } from '../../ui';
 import { journeyTime } from '../planner/journey-presentation';
-import { providerRowView, type ProviderTone } from './provider-board';
+import { providerRowView, upcomingProviderRows, type ProviderTone } from './provider-board';
 import type { ProviderBoardState } from './useProviderBoard';
 
 const TONE: Record<ProviderTone, string> = {
@@ -32,6 +32,7 @@ export function ProviderBoardView({ state, now, onLink, emptyTitle }: { state: P
   const colors = useThemeColors();
   const { board, loading, error, refresh } = state;
   const fresh = board ? now < board.nextRefreshAt : false;
+  const upcoming = board ? upcomingProviderRows(board.rows, now) : [];
   return <View className="gap-3">
     <View className="flex-row items-center gap-2 px-4">
       <Text className="min-w-0 flex-1 text-sm leading-5 text-secondary">
@@ -44,8 +45,8 @@ export function ProviderBoardView({ state, now, onLink, emptyTitle }: { state: P
     {error ? <View className="px-4"><Notice tone="danger" text={`${error}${board ? ' Restano visibili gli orari consultati prima.' : ''}`} action="Riprova" onAction={refresh} /></View> : null}
     {board ? <>
       {board.warnings.map((warning, index) => <View key={index} className="px-4"><Notice tone="caution" text={warning} /></View>)}
-      {board.rows.length ? <View>{board.rows.map(row => <ProviderRow key={row.id} row={providerRowView(row)} />)}</View>
-        : <EmptyState icon="time-outline" title={emptyTitle} description="Transitous non ha restituito corse da mostrare." />}
+      {upcoming.length ? <View>{upcoming.map(row => <ProviderRow key={row.id} row={providerRowView(row, now)} />)}</View>
+        : <EmptyState icon="time-outline" title={emptyTitle} description={board.rows.length ? 'Gli orari mostrati sono trascorsi. Aggiorna per cercare altre corse.' : 'Transitous non ha restituito corse da mostrare.'} />}
       <View className="gap-1 px-4">
         {board.attributions.map(attribution => <Text key={attribution} className="text-sm leading-5 text-secondary">{attribution}</Text>)}
         <View className="self-start"><Button variant="quiet" role="link" icon="open-outline" onPress={() => onLink(board.sourcesUrl ?? TRANSITOUS_SOURCES_URL)}>Fonti dei dati Transitous</Button></View>
@@ -59,11 +60,12 @@ function ProviderRow({ row }: { row: ReturnType<typeof providerRowView> }) {
   return <View accessible accessibilityLabel={row.accessibilityLabel} style={hairlines.bottom} className="min-h-16 flex-row items-center gap-3 px-4 py-3">
     {row.line ? <TransitLineBadge line={row.line} mode={row.mode} /> : <View style={{ minWidth: 44 }} />}
     <View className="min-w-0 flex-1">
-      <Text numberOfLines={2} className="text-base font-medium leading-5 text-primary">{row.headsign}</Text>
+      <Text className="text-base font-medium leading-5 text-primary">{row.headsign}</Text>
       <Text className={`mt-0.5 text-sm ${TONE[row.tone]}`}>{row.status}</Text>
       {row.platform || row.operator ? <Text className="mt-0.5 text-sm text-secondary">{[row.platform, row.operator].filter(Boolean).join(' · ')}</Text> : null}
     </View>
     <View className="min-w-14 items-end">
+      {row.day ? <Text className="text-sm font-medium text-secondary">{row.day}</Text> : null}
       <Num style={row.tone === 'disruption' ? { textDecorationLine: 'line-through' } : undefined} className={`text-xl ${TONE[row.tone]}`}>{row.time}</Num>
       {row.scheduled ? <Num style={{ textDecorationLine: 'line-through' }} className="text-sm text-secondary">{row.scheduled}</Num> : null}
     </View>

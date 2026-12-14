@@ -44,6 +44,8 @@ test('per-stop rows: declared realtime without source time, metro stays schedule
   assert.equal(view.provenance, 'Tempo reale · GTT (fermata)');
   assert.equal(view.timeText, '21:29', 'minute precision, not a countdown');
   assert.match(rowPresentation(row, AT + 5 * 60_000).statusText, /consultata 5 min fa/);
+  assert.equal(rowPresentation(row, AT + 5 * 60_000).provenance, 'Dati non aggiornati · GTT (fermata)');
+  assert.equal(rowPresentation(row, AT + 31 * 60_000).provenance, 'Dati non aggiornati · GTT (fermata)');
   assert.equal(rowPresentation(row, AT + 31 * 60_000).timeText, '—');
 });
 
@@ -74,5 +76,5 @@ test('per-stop rows: unique keys per direction, suppression only for the same di
   assert.equal(sameDirection('', 'SASSI'), false);
   assert.equal(sameDirection('PORTA', 'PORTANUOVA'), false, 'whole words only');
   assert.equal(sameDirection('Porta Nuova', 'PORTA NUOVA FS'), true);
-  assert.equal(rowPresentation(rows[0]!, AT + 31 * 60_000).provenance, 'Programmato · GTT');
+  assert.equal(rowPresentation(rows[0]!, AT + 31 * 60_000).provenance, 'Dati non aggiornati · GTT (fermata)');
 });

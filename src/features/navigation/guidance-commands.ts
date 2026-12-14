@@ -16,10 +16,12 @@ export type GuidanceCommand =
 export function pendingGuidanceCommand(state: {
   intent: CameraIntent; frame: CameraFrame | null; overview: GuidanceFit | null; fit: GuidanceFit | null; gesture: boolean;
 }, issued: IssuedCommands): GuidanceCommand | null {
+  if (state.gesture) return null;
   if (state.intent === 'overview') {
     return state.overview && issued.overview !== state.overview.key ? { kind: 'overview', key: state.overview.key, fit: state.overview } : null;
   }
-  if (state.intent !== 'follow' || state.gesture) return null;
+  if (state.intent !== 'follow') return null;
+  if (state.frame?.puck.kind === 'retained' && !state.frame.recenterRetained) return null;
   if (state.frame) return issued.frame !== state.frame.key ? { kind: 'frame', key: state.frame.key, frame: state.frame } : null;
   return state.fit && issued.fit !== state.fit.key ? { kind: 'fit', key: state.fit.key, fit: state.fit } : null;
 }
