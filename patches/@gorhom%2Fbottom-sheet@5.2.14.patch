@@ -1,0 +1,48 @@
+diff --git a/src/hooks/useAnimatedLayout.ts b/src/hooks/useAnimatedLayout.ts
+--- a/src/hooks/useAnimatedLayout.ts
++++ b/src/hooks/useAnimatedLayout.ts
+@@ -107,5 +107,5 @@
+   );
+   useEffect(() => {
+-    Dimensions.addEventListener('change', ({ window }) => {
++    const subscription = Dimensions.addEventListener('change', ({ window }) => {
+       state.modify(_state => {
+         'worklet';
+@@ -114,4 +114,5 @@
+       });
+     });
++    return () => subscription.remove();
+   }, [state]);
+   //#endregion
+diff --git a/lib/module/hooks/useAnimatedLayout.js b/lib/module/hooks/useAnimatedLayout.js
+--- a/lib/module/hooks/useAnimatedLayout.js
++++ b/lib/module/hooks/useAnimatedLayout.js
+@@ -83,5 +83,5 @@
+   }, [state, verticalInset, modal]);
+   useEffect(() => {
+-    Dimensions.addEventListener('change', ({
++    const subscription = Dimensions.addEventListener('change', ({
+       window
+     }) => {
+@@ -93,4 +93,5 @@
+       });
+     });
++    return () => subscription.remove();
+   }, [state]);
+   //#endregion
+diff --git a/lib/commonjs/hooks/useAnimatedLayout.js b/lib/commonjs/hooks/useAnimatedLayout.js
+--- a/lib/commonjs/hooks/useAnimatedLayout.js
++++ b/lib/commonjs/hooks/useAnimatedLayout.js
+@@ -87,5 +87,5 @@
+   }, [state, verticalInset, modal]);
+   (0, _react.useEffect)(() => {
+-    _reactNative.Dimensions.addEventListener('change', ({
++    const subscription = _reactNative.Dimensions.addEventListener('change', ({
+       window
+     }) => {
+@@ -97,4 +97,5 @@
+       });
+     });
++    return () => subscription.remove();
+   }, [state]);
+   //#endregion
