@@ -1,42 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { RouteLeg, Stop } from '../domain/types';
+import type { Stop } from '../domain/types';
+import { departureAt, fetchedAt, from, journey, routedRoad, stopA, stopB, to } from './saved-travel.test-support';
 import {
   createSavedTravel, datasetLabel, JOURNEY_STORAGE_KEY, STOPS_STORAGE_KEY, MAX_JOURNEY_BYTES, MAX_STOPS_BYTES, MAX_SAVED_STOPS,
-  type SavedJourneyInput,
+  type SavedJourneyInput, encodeJourney, readJourney, MAX_SAVED_JOURNEYS, MAX_JOURNEYS_BYTES,
 } from './saved-travel';
 
-const fetchedAt = Date.parse('2026-10-11T12:00:00Z');
 const savedAt = fetchedAt + 90_000;
-const departureAt = Date.parse('2026-10-12T07:00:00Z');
-const from = { latitude: 45.07545, longitude: 7.63915 };
-const to = { latitude: 45.09606, longitude: 7.65752 };
-const stopA: Stop = { id: '6', code: '10', name: 'RUBIANA', coordinate: from, lines: ['36', 'W01'] };
-const stopB: Stop = { id: '7', code: '100', name: 'TOSCANA', coordinate: to, lines: ['2'] };
 const installed = new Map([stopA, stopB].map(stop => [stop.id, stop]));
 const options = { now: () => savedAt, getStop: (id: string) => installed.get(id), datasetVersion: '20261011' };
 
-function journey(id = 'selected-alternative'): SavedJourneyInput {
-  const statuses = ['prediction', 'cancelled', 'unknown', 'scheduled'] as const;
-  const legs: RouteLeg[] = statuses.map((timingStatus, index) => ({
-    id: `leg-${index}`, mode: 'bus', line: '36', headsign: 'Direzione pubblica',
-    from: stopA.name, to: stopB.name,
-    fromStop: { id: 'mato:gtt:10', code: '10', name: stopA.name, coordinate: from, platformCode: '2' },
-    toStop: { id: 'mato:gtt:100', code: '100', name: stopB.name, coordinate: to },
-    tripId: `mato:trip-${index}`, serviceDate: '20261012',
-    transitLeg: true, interlineWithPreviousLeg: false, timingStatus, realTime: timingStatus === 'prediction',
-    durationSeconds: 600, distanceMeters: 1000, departureAt: departureAt + index * 600_000, arrivalAt: departureAt + (index + 1) * 600_000,
-    geometry: [from, to], steps: [],
-  }));
-  return {
-    query: { from, to, mode: 'transit', transitTime: { kind: 'now' } }, originLabel: 'Punto sulla mappa', destinationLabel: 'Fermata pubblica',
-    plan: {
-      id, mode: 'transit', distanceMeters: 4000, durationSeconds: 2400, departureAt, arrivalAt: departureAt + 2400_000,
-      walkingDurationSeconds: 0, walkingDistanceMeters: 0, waitingDurationSeconds: 0, transferCount: 3,
-      geometry: [from, to], legs, source: 'MATO / 5T', warnings: ['Corsa cancellata; verifica prima di viaggiare.'], fetchedAt,
-    },
-  };
-}
 function roadJourney(): SavedJourneyInput {
   const input = journey('walking-preview');
   input.query.mode = 'walk';
@@ -52,6 +26,16 @@ function roadJourney(): SavedJourneyInput {
   };
   return input;
 }
+test('a saved or swapped device endpoint is historical on both sides of old and compact journeys', () => {
+  for (const entry of [journey(), routedRoad(20)]) {
+    for (const field of ['originLabel', 'destinationLabel'] as const) {
+      const saved = readJourney(encodeJourney({ ...entry, [field]: 'La tua posizione', savedAt }));
+      assert.equal(saved[field], 'Posizione al salvataggio');
+      assert.deepEqual(saved.query, entry.query);
+    }
+  }
+});
+
 function memory(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
   const calls: { method: 'get' | 'set' | 'remove'; key: string }[] = [];
@@ -77,7 +61,7 @@ test('one explicit selected plan round-trips query, original age and all timing 
   assert.equal(disk.calls.filter(call => call.method !== 'get').length, 0);
   const input = journey();
   assert.equal(await store.saveJourney(input), true);
-  const first = store.getSnapshot().journey!;
+  const first = store.getSnapshot().journeys[0]!;
   assert.equal(first.savedAt, savedAt);
   assert.equal(first.plan.fetchedAt, fetchedAt);
   assert.deepEqual(first.query, input.query);
@@ -85,17 +69,17 @@ test('one explicit selected plan round-trips query, original age and all timing 
   assert.deepEqual(first.plan.legs.map(leg => leg.realTime), [true, false, false, false]);
   const restored = createSavedTravel({ ...options, now: () => savedAt + 86_400_000 });
   await restored.initialize(disk);
-  assert.deepEqual(restored.getSnapshot().journey, first);
+  assert.deepEqual(restored.getSnapshot().journeys[0], first);
   assert.equal(restored.getSnapshot().journeyStatus, 'ready');
   assert.equal(restored.getSnapshot().journeyFailure, null);
   assert.equal(disk.calls.filter(call => call.method === 'set').length, 1, 'Restore must not rewrite timestamps');
   assert.equal(await restored.saveJourney(journey('replacement')), true);
-  assert.equal(restored.getSnapshot().journey?.plan.id, 'replacement');
-  assert.equal(await restored.clearJourney(), true);
+  assert.equal(restored.getSnapshot().journeys[0]?.plan.id, 'replacement');
+  assert.equal(await restored.clearJourneys(), true);
   assert.equal(disk.values.has(JOURNEY_STORAGE_KEY), false);
-  assert.equal(restored.getSnapshot().journey, null);
+  assert.equal(restored.getSnapshot().journeys.length, 0);
   const empty = createSavedTravel(options); await empty.initialize(disk);
-  assert.equal(empty.getSnapshot().journey, null);
+  assert.equal(empty.getSnapshot().journeys.length, 0);
 });
 
 test('road plans and fixed Rome departure/arrival queries survive without inventing fields', async () => {
@@ -105,10 +89,134 @@ test('road plans and fixed Rome departure/arrival queries survive without invent
     const disk = memory(); const store = createSavedTravel(options); await store.initialize(disk);
     assert.equal(await store.saveJourney(input), true);
     const restored = createSavedTravel(options); await restored.initialize(disk);
-    assert.deepEqual(restored.getSnapshot().journey?.query, input.query);
-    assert.equal(restored.getSnapshot().journey?.plan.departureAt, input.plan.departureAt);
-    assert.equal(restored.getSnapshot().journey?.plan.legs[0]?.steps.length, input.plan.legs[0]!.steps.length);
+    assert.deepEqual(restored.getSnapshot().journeys[0]?.query, input.query);
+    assert.equal(restored.getSnapshot().journeys[0]?.plan.departureAt, input.plan.departureAt);
+    assert.equal(restored.getSnapshot().journeys[0]?.plan.legs[0]?.steps.length, input.plan.legs[0]!.steps.length);
   }
+});
+
+test('opening a saved road cannot carry an unrelated Mezzi date into a new trip', async () => {
+  for (const input of [roadJourney(), routedRoad(20, 'bicycle'), routedRoad(20, 'car')]) {
+    const when = { kind: 'arrive-by', date: '2026-10-12', time: '09:30' } as const;
+    input.query.transitTime = when;
+    const legacy = encodeJourney({ ...input, savedAt });
+    const disk = memory({ [JOURNEY_STORAGE_KEY]: legacy });
+    const store = createSavedTravel(options);
+    await store.initialize(disk);
+    assert.deepEqual(store.getSnapshot().journeys[0]?.query.transitTime, { kind: 'now' });
+    assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), legacy, 'loading old saves never rewrites storage');
+    assert.equal(await store.saveJourney(input), true);
+    assert.deepEqual(store.getSnapshot().journeys[0]?.query.transitTime, { kind: 'now' });
+    assert.doesNotMatch(disk.values.get(JOURNEY_STORAGE_KEY)!, /arrive-by/);
+    assert.deepEqual(input.query.transitTime, when, 'comparing modes in the open planner still keeps the time');
+  }
+});
+
+test('long routed roads fit the saved journey and restore exact identity, path, steps and source age', async () => {
+  for (const mode of ['car', 'bicycle', 'walk'] as const) {
+    const input = routedRoad(5_000, mode);
+    const disk = memory(); const store = createSavedTravel(options); await store.initialize(disk);
+    assert.ok(Buffer.byteLength(journeyBytes(input)) > MAX_JOURNEY_BYTES);
+    assert.equal(await store.saveJourney(input), true);
+    const raw = disk.values.get(JOURNEY_STORAGE_KEY)!;
+    assert.ok(Buffer.byteLength(raw) < MAX_JOURNEY_BYTES / 2);
+    const restored = createSavedTravel(options); await restored.initialize(disk);
+    const saved = restored.getSnapshot().journeys[0]!;
+    assert.deepEqual(saved, store.getSnapshot().journeys[0]);
+    assert.equal(saved.plan.id, input.plan.id);
+    assert.equal(saved.plan.legs[0]!.id, input.plan.legs[0]!.id);
+    assert.deepEqual(saved.plan.geometry, input.plan.geometry);
+    assert.deepEqual(saved.plan.legs[0]!.steps, input.plan.legs[0]!.steps);
+    assert.equal(saved.plan.fetchedAt, fetchedAt);
+    assert.equal(saved.savedAt, savedAt);
+    assert.equal(disk.calls.filter(call => call.method === 'set').length, 1);
+  }
+});
+
+test('old road records are read without migration and only exact road duplicates can change format', async () => {
+  const original = routedRoad(5); const raw = journeyBytes(original);
+  const disk = memory({ [JOURNEY_STORAGE_KEY]: raw }); const store = createSavedTravel(options); await store.initialize(disk);
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, original.plan.id);
+  assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), raw);
+  assert.ok(disk.calls.every(call => call.method === 'get'));
+  const distinctPath = routedRoad(5); distinctPath.plan.legs[0]!.geometry = [from, ...distinctPath.plan.geometry.slice(1)];
+  const distinctLeg = routedRoad(5); distinctLeg.plan.legs[0]!.id = 'another-leg';
+  const customId = routedRoad(5); customId.plan.id = customId.plan.legs[0]!.id = 'another-route';
+  for (const input of [distinctPath, distinctLeg, customId, journey()]) {
+    assert.equal(await store.saveJourney(input), true);
+    const stored = JSON.parse(disk.values.get(JOURNEY_STORAGE_KEY)!);
+    const first = stored.version === 3 ? JSON.parse(stored.journeys[0]) : stored;
+    assert.equal(first.version, 1);
+    const restored = createSavedTravel(options); await restored.initialize(disk);
+    assert.deepEqual(restored.getSnapshot().journeys[0], store.getSnapshot().journeys[0]);
+  }
+});
+
+test('version 2 defines exact longitude-first road identities independently of the current router', async () => {
+  const saved = roadJourney(); const leg = saved.plan.legs[0]!;
+  saved.query.from = { longitude: -122.4345687, latitude: 37.76 };
+  saved.query.to = { longitude: -122.45, latitude: 37.73 };
+  leg.steps[0]!.coordinate = saved.query.from;
+  const plan = {
+    ...saved.plan, id: undefined, geometry: [[-122.4345687, 37.76], [-122.45, 37.73]],
+    legs: [{ ...leg, id: undefined, geometry: undefined }],
+  };
+  const raw = JSON.stringify({ version: 2, journey: { ...saved, savedAt, plan } });
+  const disk = memory({ [JOURNEY_STORAGE_KEY]: raw });
+  const restored = createSavedTravel(options); await restored.initialize(disk);
+  const route = restored.getSnapshot().journeys[0]!.plan;
+  assert.equal(route.id, 'road:walk:[[-122.4345687,37.76],[-122.45,37.73]]');
+  assert.equal(route.legs[0]!.id, route.id);
+  assert.deepEqual(route.geometry, [saved.query.from, saved.query.to]);
+  assert.deepEqual(route.legs[0]!.geometry, route.geometry);
+  assert.ok(disk.calls.every(call => call.method === 'get'));
+});
+
+test('invalid or ambiguous compact roads stay unavailable without altering their stored bytes', async () => {
+  const disk = memory(); const store = createSavedTravel(options); await store.initialize(disk);
+  assert.equal(await store.saveJourney(routedRoad(5)), true);
+  const raw = disk.values.get(JOURNEY_STORAGE_KEY)!;
+  const { journey: saved } = JSON.parse(raw);
+  const { plan } = saved; const [leg] = plan.legs;
+  for (const change of [
+    { geometry: [[7, 45], [7, 91]] }, { geometry: [[7, 45], [7, '45']] }, { geometry: [[7, 45]] },
+    { geometry: Array(10_000).fill([7, 45]) }, { legs: [leg, leg] }, { mode: 'transit' }, { id: 'ambiguous' },
+    { legs: [{ ...leg, id: 'ambiguous' }] }, { legs: [{ ...leg, geometry: [] }] },
+    { legs: [{ ...leg, mode: 'walk' }] }, { legs: [{ ...leg, transitLeg: true }] }, { fetchedAt: -1 },
+  ]) {
+    const corrupt = JSON.stringify({ version: 2, journey: { ...saved, plan: { ...plan, ...change } } });
+    const sample = memory({ [JOURNEY_STORAGE_KEY]: corrupt });
+    const restored = createSavedTravel(options); await restored.initialize(sample);
+    assert.equal(restored.getSnapshot().journeyStatus, 'unavailable');
+    assert.equal(restored.getSnapshot().journeys.length, 0);
+    assert.equal(sample.values.get(JOURNEY_STORAGE_KEY), corrupt);
+  }
+});
+
+test('missing points, oversized records and failed compact saves retain the last committed journey', async () => {
+  const disk = memory(); const store = createSavedTravel(options);
+  let fail = false;
+  await store.initialize({ ...disk, setItem: async (key, value) => {
+    if (fail) throw new Error('Storage unavailable');
+    return disk.setItem(key, value);
+  } });
+  assert.equal(await store.saveJourney(routedRoad(10)), true);
+  const previous = store.getSnapshot().journeys[0]; const raw = disk.values.get(JOURNEY_STORAGE_KEY);
+  const damaged = routedRoad(5);
+  const path = damaged.plan.geometry.slice(); delete path[2];
+  damaged.plan.legs[0]!.geometry = path;
+  assert.equal(await store.saveJourney(damaged), false);
+  assert.equal(store.getSnapshot().journeyFailure, 'invalid-data');
+  const oversized = routedRoad(5);
+  oversized.plan.legs[0]!.steps = Array(135).fill({ instruction: '🚌'.repeat(1_000), distanceMeters: 1 });
+  assert.equal(await store.saveJourney(oversized), false);
+  assert.equal(store.getSnapshot().journeyFailure, 'too-large');
+  assert.equal(disk.calls.filter(call => call.method === 'set').length, 1);
+  fail = true;
+  assert.equal(await store.saveJourney(routedRoad(5_000)), false);
+  assert.equal(store.getSnapshot().journeyFailure, 'storage-unavailable');
+  assert.equal(store.getSnapshot().journeys[0], previous);
+  assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), raw);
 });
 
 test('allowlists discard nested extra fields and queued save captures an independent immutable input', async () => {
@@ -118,19 +226,20 @@ test('allowlists discard nested extra fields and queued save captures an indepen
   Object.assign(input.query, { unwanted: 'discard-me' });
   Object.assign(input.plan, { unwanted: 'discard-me' });
   Object.assign(input.plan.legs[0]!, { unwanted: 'discard-me' });
-  Object.assign(input.plan.legs[0]!.steps[0]!, { unwanted: 'discard-me' });
+  Object.assign(input.plan.legs[0]!.steps[0]!, { maneuver: { type: 'turn', modifier: 'right', unwanted: 'discard-me' }, unwanted: 'discard-me' });
   const saved = store.saveJourney(input);
   input.destinationLabel = 'Changed after click'; input.plan.geometry = [];
   assert.equal(await saved, true);
-  assert.equal(store.getSnapshot().journey?.destinationLabel, 'Fermata pubblica');
-  assert.equal(store.getSnapshot().journey?.plan.geometry.length, 2);
+  assert.equal(store.getSnapshot().journeys[0]?.destinationLabel, 'Fermata pubblica');
+  assert.equal(store.getSnapshot().journeys[0]?.plan.geometry.length, 2);
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY)!.includes('discard-me'), false);
-  assert.ok(Object.isFrozen(store.getSnapshot().journey?.plan.legs[0]));
+  assert.ok(Object.isFrozen(store.getSnapshot().journeys[0]?.plan.legs[0]));
   const raw = JSON.parse(disk.values.get(JOURNEY_STORAGE_KEY)!);
   raw.journey.plan.legs[0].steps[0].unwanted = 'discard-me';
   disk.values.set(JOURNEY_STORAGE_KEY, JSON.stringify(raw));
   const restored = createSavedTravel(options); await restored.initialize(disk);
   assert.equal(JSON.stringify(restored.getSnapshot()).includes('discard-me'), false);
+  assert.deepEqual(restored.getSnapshot().journeys[0]?.plan.legs[0]!.steps[0]!.maneuver, { type: 'turn', modifier: 'right' });
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY)!.includes('discard-me'), true, 'Reading must not silently rewrite stored bytes');
 });
 
@@ -165,7 +274,7 @@ test('malformed nested schema and inconsistent plans never replace the last save
     const input = structuredClone(journey('invalid-replacement')); corrupt(input);
     assert.equal(await store.saveJourney(input), false);
     assert.equal(store.getSnapshot().journeyFailure, 'invalid-data');
-    assert.equal(store.getSnapshot().journey?.plan.id, 'selected-alternative');
+    assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'selected-alternative');
     assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), original);
   }
 });
@@ -186,7 +295,8 @@ test('byte bounds include UTF-8 and collection limits without truncating the exi
 });
 
 test('corrupt or unsupported journey bytes remain untouched while valid stops still load', async () => {
-  for (const raw of ['', '{', '{}', '{"version":2,"journey":{}}', '{"version":1,"journey":null}', 'x'.repeat(MAX_JOURNEY_BYTES + 1)]) {
+  const unsupported = JSON.stringify({ version: 3, journey: { ...journey(), savedAt } });
+  for (const raw of ['', '{', '{}', unsupported, '{"version":2,"journey":{}}', '{"version":1,"journey":null}', 'x'.repeat(MAX_JOURNEY_BYTES + 1)]) {
     const disk = memory({ [JOURNEY_STORAGE_KEY]: raw, [STOPS_STORAGE_KEY]: stopBytes() });
     const store = createSavedTravel(options); await store.initialize(disk);
     assert.equal(store.getSnapshot().journeyStatus, 'unavailable');
@@ -194,7 +304,10 @@ test('corrupt or unsupported journey bytes remain untouched while valid stops st
     assert.equal(store.getSnapshot().stops[0]?.current?.id, stopA.id);
     assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), raw);
     assert.equal(disk.calls.filter(call => call.method !== 'get').length, 0);
-    assert.equal(await store.saveJourney(journey()), true, 'An explicit replacement may repair the journey');
+    assert.equal(await store.saveJourney(journey()), false, 'A new trip must never overwrite an unreadable collection');
+    assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), raw);
+    assert.equal(await store.clearJourneys(), true);
+    assert.equal(await store.saveJourney(journey()), true);
     assert.equal(store.getSnapshot().journeyStatus, 'ready');
   }
 });
@@ -210,7 +323,7 @@ test('failed reads keep independent outcomes and do not overwrite unreadable byt
   assert.equal(store.getSnapshot().stopsStatus, 'ready');
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), journeyBytes());
   assert.equal(JSON.stringify(store.getSnapshot()).includes('private storage error'), false);
-  assert.equal(await store.clearJourney(), true);
+  assert.equal(await store.clearJourneys(), true);
   assert.equal(store.getSnapshot().journeyStatus, 'ready');
   assert.equal(store.getSnapshot().journeyFailure, null);
   assert.equal(disk.values.has(JOURNEY_STORAGE_KEY), false);
@@ -221,8 +334,8 @@ test('failed save and failed removal preserve committed values and report no suc
   const store = createSavedTravel(options);
   await store.initialize({ ...disk, setItem: async () => { throw new Error('full'); }, removeItem: async () => { throw new Error('unavailable'); } });
   assert.equal(await store.saveJourney(journey('replacement')), false);
-  assert.equal(await store.clearJourney(), false);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'selected-alternative');
+  assert.equal(await store.clearJourneys(), false);
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'selected-alternative');
   assert.equal(store.getSnapshot().journeyFailure, 'storage-unavailable');
   assert.equal(await store.saveStop(stopB.id), false);
   assert.equal(await store.removeStop(stopA.id), false);
@@ -239,18 +352,18 @@ test('clear wins delayed initialization for both keys without waiting for the re
   const journeyRead = deferred<string | null>(); const stopsRead = deferred<string | null>();
   const store = createSavedTravel(options);
   const initialized = store.initialize({ ...disk, getItem: key => key === JOURNEY_STORAGE_KEY ? journeyRead.promise : stopsRead.promise });
-  assert.equal(await store.clearJourney(), true);
+  assert.equal(await store.clearJourneys(), true);
   assert.equal(await store.clearStops(), true);
   journeyRead.resolve(originalJourney); stopsRead.resolve(originalStops);
   await initialized;
-  assert.equal(store.getSnapshot().journey, null);
+  assert.equal(store.getSnapshot().journeys.length, 0);
   assert.deepEqual(store.getSnapshot().stops, []);
   assert.equal(store.getSnapshot().journeyStatus, 'ready');
   assert.equal(store.getSnapshot().stopsStatus, 'ready');
   assert.equal(disk.values.size, 0);
 });
 
-test('explicit replacement wins delayed initialization; failed replacement still recovers the original read', async () => {
+test('saving waits for availability, never replacing an unread legacy save', async () => {
   for (const fail of [false, true]) {
     const disk = memory({ [JOURNEY_STORAGE_KEY]: journeyBytes() }); const reading = deferred<string | null>();
     const store = createSavedTravel(options);
@@ -258,9 +371,13 @@ test('explicit replacement wins delayed initialization; failed replacement still
       getItem: key => key === JOURNEY_STORAGE_KEY ? reading.promise : disk.getItem(key),
       setItem: async (key, value) => { if (fail) throw new Error('full'); await disk.setItem(key, value); },
     });
-    assert.equal(await store.saveJourney(journey('new')), !fail);
+    assert.equal(await store.saveJourney(journey('new')), false);
+    assert.equal(store.getSnapshot().journeyFailure, 'not-ready');
     reading.resolve(journeyBytes()); await initialized;
-    assert.equal(store.getSnapshot().journey?.plan.id, fail ? 'selected-alternative' : 'new');
+    assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'selected-alternative');
+    assert.equal(await store.saveJourney(journey('new')), !fail);
+    assert.equal(store.getSnapshot().journeys.length, fail ? 1 : 2);
+    assert.equal(store.getSnapshot().journeys[0]?.plan.id, fail ? 'selected-alternative' : 'new');
     assert.equal(store.getSnapshot().journeyFailure, fail ? 'storage-unavailable' : null);
   }
 });
@@ -274,16 +391,16 @@ test('serialized older writes cannot resurrect a cleared journey, while a later 
     await disk.setItem(key, value);
   } });
   const oldSave = store.saveJourney(journey('old')); await started.promise;
-  const cleared = store.clearJourney();
+  const cleared = store.clearJourneys();
   const seen: (string | undefined)[] = [];
-  store.subscribe(() => seen.push(store.getSnapshot().journey?.plan.id));
+  store.subscribe(() => seen.push(store.getSnapshot().journeys[0]?.plan.id));
   assert.equal(disk.calls.filter(call => call.method === 'remove').length, 0, 'Removal must follow the older write');
   writing.resolve(); assert.equal(await oldSave, true); assert.equal(await cleared, true);
   assert.equal(disk.values.has(JOURNEY_STORAGE_KEY), false);
-  assert.equal(store.getSnapshot().journey, null);
+  assert.equal(store.getSnapshot().journeys.length, 0);
   assert.ok(!seen.includes('old'));
   assert.equal(await store.saveJourney(journey('deliberate-later-save')), true);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'deliberate-later-save');
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'deliberate-later-save');
 });
 
 test('a notification from the other key cannot expose an old read while removal is pending', async () => {
@@ -294,12 +411,12 @@ test('a notification from the other key cannot expose an old read while removal 
     getItem: key => key === JOURNEY_STORAGE_KEY ? reading.promise : disk.getItem(key),
     removeItem: async key => { removalStarted.resolve(); await removing.promise; await disk.removeItem(key); },
   });
-  const cleared = store.clearJourney(); await removalStarted.promise;
+  const cleared = store.clearJourneys(); await removalStarted.promise;
   reading.resolve(journeyBytes()); await initialized;
   assert.equal(await store.saveStop(stopA.id), true, 'The other key remains independently writable');
-  assert.equal(store.getSnapshot().journey, null, 'An unrelated notification must not reveal the obsolete read');
+  assert.equal(store.getSnapshot().journeys.length, 0, 'An unrelated notification must not reveal the obsolete read');
   removing.resolve(); assert.equal(await cleared, true);
-  assert.equal(store.getSnapshot().journey, null);
+  assert.equal(store.getSnapshot().journeys.length, 0);
 });
 
 test('a failed removal after a late read shows the retained record and an honest error', async () => {
@@ -310,10 +427,10 @@ test('a failed removal after a late read shows the retained record and an honest
     getItem: key => key === JOURNEY_STORAGE_KEY ? reading.promise : disk.getItem(key),
     removeItem: async () => { await removing.promise; throw new Error('failed removal'); },
   });
-  const cleared = store.clearJourney();
+  const cleared = store.clearJourneys();
   reading.resolve(journeyBytes()); await initialized;
   removing.resolve(); assert.equal(await cleared, false);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'selected-alternative');
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'selected-alternative');
   assert.equal(store.getSnapshot().journeyFailure, 'storage-unavailable');
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), journeyBytes());
 });
@@ -326,10 +443,10 @@ test('a queued failure retains the last committed earlier write and queues remai
   } });
   const first = store.saveJourney(journey('first')); const second = store.saveJourney(journey('second'));
   assert.equal(await first, true); assert.equal(await second, false);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'first');
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'first');
   assert.equal(store.getSnapshot().journeyFailure, 'storage-unavailable');
   assert.equal(await store.saveJourney(journey('third')), true);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'third');
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'third');
   assert.equal(store.getSnapshot().journeyFailure, null);
 });
 
@@ -354,6 +471,49 @@ test('saved stops use exact installed ID/code/coordinates; missing or changed id
   const upgraded = createSavedTravel({ ...options, datasetVersion: '20261012' }); await upgraded.initialize(disk);
   assert.equal(upgraded.getSnapshot().stops[0]!.current?.id, stopA.id, 'An unchanged stop remains usable in a newer package');
   assert.equal(upgraded.getSnapshot().stops[0]!.saved.datasetVersion, '20261011');
+});
+
+test('a saved public line survives restart and new timetables, never substituting a similar line or a moved platform', async () => {
+  const disk = memory({ [STOPS_STORAGE_KEY]: stopBytes() });
+  let latest = { ...stopA, lines: ['13', '13+', '58/'] };
+  const active = { ...options, getStop: (id: string) => id === latest.id ? latest : installed.get(id) };
+  const store = createSavedTravel(active);
+  await store.initialize(disk);
+  assert.equal(store.getSnapshot().stops[0]!.line, undefined, 'an earlier save still opens every line');
+  assert.ok(await store.saveStop(latest, '13+'));
+  const original = disk.values.get(STOPS_STORAGE_KEY);
+  const reload = async () => {
+    const reopened = createSavedTravel({ ...active, datasetVersion: '20261012' });
+    await reopened.initialize(disk);
+    return reopened.getSnapshot().stops[0]!;
+  };
+  const initial = await reload();
+  assert.equal(initial.line, '13+');
+  assert.equal(initial.saved.line, '13+');
+  latest = { ...latest, name: 'RUBIANA · CENTRO', lines: ['58/', '13+', '13'] };
+  assert.equal((await reload()).line, '13+');
+  latest = { ...latest, lines: ['13', '58/'] };
+  const changed = await reload();
+  assert.equal(changed.current?.code, latest.code);
+  assert.equal(changed.saved.line, '13+');
+  assert.equal(changed.line, undefined, '13+ must not quietly turn into 13');
+  assert.equal(await store.saveStop(latest, '13+'), false);
+  assert.equal(store.getSnapshot().stopsFailure, 'line-unavailable');
+  const shown = latest;
+  latest = { ...latest, coordinate: { ...from, longitude: from.longitude + 0.00001 }, lines: ['13+'] };
+  const moved = await reload();
+  assert.equal(moved.current, null);
+  assert.equal(moved.line, undefined);
+  assert.equal(await store.saveStop(shown), false, 'a stale tap cannot save a different platform');
+  assert.equal(store.getSnapshot().stopsFailure, 'stop-unavailable');
+  assert.equal(disk.values.get(STOPS_STORAGE_KEY), original);
+  latest = { ...shown, lines: ['13+', '58/'] };
+  assert.equal((await reload()).line, '13+', 'rollback restores the old preference without rewriting it');
+  assert.ok(await store.saveStop(latest, '58/'));
+  assert.equal((await reload()).line, '58/');
+  assert.ok(await store.saveStop(latest));
+  assert.equal((await reload()).saved.line, undefined, 'removing the filter keeps the saved stop');
+  assert.equal(store.getSnapshot().stops.length, 1);
 });
 
 test('explicit save replaces a changed same-ID stop; a failed replacement preserves the unavailable shortcut', async () => {
@@ -430,7 +590,7 @@ test('stable subscriptions, idempotent initialization and observers cannot break
   const unsubscribe = subscribe(() => { observed++; throw new Error('Observer failure'); });
   assert.equal(await store.saveJourney(journey()), true);
   assert.equal(observed, 1); unsubscribe();
-  assert.equal(await store.clearJourney(), true);
+  assert.equal(await store.clearJourneys(), true);
   assert.equal(observed, 1);
   assert.equal(store.getSnapshot, getSnapshot); assert.equal(store.subscribe, subscribe);
 });
@@ -449,6 +609,7 @@ test('failure callbacks contain only fixed states at actual read, parse, write a
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), 'private malformed record');
   await store.initialize(disk);
   assert.equal(events.length, 2, 'Idempotent initialization cannot duplicate failure events');
+  assert.equal(await store.clearJourneys(), true);
   assert.equal(await store.saveJourney(journey()), true);
   assert.equal(await store.clearStops(), true);
   assert.equal(events.length, 2, 'Successful recovery is not a failure');
@@ -460,7 +621,7 @@ test('failure callbacks contain only fixed states at actual read, parse, write a
   });
   assert.equal(await failed.saveJourney(journey()), false);
   assert.equal(await failed.saveStop(stopA.id), false);
-  assert.equal(await failed.clearJourney(), false);
+  assert.equal(await failed.clearJourneys(), false);
   assert.equal(await failed.clearStops(), false);
   assert.deepEqual(events.slice(2), [['write-failed'], ['write-failed'], ['remove-failed'], ['remove-failed']]);
   assert.equal(JSON.stringify(events).includes('private'), false);
@@ -469,7 +630,7 @@ test('failure callbacks contain only fixed states at actual read, parse, write a
 });
 
 test('unsupported and oversized persisted data emit invalid without exposing bytes or repeating on rejected edits', async () => {
-  for (const raw of ['{"version":2,"journey":{}}', '🚌'.repeat(MAX_JOURNEY_BYTES)]) {
+  for (const raw of ['{"version":3,"journey":{}}', '🚌'.repeat(MAX_JOURNEY_BYTES)]) {
     const events: string[] = [];
     const disk = memory({ [JOURNEY_STORAGE_KEY]: raw, [STOPS_STORAGE_KEY]: '{"version":2,"stops":[]}' });
     const store = createSavedTravel({ ...options, onFailure: state => { events.push(state); } });
@@ -518,15 +679,20 @@ test('throwing failure callbacks cannot change storage outcomes, preserved value
   assert.equal(store.getSnapshot().journeyFailure, 'storage-unavailable');
   assert.equal(store.getSnapshot().stopsFailure, 'invalid-data');
   assert.equal(await store.saveJourney(journey('replacement')), false);
-  assert.equal(await store.clearJourney(), false);
+  assert.equal(await store.clearJourneys(), false);
   assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), journeyBytes());
-  assert.deepEqual(events, ['read-failed', 'invalid', 'write-failed', 'remove-failed']);
+  assert.deepEqual(events, ['read-failed', 'invalid', 'remove-failed']);
+  fail = false;
+  assert.equal(await store.clearJourneys(), true);
+  fail = true;
+  assert.equal(await store.saveJourney(journey('replacement')), false);
+  assert.deepEqual(events, ['read-failed', 'invalid', 'remove-failed', 'write-failed']);
   fail = false;
   assert.equal(await store.saveJourney(journey('replacement')), true);
-  assert.equal(store.getSnapshot().journey?.plan.id, 'replacement');
-  assert.equal(await store.clearJourney(), true);
+  assert.equal(store.getSnapshot().journeys[0]?.plan.id, 'replacement');
+  assert.equal(await store.clearJourneys(), true);
   assert.equal(await store.clearStops(), true);
-  assert.equal(store.getSnapshot().journey, null);
+  assert.equal(store.getSnapshot().journeys.length, 0);
   assert.deepEqual(store.getSnapshot().stops, []);
   assert.equal(events.length, 4);
 });
@@ -534,4 +700,79 @@ test('throwing failure callbacks cannot change storage outcomes, preserved value
 test('a package with a blank feed version still records a dataset for saved stops', () => {
   assert.equal(datasetLabel({ feedVersion: '', packageHash: 'a'.repeat(64) }), 'a'.repeat(64));
   assert.equal(datasetLabel({ feedVersion: '20261011', packageHash: 'a'.repeat(64) }), '20261011');
+});
+
+test('restoring saved stops defers catalog work until the shortcut is read, keeping identity validation and immutable data', async () => {
+  let lookups = 0;
+  const store = createSavedTravel({ ...options, getStop: id => { lookups++; return installed.get(id); } });
+  await store.initialize(memory({ [STOPS_STORAGE_KEY]: stopBytes() }));
+  const entry = store.getSnapshot().stops[0]!;
+  assert.equal(lookups, 0, 'reading storage at app launch does not need the transit catalog');
+  assert.equal(entry.saved.code, stopA.code);
+  assert.ok(Object.isFrozen(entry.saved.coordinate));
+  assert.equal(entry.current?.id, stopA.id);
+  assert.ok(Object.isFrozen(entry.current?.lines));
+  assert.equal(entry.current, entry.current);
+  assert.equal(lookups, 1, 'one lookup for this snapshot');
+});
+
+test('add a return, another mode and a second departure to a legacy trip without losing a selection', async () => {
+  const outbound = journeyBytes();
+  const disk = memory({ [JOURNEY_STORAGE_KEY]: outbound });
+  const store = createSavedTravel(options); await store.initialize(disk);
+  assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), outbound, 'reading an older trip never migrates storage');
+  const returning = roadJourney();
+  returning.query = { ...returning.query, from: to, to: from };
+  await Promise.all([store.saveJourney(returning), store.saveJourney(roadJourney()), store.saveJourney(journey('later'))]);
+  const stored = store.getSnapshot().journeys;
+  assert.equal(stored.length, 4);
+  const reopened = createSavedTravel(options); await reopened.initialize(disk);
+  const saved = reopened.getSnapshot().journeys;
+  assert.deepEqual(saved, stored);
+  assert.deepEqual(saved.map(item => item.plan.id), ['later', 'walking-preview', 'walking-preview', 'selected-alternative']);
+  assert.deepEqual(saved[2]!.query, returning.query);
+  assert.equal(await reopened.removeJourney(saved[1]!), true);
+  assert.deepEqual(reopened.getSnapshot().journeys, [saved[0]!, saved[2]!, saved[3]!]);
+  const refreshed = { ...returning, plan: { ...returning.plan, id: 'alternate road', fetchedAt: savedAt } };
+  assert.equal(await reopened.saveJourney(refreshed), true);
+  assert.equal(await reopened.removeJourney(saved[2]!), true, 'obsolete confirmation is harmless');
+  const final = createSavedTravel(options); await final.initialize(disk);
+  assert.deepEqual(final.getSnapshot().journeys.map(item => item.plan.id), ['alternate road', 'later', 'selected-alternative']);
+  for (const item of final.getSnapshot().journeys.slice(0, 2)) await final.removeJourney(item);
+  assert.equal(final.getSnapshot().journeys.length, 1);
+  assert.deepEqual(readJourney(disk.values.get(JOURNEY_STORAGE_KEY)!), saved[3]!);
+  await final.removeJourney(final.getSnapshot().journeys[0]!);
+  assert.equal(disk.values.has(JOURNEY_STORAGE_KEY), false);
+});
+
+test('both collection limits refuse another trip without evicting any saved data', async () => {
+  const disk = memory(); const store = createSavedTravel(options); await store.initialize(disk);
+  for (let i = 0; i < MAX_SAVED_JOURNEYS; i++) assert.equal(await store.saveJourney(journey(String(i))), true);
+  const full = disk.values.get(JOURNEY_STORAGE_KEY);
+  assert.equal(await store.saveJourney(journey('one-too-many')), false);
+  assert.equal(store.getSnapshot().journeyFailure, 'journeys-full');
+  assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), full);
+  assert.equal(await store.saveJourney(journey('0')), true, 'refreshing one saved departure needs no extra slot');
+  assert.equal(store.getSnapshot().journeys.length, MAX_SAVED_JOURNEYS);
+  await store.clearJourneys();
+  const large = (i: number) => journey(String(i) + '🎒'.repeat(60_000));
+  for (let i = 0; i < 4; i++) assert.equal(await store.saveJourney(large(i)), true);
+  const bytes = disk.values.get(JOURNEY_STORAGE_KEY)!;
+  assert.ok(Buffer.byteLength(bytes) <= MAX_JOURNEYS_BYTES);
+  assert.equal(await store.saveJourney(large(4)), false);
+  assert.equal(store.getSnapshot().journeyFailure, 'journeys-full');
+  assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), bytes);
+  const reopened = createSavedTravel(options); await reopened.initialize(disk);
+  assert.deepEqual(reopened.getSnapshot().journeys, store.getSnapshot().journeys);
+});
+
+test('a damaged or duplicate member cannot turn a collection into a partial rewrite', async () => {
+  for (const item of ['{', 'null', 2, journeyBytes()]) {
+    const bytes = JSON.stringify({ version: 3, journeys: [journeyBytes(), item] });
+    const disk = memory({ [JOURNEY_STORAGE_KEY]: bytes });
+    const store = createSavedTravel(options); await store.initialize(disk);
+    assert.equal(store.getSnapshot().journeyStatus, 'unavailable');
+    assert.equal(await store.saveJourney(roadJourney()), false);
+    assert.equal(disk.values.get(JOURNEY_STORAGE_KEY), bytes);
+  }
 });

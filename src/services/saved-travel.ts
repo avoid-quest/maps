@@ -1,13 +1,21 @@
+import { roadManeuver } from '../domain/road-maneuver';
+import { journeyKeyForPlan, routeQueryKey, savedEndpointLabel } from '../domain/route-endpoints';
 import type { Coordinate, RouteIntermediateStop, RouteLeg, RoutePlan, RouteStep, RouteStop, Stop, TransitTime, TravelMode } from '../domain/types';
 import { catalogStop, catalogVersion, subscribeCatalog } from '../transit-data/stop-catalog';
 import { diagnostics } from './diagnostics';
+import { samePlatform } from './transit-stop-matching';
 import { resolveTransitTime } from './transit-time';
 
 export const JOURNEY_STORAGE_KEY = '@avoid-maps/saved-journey-v1';
 export const STOPS_STORAGE_KEY = '@avoid-maps/saved-stops-v1';
 export const MAX_JOURNEY_BYTES = 512 * 1024;
+// Keep the entire collection in one atomic write, below Android's SQLite
+// cursor window. Never make space by silently throwing away another trip.
+export const MAX_SAVED_JOURNEYS = 12;
+export const MAX_JOURNEYS_BYTES = 1024 * 1024;
 export const MAX_STOPS_BYTES = 64 * 1024;
 export const MAX_SAVED_STOPS = 100;
+const MAX_JOURNEY_POINTS = 20_000;
 
 export interface SavedJourneyInput {
   query: { from: Coordinate; to: Coordinate; mode: TravelMode; transitTime: TransitTime };
@@ -18,14 +26,20 @@ export interface SavedJourneyInput {
 export interface SavedJourney extends SavedJourneyInput { savedAt: number }
 export interface SavedStop {
   id: string; code: string; name: string; coordinate: Coordinate; datasetVersion: string;
+  /** The public line selected at save time. Never inferred from a departure. */
+  line?: string;
 }
-export interface SavedStopEntry { saved: SavedStop; current: Stop | null }
-export type SavedTravelFailure = 'invalid-data' | 'too-large' | 'storage-unavailable' | 'stop-unavailable' | 'limit-reached' | 'not-ready';
+export interface SavedStopEntry {
+  saved: SavedStop; current: Stop | null;
+  /** Only present while the active timetable still publishes this line at this platform. */
+  line?: string;
+}
+export type SavedTravelFailure = 'invalid-data' | 'too-large' | 'storage-unavailable' | 'stop-unavailable' | 'line-unavailable' | 'limit-reached' | 'journeys-full' | 'not-ready';
 /** Diagnostic events deliberately carry no saved values, identifiers or raw errors. */
 export type SavedTravelFailureEvent = 'read-failed' | 'write-failed' | 'remove-failed' | 'invalid';
 type LoadStatus = 'loading' | 'ready' | 'unavailable';
 export interface SavedTravelSnapshot {
-  journey: SavedJourney | null;
+  journeys: readonly SavedJourney[];
   stops: readonly SavedStopEntry[];
   journeyStatus: LoadStatus;
   stopsStatus: LoadStatus;
@@ -58,6 +72,8 @@ function record(value: unknown): Record<string, unknown> {
 function list(value: unknown, maximum: number, minimum = 0): unknown[] {
   if (!Array.isArray(value) || value.length < minimum) invalid();
   if (value.length > maximum) invalid('too-large');
+  // map and every skip sparse entries. A missing point must never pass as an identical path.
+  for (let i = 0; i < value.length; i++) if (value[i] === undefined) invalid();
   return value;
 }
 function finite(value: unknown, maximum: number, minimum = 0): number {
@@ -88,7 +104,7 @@ function optional<T>(value: unknown, parse: (value: unknown) => T): T | undefine
 }
 
 /** No TextEncoder dependency: Hermes and the browser use the same UTF-8 storage bound. */
-function withinBytes(value: string, maximum: number): void {
+export function withinBytes(value: string, maximum: number): void {
   if (value.length > maximum) invalid('too-large');
   let bytes = 0;
   for (let index = 0; index < value.length; index++) {
@@ -104,9 +120,7 @@ function decode(raw: string, maximum: number): Record<string, unknown> {
   withinBytes(raw, maximum);
   let value: unknown;
   try { value = JSON.parse(raw); } catch { invalid(); }
-  const envelope = record(value);
-  if (envelope.version !== 1) invalid();
-  return envelope;
+  return record(value);
 }
 function encode(value: unknown, maximum: number): string {
   const serialized = JSON.stringify(value);
@@ -121,7 +135,7 @@ function freeze<T>(value: T): T {
   return value;
 }
 
-function transitTime(value: unknown): TransitTime {
+export function transitTime(value: unknown): TransitTime {
   const time = record(value);
   const kind = choice(time.kind, ['now', 'depart-at', 'arrive-by']);
   if (kind === 'now') return { kind };
@@ -133,7 +147,7 @@ function transitTime(value: unknown): TransitTime {
 /** Rebuild every nested object. Unknown fields never enter the saved record or UI. */
 function journeyInput(value: unknown): SavedJourneyInput {
   const input = record(value); const query = record(input.query);
-  let remainingPoints = 20_000; let remainingSteps = 2_000; let remainingText = MAX_JOURNEY_BYTES;
+  let remainingPoints = MAX_JOURNEY_POINTS; let remainingSteps = 2_000; let remainingText = MAX_JOURNEY_BYTES;
   function string(value: unknown, maximum = 512): string {
     const clean = text(value, maximum);
     remainingText -= clean.length;
@@ -144,7 +158,7 @@ function journeyInput(value: unknown): SavedJourneyInput {
     if (--remainingPoints < 0) invalid('too-large');
     return coordinate(value);
   }
-  const geometry = (value: unknown) => list(value, 20_000).map(point);
+  const geometry = (value: unknown) => list(value, MAX_JOURNEY_POINTS).map(point);
   function stop(value: unknown): RouteStop {
     const item = record(value);
     return {
@@ -168,7 +182,13 @@ function journeyInput(value: unknown): SavedJourneyInput {
   function step(value: unknown): RouteStep {
     if (--remainingSteps < 0) invalid('too-large');
     const item = record(value);
-    return { instruction: string(item.instruction, 2048), distanceMeters: finite(item.distanceMeters, 50_000_000), coordinate: optional(item.coordinate, point) };
+    const result: RouteStep = { instruction: string(item.instruction, 2048), distanceMeters: finite(item.distanceMeters, 50_000_000), coordinate: optional(item.coordinate, point) };
+    if (item.maneuver !== undefined) {
+      const turn = record(item.maneuver);
+      result.maneuver = roadManeuver(string(turn.type, 128), optional(turn.modifier, value => string(value, 32)),
+        optional(turn.exit, value => finite(value, 1000)), optional(turn.drivingSide, value => string(value, 12)));
+    }
+    return result;
   }
   function leg(value: unknown): RouteLeg {
     const item = record(value);
@@ -223,9 +243,12 @@ function journeyInput(value: unknown): SavedJourneyInput {
   if (plan.arrivalAt !== undefined && plan.legs.at(-1)!.arrivalAt !== undefined && plan.arrivalAt < plan.legs.at(-1)!.arrivalAt!) invalid();
   const transfers = Math.max(0, plan.legs.filter(item => item.transitLeg && !item.interlineWithPreviousLeg).length - 1);
   if (plan.transferCount !== transfers) invalid();
+  // A road preview has no timetable. Keep a Mezzi comparison time in the
+  // open planner only, including when reading an older saved road.
+  const when = transitTime(query.transitTime);
   return {
-    query: { from: point(query.from), to: point(query.to), mode, transitTime: transitTime(query.transitTime) },
-    originLabel: string(input.originLabel), destinationLabel: string(input.destinationLabel), plan,
+    query: { from: point(query.from), to: point(query.to), mode, transitTime: mode === 'transit' ? when : { kind: 'now' } },
+    originLabel: savedEndpointLabel(string(input.originLabel)), destinationLabel: savedEndpointLabel(string(input.destinationLabel)), plan,
   };
 }
 function validateTimes(value: { departureAt?: number; arrivalAt?: number; durationSeconds: number }, required: boolean): void {
@@ -234,18 +257,87 @@ function validateTimes(value: { departureAt?: number; arrivalAt?: number; durati
   if (departureAt === undefined || arrivalAt === undefined || arrivalAt < departureAt
     || Math.abs((arrivalAt - departureAt) / 1000 - value.durationSeconds) > 1) invalid();
 }
-function savedJourney(value: unknown): SavedJourney {
-  return { ...journeyInput(value), savedAt: timestamp(record(value).savedAt) };
+// In version 2 a single road path in [longitude, latitude] order also defines both IDs.
+// Keep this formula stable for old saves even if the router changes identity in the future.
+function storedRoadId(mode: string, coordinates: readonly unknown[]): string {
+  return `road:${mode}:${JSON.stringify(coordinates)}`;
+}
+export function encodeJourney(journey: SavedJourney | null): string {
+  if (!journey) invalid();
+  const { plan } = journey;
+  const [leg] = plan.legs;
+  if (plan.mode !== 'transit' && plan.legs.length === 1 && leg && !leg.transitLeg && leg.mode === plan.mode
+    && leg.id === plan.id && plan.geometry.length >= 2 && leg.geometry.length === plan.geometry.length
+    && leg.geometry.every(({ longitude, latitude }, i) => longitude === plan.geometry[i]!.longitude && latitude === plan.geometry[i]!.latitude)) {
+    const coordinates = plan.geometry.map(({ longitude, latitude }) => [longitude, latitude]);
+    if (plan.id === storedRoadId(plan.mode, coordinates)) {
+      const compact = { ...plan, id: undefined, geometry: coordinates, legs: [{ ...leg, id: undefined, geometry: undefined }] };
+      return encode({ version: 2, journey: { ...journey, plan: compact } }, MAX_JOURNEY_BYTES);
+    }
+  }
+  return encode({ version: 1, journey }, MAX_JOURNEY_BYTES);
+}
+export function readJourney(raw: string): SavedJourney {
+  return readEntry(decode(raw, MAX_JOURNEY_BYTES));
+}
+function readEntry(envelope: Record<string, unknown>): SavedJourney {
+  const journey = record(envelope.journey);
+  if (envelope.version === 2) {
+    const plan = record(journey.plan);
+    const mode = choice(plan.mode, ['walk', 'bicycle', 'car']);
+    const leg = record(list(plan.legs, 1, 1)[0]);
+    if (leg.mode !== mode || leg.transitLeg !== false || plan.id !== undefined || leg.id !== undefined || leg.geometry !== undefined) invalid();
+    const coordinates = list(plan.geometry, MAX_JOURNEY_POINTS / 2, 2);
+    const geometry = coordinates.map(value => {
+      const pair = list(value, 2, 2);
+      return { longitude: finite(pair[0], 180, -180), latitude: finite(pair[1], 90, -90) };
+    });
+    const id = storedRoadId(mode, coordinates);
+    // Expand only this newly parsed record, then apply all the usual aggregate limits.
+    Object.assign(plan, { id, geometry });
+    Object.assign(leg, { id, geometry });
+  } else if (envelope.version !== 1) invalid();
+  return { ...journeyInput(journey), savedAt: timestamp(journey.savedAt) };
+}
+
+/** Separate directions, modes, dates and transit alternatives are useful
+ * independently. A recalculated road with the same endpoints can be updated. */
+export function journeyKey({ query, plan }: Pick<SavedJourney, 'query' | 'plan'>): string {
+  return journeyKeyForPlan(routeQueryKey(query), plan);
+}
+
+function readJourneys(raw: string): SavedJourney[] {
+  const envelope = decode(raw, MAX_JOURNEYS_BYTES);
+  if (envelope.version !== 3) {
+    withinBytes(raw, MAX_JOURNEY_BYTES);
+    return [readEntry(envelope)];
+  }
+  const entries = list(envelope.journeys, MAX_SAVED_JOURNEYS, 1)
+    .map(entry => readJourney(text(entry, MAX_JOURNEY_BYTES)));
+  if (new Set(entries.map(journeyKey)).size !== entries.length) invalid();
+  return entries;
+}
+
+function encodeJourneys(values: SavedJourney[]): string {
+  if (values.length === 1) return encodeJourney(values[0]!);
+  // Embedded v1/v2 snapshots keep their own validation and compression.
+  const raw = JSON.stringify({ version: 3, journeys: values.map(encodeJourney) });
+  try { withinBytes(raw, MAX_JOURNEYS_BYTES); } catch { invalid('journeys-full'); }
+  return raw;
 }
 function savedStop(value: unknown): SavedStop {
   const item = record(value);
   return {
     id: text(item.id, 128), code: text(item.code, 128), name: text(item.name),
     coordinate: coordinate(item.coordinate), datasetVersion: text(item.datasetVersion, 128),
+    ...(item.line === undefined ? {} : { line: text(item.line, 128) }),
   };
 }
+
 function stopList(raw: string): SavedStop[] {
-  const values = list(decode(raw, MAX_STOPS_BYTES).stops, MAX_SAVED_STOPS).map(savedStop);
+  const envelope = decode(raw, MAX_STOPS_BYTES);
+  if (envelope.version !== 1) invalid();
+  const values = list(envelope.stops, MAX_SAVED_STOPS).map(savedStop);
   if (new Set(values.map(item => item.id)).size !== values.length) invalid();
   return values;
 }
@@ -286,18 +378,19 @@ function createSlot<T>(key: string, empty: T, parse: (raw: string) => T, seriali
       })();
       return initialization;
     },
-    mutate(change: (previous: T) => T, remove = false, requireLoaded = false): Promise<boolean> {
+    mutate(change: (previous: T) => T, remove: boolean | ((next: T) => boolean) = false, requireLoaded = false): Promise<boolean> {
       if (!storage) { mutationFailure = 'not-ready'; publish(); return Promise.resolve(false); }
       const target = storage; const operation = ++requested;
       const task = writes.then(async () => {
         try {
           if (requireLoaded && committedState().status !== 'ready') invalid(committedState().failure ?? 'not-ready');
           const next = freeze(change(value));
-          const serialized = remove ? undefined : serialize(next);
+          const deleting = typeof remove === 'function' ? remove(next) : remove;
+          const serialized = deleting ? undefined : serialize(next);
           try {
-            if (remove) await target.removeItem(key);
+            if (deleting) await target.removeItem(key);
             else await target.setItem(key, serialized!);
-          } catch { onFailure(remove ? 'remove-failed' : 'write-failed'); invalid('storage-unavailable'); }
+          } catch { onFailure(deleting ? 'remove-failed' : 'write-failed'); invalid('storage-unavailable'); }
           value = next; committedMutation = true; readFailure = null; mutationFailure = null;
           return true;
         } catch (error) { mutationFailure = reason(error); return false; }
@@ -324,30 +417,41 @@ export function createSavedTravel(options: StoreOptions = {}) {
   }
   const listeners = new Set<() => void>();
   let snapshot: SavedTravelSnapshot = Object.freeze({
-    journey: null, stops: Object.freeze([]), journeyStatus: 'loading', stopsStatus: 'loading', journeyFailure: null, stopsFailure: null,
+    journeys: Object.freeze([]), stops: Object.freeze([]), journeyStatus: 'loading', stopsStatus: 'loading', journeyFailure: null, stopsFailure: null,
   });
   function currentStop(saved: SavedStop): Stop | null {
     const current = getStop(saved.id);
-    if (!current || current.id !== saved.id || current.code !== saved.code
-      || current.coordinate.latitude !== saved.coordinate.latitude || current.coordinate.longitude !== saved.coordinate.longitude) return null;
+    if (!current || !samePlatform(saved, current)) return null;
     return { id: current.id, code: current.code, name: text(current.name), coordinate: coordinate(current.coordinate), lines: list(current.lines, 256).map(value => text(value, 128)) };
+  }
+  // Loading the favourites file on launch must not decode the entire stop catalog. Resolve only
+  // when a consumer needs the shortcut. Each newly published snapshot rechecks the active package.
+  function shortcut(saved: SavedStop): SavedStopEntry {
+    let resolved: Stop | null | undefined;
+    return Object.freeze({
+      saved,
+      get current() {
+        if (resolved === undefined) {
+          try { resolved = freeze(currentStop(saved)); }
+          catch { resolved = null; }
+        }
+        return resolved;
+      },
+      get line() {
+        return saved.line && this.current?.lines.includes(saved.line) ? saved.line : undefined;
+      },
+    });
   }
   function notify() {
     const journey = journeys.state(); const savedStops = stops.state();
     snapshot = freeze({
-      journey: journey.value, journeyStatus: journey.status, journeyFailure: journey.failure,
-      stops: savedStops.value.map(saved => {
-        let current: Stop | null = null;
-        try { current = currentStop(saved); } catch { /* A missing or unusable installed record cannot open a board. */ }
-        return { saved, current };
-      }),
+      journeys: journey.value, journeyStatus: journey.status, journeyFailure: journey.failure,
+      stops: savedStops.value.map(shortcut),
       stopsStatus: savedStops.status, stopsFailure: savedStops.failure,
     });
     for (const listener of listeners) { try { listener(); } catch { /* Observers must not interrupt storage operations. */ } }
   }
-  const journeys = createSlot<SavedJourney | null>(JOURNEY_STORAGE_KEY, null,
-    raw => savedJourney(decode(raw, MAX_JOURNEY_BYTES).journey),
-    value => encode({ version: 1, journey: value }, MAX_JOURNEY_BYTES), notify, onFailure);
+  const journeys = createSlot<SavedJourney[]>(JOURNEY_STORAGE_KEY, [], readJourneys, encodeJourneys, notify, onFailure);
   const stops = createSlot<SavedStop[]>(STOPS_STORAGE_KEY, [], stopList,
     value => encode({ version: 1, stops: value }, MAX_STOPS_BYTES), notify, onFailure);
   // Saved shortcuts are re-evaluated against the active package's stops after a package switch.
@@ -364,16 +468,28 @@ export function createSavedTravel(options: StoreOptions = {}) {
       // Capture the selected plan now: later UI edits cannot change an already queued save.
       let next: SavedJourney; let failure: SavedTravelFailure | undefined;
       try { next = { ...journeyInput(input), savedAt: timestamp(now()) }; } catch (error) { failure = reason(error); }
-      return journeys.mutate(() => { if (failure) invalid(failure); return next!; });
+      return journeys.mutate(previous => {
+        if (failure) invalid(failure);
+        const key = journeyKey(next!);
+        const others = previous.filter(item => journeyKey(item) !== key);
+        if (others.length >= MAX_SAVED_JOURNEYS) invalid('journeys-full');
+        return [next!, ...others];
+      }, false, true);
     },
-    clearJourney: () => journeys.mutate(() => null, true),
-    saveStop(id: string): Promise<boolean> {
+    // Use the immutable object the user saw. A stale confirmation cannot
+    // delete a replacement saved while the original dialog was open.
+    removeJourney: (selected: SavedJourney) => journeys.mutate(
+      previous => previous.filter(item => item !== selected), next => next.length === 0, true,
+    ),
+    clearJourneys: () => journeys.mutate(() => [], true),
+    saveStop(selected: string | Stop, line?: string): Promise<boolean> {
       let next: SavedStop; let failure: SavedTravelFailure | undefined;
       try {
-        text(id, 128);
+        const id = text(typeof selected === 'string' ? selected : selected.id, 128);
         const current = getStop(id);
-        if (!current || current.id !== id) invalid('stop-unavailable');
-        next = savedStop({ ...current, datasetVersion: datasetVersion() });
+        if (!current || current.id !== id || (typeof selected !== 'string' && !samePlatform(selected, current))) invalid('stop-unavailable');
+        if (line !== undefined && !current.lines.includes(line)) invalid('line-unavailable');
+        next = savedStop({ ...current, line, datasetVersion: datasetVersion() });
       } catch (error) { failure = reason(error); }
       return stops.mutate(previous => {
         if (failure) invalid(failure);

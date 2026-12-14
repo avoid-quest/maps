@@ -38,7 +38,7 @@ const GTT_DATASET_PREFIX = 'it-Piemonte-Gruppo-Torinese-Trasporti_';
 /** Accurate disclosure strings for the UI. Keep in sync with the parameters each request sends. */
 export const TRANSITOUS_PRIVACY_NOTES = {
   stopFallback: 'Cerca su Transitous invia a Transitous (api.transitous.org) solo il codice della fermata selezionata, con parametri fissi uguali per tutti. La tua posizione non viene inviata. Come per ogni richiesta web, Transitous riceve anche indirizzo IP, ora e nome e versione dell’app e conserva questi log fino a 2 giorni. I risultati sostituiscono la fonte online GTT di questa bacheca.',
-  railBoard: 'Le partenze dei treni sono richieste a Transitous (api.transitous.org) inviando solo il codice della stazione aperta. La tua posizione non viene inviata. Transitous riceve anche indirizzo IP, ora e nome e versione dell’app e conserva questi log fino a 2 giorni.',
+  railBoard: 'Per gli orari, inviamo a Transitous (api.transitous.org) il codice della stazione e la scelta tra arrivi e partenze. La tua posizione resta sul dispositivo. Transitous riceve anche indirizzo IP, ora, nome e versione dell’app e conserva questi log fino a 2 giorni.',
   tripDetails: 'Le fermate della corsa sono richieste a Transitous (api.transitous.org) inviando solo il codice della corsa selezionata. La tua posizione non viene inviata.',
   stopSearch: 'La ricerca invia a Transitous (api.transitous.org) il testo digitato e un riquadro fisso dell’area di Torino. La tua posizione non viene inviata.',
 } as const;

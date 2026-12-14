@@ -22,22 +22,31 @@ export function wait(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.addEventListener('abort', abort, { once: true });
   });
 }
-type QueueTiming = { now: () => number; wait: typeof wait };
+type QueueOptions = {
+  now?: () => number;
+  wait?: typeof wait;
+  /** A typing interaction can ask the user to retry instead of queuing an obsolete query. */
+  rejectDuringBackoff?: boolean;
+};
 /** Serialize provider requests and impose start-to-start spacing, including failures. */
-export function requestQueue(intervalMs: number, timing: QueueTiming = { now: () => performance.now(), wait }) {
+export function requestQueue(intervalMs: number, { now = () => performance.now(), wait: delay = wait, rejectDuringBackoff }: QueueOptions = {}) {
   let tail: Promise<unknown> = Promise.resolve(); let nextAt = 0; let blockedUntil = 0;
   return <T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> => {
     const task = tail.catch(() => undefined).then(async () => {
       checkAbort(signal);
+      if (rejectDuringBackoff) {
+        const remaining = Math.ceil((blockedUntil - now()) / 1000);
+        if (remaining > 0) throw new ServiceError(`Limite di richieste raggiunto. Riprova tra ${remaining} s.`, 'rate-limit', 429);
+      }
       // Timers can wake early. Monotonic deadlines also survive wall-clock corrections.
       const deadline = Math.max(nextAt, blockedUntil);
-      for (let remaining = deadline - timing.now(); remaining > 0; remaining = deadline - timing.now()) {
-        await timing.wait(remaining, signal);
+      for (let remaining = deadline - now(); remaining > 0; remaining = deadline - now()) {
+        await delay(remaining, signal);
         checkAbort(signal);
       }
-      nextAt = timing.now() + intervalMs;
+      nextAt = now() + intervalMs;
       try { return await request(); } catch (error) {
-        if (error instanceof ServiceError && error.kind === 'rate-limit') blockedUntil = timing.now() + 60_000;
+        if (error instanceof ServiceError && error.kind === 'rate-limit') blockedUntil = now() + 60_000;
         throw error;
       }
     });
@@ -59,7 +68,9 @@ export async function fetchResponse(url: string, options: RequestInit = {}, prov
     rejectAbort(Object.assign(new Error('Request cancelled'), { name: 'AbortError' }));
   };
   options.signal?.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => { timedOut = true; cancel(); }, 18_000);
+  // Interactive name lookups have immediate local results. Leave time for a slow mobile link
+  // without holding the completed search and map frame for a route or feed download deadline.
+  const timer = setTimeout(() => { timedOut = true; cancel(); }, provider === 'photon' ? 6_000 : 18_000);
   try {
     return await Promise.race([aborted, (async () => {
       // No provider needs cookies: 'omit' makes React Native use OkHttp's NO_COOKIES jar (never sent or stored).

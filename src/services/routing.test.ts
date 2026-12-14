@@ -104,7 +104,7 @@ test('blank optional stop codes remain saveable and never acquire links after re
         originLabel: 'Partenza', destinationLabel: 'Destinazione', plan,
       }), true, `${endpoint}: ${JSON.stringify(code)}`);
       const reloaded = createSavedTravel(); await reloaded.initialize(storage);
-      const restored = reloaded.getSnapshot().journey!.plan;
+      const restored = reloaded.getSnapshot().journeys[0]!.plan;
       for (const current of [plan, restored]) {
         const stop = endpoint === 'from' ? current.legs[0]!.fromStop : current.legs[0]!.toStop;
         assert.equal(stop?.code, code === paddedCode ? paddedCode : undefined);
@@ -421,7 +421,7 @@ test('supplied intermediate stops and realtime delays are kept; malformed stops 
   assert.equal(await store.saveJourney({ query: { from, to, mode: 'transit', transitTime: { kind: 'now' } }, originLabel: 'A', destinationLabel: 'B', plan }), true);
   const reloaded = createSavedTravel();
   await reloaded.initialize({ getItem: async key => storage.get(key) ?? null, setItem: async (key, item) => { storage.set(key, item); }, removeItem: async key => { storage.delete(key); } });
-  const restored = reloaded.getSnapshot().journey!.plan.legs[0]!;
+  const restored = reloaded.getSnapshot().journeys[0]!.plan.legs[0]!;
   assert.deepEqual(restored.intermediateStops, parsed.intermediateStops);
   assert.equal(restored.scheduledDepartureAt, parsed.scheduledDepartureAt);
 });

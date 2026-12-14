@@ -74,9 +74,44 @@ test('429 backoff begins when failure arrives, survives early wakes, and ordinar
   assert.deepEqual(starts, [60_007, 60_027]);
 });
 
+test('interactive search reports the remaining cooldown immediately and never sends queued retries', async () => {
+  const clock = queueClock();
+  const queue = requestQueue(1000, { ...clock.timing, rejectDuringBackoff: true });
+  let calls = 0;
+  const retry = () => queue(async () => ++calls);
+  const limited = queue(async () => { clock.setNow(340); throw new ServiceError('limited', 'rate-limit', 429); });
+  const queued = retry();
+  await assert.rejects(limited, { kind: 'rate-limit' });
+  await assert.rejects(queued, { kind: 'rate-limit', status: 429, message: /60 s/ });
+  clock.setNow(59_980);
+  await assert.rejects(retry(), { kind: 'rate-limit', message: /1 s/ });
+  assert.equal(calls, 0);
+  clock.setNow(60_340);
+  assert.equal(await retry(), 1);
+});
+
 function stalledResponse(): Response {
   return new Response(new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode('{')); } }));
 }
+test('a stalled geocoder body times out promptly without shortening the deadline for routes', async context => {
+  const original = global.fetch;
+  const requests: AbortSignal[] = [];
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    global.fetch = async (_, options) => { requests.push(options!.signal!); return stalledResponse(); };
+    const search = assert.rejects(fetchJSON('https://example.test/places', {}, 'photon'), /in tempo/);
+    const route = assert.rejects(fetchJSON('https://example.test/route', {}, 'mato'), /in tempo/);
+    await setImmediate();
+    context.mock.timers.tick(5_999);
+    assert.deepEqual(requests.map(signal => signal.aborted), [false, false]);
+    context.mock.timers.tick(1);
+    await search;
+    assert.deepEqual(requests.map(signal => signal.aborted), [true, false]);
+    context.mock.timers.tick(12_000);
+    await route;
+    assert.deepEqual(requests.map(signal => signal.aborted), [true, true]);
+  } finally { global.fetch = original; context.mock.timers.reset(); }
+});
 const readers = {
   json: (signal?: AbortSignal) => fetchJSON('https://example.test/stalled.json', { signal }),
   binary: async (signal?: AbortSignal) => (await fetchResponse('https://example.test/stalled.pb', { signal })).arrayBuffer(),
