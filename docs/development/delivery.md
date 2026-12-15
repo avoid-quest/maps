@@ -1,5 +1,28 @@
 # Android build verification
 
+## Field-test pre-release: 0.2.0-beta.4
+
+Version **0.2.0-beta.4 / Android code 15** is prepared as a GitHub pre-release (not marked latest). It reworks everyday use:
+
+- **Search:** nearby results first, exact house numbers and merged duplicates. The bundled lookup data ships as compressed APK assets.
+- **History and settings:** an on-device history that can be switched off or cleared, and a grouped settings list.
+- **Transit:** stops, departures, lines and alerts are read live from MATO instead of a bundled GTT timetable. After an upgrade the app deletes the timetable databases an earlier version stored.
+- **Guidance:** a native position filter keeps the puck on the road on noisy GPS, with a steadier camera and a reworked guidance view.
+- **Resume:** the map keeps its last frame when the app returns from the background.
+
+It also adds a QA build with a provider mock and a deterministic device suite. Permissions are unchanged; five JavaScript and native dependencies were removed.
+
+Android 16 AOSP emulator evidence (no Google services) on the QA build:
+
+- 58 of 59 device scenarios passed on the feature tree before the upgrade cleanup and version bump; transit following is not yet scripted.
+- Synthetic urban GNSS replays reduced car puck jumps from 17.4 to 2.4 per minute (100.6 to 2.7 with interleaved network fixes).
+- A beta.3 x86_64 build upgraded in place to this version with the same signing key. A saved place and a saved stop survived, the 16 MB of timetable databases beta.3 had imported were deleted, and the map tile cache was kept.
+- After the upgrade, the saved stop's board showed live MATO predictions in service hours, with delays and early running.
+
+Physical GPS guidance, screen-off operation, battery, TextureView GPU cost, MATO cancellations and an Obtainium upgrade remain field checks.
+
+Beta.4 field checklist: search from home and away; open nearby stops and a board in service hours; plan and start a car, bike and walk route; check the puck and camera on real streets; return to the app with a route open; confirm favourites and saved stops survived the upgrade.
+
 ## Field-test pre-release: 0.2.0-beta.3
 
 Version **0.2.0-beta.3 / Android code 14** is prepared as a GitHub pre-release (not marked latest). It adds restrained grey building volumes from zoom 17, using the existing OpenFreeMap tiles. Heights can come from mapped height tags or estimates from floor counts; they are approximate map context, not surveyed measurements. The 5 m tile default is excluded conservatively, also hiding genuine 5 m buildings. Browsing, planning, transit rides and route overview at every zoom keep flat footprints. No provider, dependency, permission or native code changed.
