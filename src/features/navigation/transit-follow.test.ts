@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { idleNavigation, type NavigationSnapshot } from '../../domain/navigation';
 import type { RouteLeg, RoutePlan } from '../../domain/types';
-import type { GttBoardRow } from '../../transit-data/board-model';
+import type { Departure, StopBoard } from '../../services/mato-transit';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { URL } from 'node:url';
-import { currentStepKey, followBoarding, followHeadline, liveBoarding, matchBoardingRow, sessionPlan, transitFollowModel, voiceControl } from './transit-follow';
+import { currentStepKey, followBoarding, followHeadline, liveBoarding, matchBoardingDeparture, sessionPlan, transitFollowModel, voiceControl } from './transit-follow';
 
 const T = Date.parse('2026-11-02T11:00:00Z');
 test('the manual follow panel exposes the walking caution and offers replanning for a missed or cancelled service', () => {
@@ -110,130 +110,100 @@ test('journey age, passed boarding and proximity stay advisory and explicit', ()
   assert.equal(ambiguous.alighting?.stopName, 'GARRONE');
 });
 
-function row(extra: Omit<Partial<GttBoardRow>, 'gtt'> & { gtt?: Partial<GttBoardRow['gtt']> } = {}): GttBoardRow {
-  const { gtt, ...rest } = extra;
+function departure(extra: Partial<Departure> = {}): Departure {
   return {
-    id: 'row', provider: 'gtt', upstream: {}, event: 'departure', mode: 'bus', line: '14', headsign: 'NICHELINO', stop: { id: '1765', name: 'STAZIONE LINGOTTO' },
-    scheduledAt: min(6), timeBasis: 'scheduled', realtimeState: 'scheduled', tripCancelled: false, retrievedAt: T,
-    gtt: { routeId: '14U', tripId: 'other', serviceDate: '20261102', realtime: 'no-trip-update', ...gtt }, ...rest,
+    id: 'row', tripId: 'gtt:other', serviceDate: '20261102', line: '14', mode: 'bus', headsign: 'NICHELINO', pattern: 'gtt:14U:0:01',
+    scheduledAt: min(6), expectedAt: min(6), state: 'scheduled', ...extra,
   };
 }
+/** A board whose patterns returned fewer departures than requested: complete for 24 hours. */
+const board = (departures: Departure[], fetchedAt = T, full = false): StopBoard => ({
+  stop: { id: 'gtt:2603', code: '2603', name: 'STAZIONE LINGOTTO', coordinate: { latitude: 45.03, longitude: 7.66 }, lines: ['14'] },
+  departures, alerts: [], fetchedAt, incomplete: false,
+  patterns: [{ code: 'gtt:14U:0:01', line: '14', full, lastAt: Math.max(...departures.map(item => item.scheduledAt)) }],
+});
+const check = (leg: RouteLeg, departures: Departure[], now = T, fetchedAt = now) =>
+  liveBoarding({ leg, board: board(departures, fetchedAt), boardAvailable: true, loading: false, now });
 
-test('the live row joins by GTT trip ID first, then by line and scheduled time only when unique', () => {
+test('the planned trip is found on the board by its MATO trip and service date only', () => {
   const leg = journey.legs[1]!;
-  assert.equal(matchBoardingRow([row({ id: 'trip', scheduledAt: min(30), gtt: { tripId: '284U' } })], leg)?.method, 'trip');
-  assert.equal(matchBoardingRow([row({ gtt: { tripId: '284U', serviceDate: '20261103' } })], leg), null, 'a date conflict also rules out timetable matching');
-  assert.equal(matchBoardingRow([row({ id: 'a' })], leg)?.row.id, 'a');
-  assert.equal(matchBoardingRow([row({ id: 'a' }), row({ id: 'b', scheduledAt: min(6) + 20_000 })], leg), null, 'two candidates: no guess');
-  assert.equal(matchBoardingRow([row({ line: '15' })], leg), null);
-  assert.equal(matchBoardingRow([row({ scheduledAt: min(7) })], leg), null);
-  // A MATO prediction joins on its timetable time, not on the predicted one.
-  const predicted = { ...leg, timingStatus: 'prediction' as const, realTime: true, departureAt: min(8), scheduledDepartureAt: min(6), tripId: undefined };
-  assert.equal(matchBoardingRow([row()], predicted)?.method, 'schedule');
-  assert.equal(matchBoardingRow([row()], { ...leg, timingStatus: 'unknown', tripId: undefined }), null, 'an unknown timing state cannot be joined by time');
+  assert.equal(matchBoardingDeparture([departure({ id: 'trip', tripId: 'gtt:284U', expectedAt: min(9), state: 'predicted' })], leg)?.id, 'trip');
+  assert.equal(matchBoardingDeparture([departure({ tripId: 'gtt:284U', scheduledAt: min(30) })], leg), null, 'the same trip at another timetable time');
+  assert.equal(matchBoardingDeparture([departure({ tripId: 'gtt:284U', serviceDate: '20261103' })], leg), null, 'the same trip on another day');
+  assert.equal(matchBoardingDeparture([departure()], leg), null, 'same line and minute, another trip: no guess');
+  assert.equal(matchBoardingDeparture([departure({ tripId: 'gtt:284U' })], { ...leg, serviceDate: undefined }), null);
+  assert.equal(matchBoardingDeparture([departure({ tripId: 'gtt:284U' })], { ...leg, tripId: 'gtt:284U' }), null, 'only a MATO trip identity');
+  assert.equal(matchBoardingDeparture([departure({ tripId: 'gtt:284U' }), departure({ id: 'twin', tripId: 'gtt:284U' })], leg), null);
 });
 
-test('live boarding: green only for fresh sourced realtime; otherwise unconfirmed or unavailable in words', () => {
+test('a trip passing the stop twice is matched by the planned timetable time', () => {
   const leg = journey.legs[1]!;
-  const live = liveBoarding({ leg, boardAvailable: true, loading: false, now: T, rows: [row({
-    predictedAt: min(8), realtimeState: 'realtime-with-source-time', timeBasis: 'predicted', sourceUpdatedAt: T - 20_000,
-    gtt: { tripId: '284U', realtime: 'fresh', delaySeconds: 120 },
-  })] });
-  assert.equal(live.state, 'matched');
-  assert.equal(live.live, true);
-  assert.equal(live.tone, 'live');
-  assert.equal(live.timeText, '8 min');
-  assert.equal(live.provenance, 'Tempo reale · GTT');
-  const aged = (now: number) => liveBoarding({ leg, boardAvailable: true, loading: false, now, rows: [row({
-    predictedAt: min(8), realtimeState: 'realtime-with-source-time', timeBasis: 'predicted', sourceUpdatedAt: T - 20_000,
-    gtt: { tripId: '284U', realtime: 'fresh' },
-  })] });
-  const stale = aged(T + 4 * 60_000);
-  assert.equal(stale.live, false, 'an aged prediction is never shown as live');
-  assert.equal(stale.tone, 'caution');
-  assert.equal(stale.timeText, '12:08', 'a recent estimate still leads, with its age');
-  assert.equal(stale.sourceUpdatedAt, T - 20_000);
-  // Past five minutes the timetable time leads, as on the stop board.
-  const old = aged(T + 6 * 60_000);
-  assert.equal(old.state, 'matched');
-  assert.equal(old.timeText, '12:06');
-  assert.equal(old.tone, 'scheduled');
-  assert.equal(old.status, 'Previsione di 6 min fa: 12:08');
-  assert.equal(old.provenance, 'Programmato · GTT');
-  assert.equal(old.sourceUpdatedAt, undefined, 'the age is in the status, not a second data time');
-  const unconfirmed = liveBoarding({ leg, boardAvailable: true, loading: false, now: T, rows: [row({ line: '15' })] });
-  assert.equal(unconfirmed.status, 'Corsa non confermata');
-  assert.equal(unconfirmed.state, 'unconfirmed');
-  assert.equal(liveBoarding({ leg, boardAvailable: false, loading: false, now: T, rows: null }).state, 'unavailable');
-  assert.equal(liveBoarding({ leg, boardAvailable: true, loading: true, now: T, rows: null }).state, 'loading');
-  const metro = liveBoarding({ leg: { ...leg, line: 'M1', mode: 'subway', tripId: undefined }, boardAvailable: true, loading: false, now: T,
-    rows: [row({ line: 'M1', mode: 'metro', gtt: { realtime: 'not-provided' } })] });
-  assert.equal(metro.status, 'Solo orari programmati — tempo reale non disponibile');
-  assert.equal(metro.note, 'Corsa abbinata per linea e orario programmato');
+  const first = departure({ id: 'first', tripId: 'gtt:284U', scheduledAt: min(6), expectedAt: min(6) });
+  const again = departure({ id: 'again', tripId: 'gtt:284U', scheduledAt: min(40), expectedAt: min(40) });
+  assert.equal(matchBoardingDeparture([first, again], leg)?.id, 'first');
+  assert.equal(matchBoardingDeparture([first, again], { ...leg, departureAt: min(40) })?.id, 'again');
+  assert.equal(matchBoardingDeparture([again], leg), null, 'the other visit of the same trip is not the planned boarding');
+  const predicted = { ...leg, timingStatus: 'prediction' as const, realTime: true, departureAt: min(8), scheduledDepartureAt: min(6) };
+  assert.equal(matchBoardingDeparture([again, first], predicted)?.id, 'first');
 });
 
-test('the selected vehicle stays matched and live while it is due at its predicted time', () => {
+test('a MATO prediction is shown with its fetch time, never as confirmed live data', () => {
   const leg = journey.legs[1]!;
-  // Selected trip predicted at 12:07 (one minute late) from a 12:06:30 update; the next 14 leaves at 12:18.
-  const selected = row({ id: 'selected', predictedAt: min(7), timeBasis: 'predicted', realtimeState: 'realtime-with-source-time',
-    sourceUpdatedAt: min(6.5), gtt: { tripId: '284U', realtime: 'fresh', delaySeconds: 60 } });
-  const next = row({ id: 'next', scheduledAt: min(18), gtt: { tripId: '285U' } });
-  const at = (now: number) => liveBoarding({ leg, rows: [selected, next], boardAvailable: true, loading: false, now });
+  const predicted = departure({ tripId: 'gtt:284U', state: 'predicted', expectedAt: min(8) });
+  const live = check(leg, [predicted]);
+  assert.deepEqual([live.state, live.timeText, live.countdown, live.status, live.tone], ['matched', '8 min', 8, 'Previsione MATO', 'prediction']);
+  assert.equal(live.provenance, 'ritardo 2 min · programmato 12:06 · MATO · aggiornato alle 12:00');
+  const stale = check(leg, [predicted], T + 3 * 60_000, T);
+  assert.deepEqual([stale.timeText, stale.countdown, stale.status, stale.tone], ['~12:08', undefined, 'Previsione MATO non aggiornata', 'caution']);
+  const scheduled = check(leg, [departure({ tripId: 'gtt:284U' })]);
+  assert.deepEqual([scheduled.timeText, scheduled.status, scheduled.tone], ['12:06', 'Programmato', 'scheduled']);
+  const cancelled = check(leg, [departure({ tripId: 'gtt:284U', state: 'cancelled' })]);
+  assert.deepEqual([cancelled.timeText, cancelled.status, cancelled.tone], ['—', 'Corsa cancellata', 'disruption']);
+  assert.equal(liveBoarding({ leg, board: null, boardAvailable: false, loading: false, now: T }).state, 'unavailable');
+  assert.equal(liveBoarding({ leg, board: null, boardAvailable: true, loading: true, now: T }).state, 'loading');
+  assert.equal(liveBoarding({ leg, board: null, boardAvailable: true, loading: false, error: 'Partenze non disponibili senza connessione.', now: T }).provenance,
+    'Partenze non disponibili senza connessione.');
+});
+
+test('the selected vehicle stays matched while due; afterwards its time has passed, never replaced by the next bus', () => {
+  const leg = journey.legs[1]!;
+  const selected = departure({ id: 'selected', tripId: 'gtt:284U', state: 'predicted', expectedAt: min(7) });
+  const next = departure({ id: 'next', tripId: 'gtt:285U', scheduledAt: min(18), expectedAt: min(18) });
+  const at = (now: number) => check(leg, [selected, next], now);
   assert.equal(at(min(7) - 1_000).timeText, '1 min');
   const due = at(min(7) + 1_000);
-  assert.equal(due.state, 'matched');
-  assert.equal(due.live, true);
-  assert.equal(due.tone, 'live');
-  assert.equal(due.status, 'Atteso ora · ritardo 1 min');
-  assert.equal(due.timeText, '12:07', 'a clock time, not a countdown');
+  assert.deepEqual([due.state, due.timeText], ['matched', 'Atteso ora']);
   assert.equal(due.sameLine, undefined, 'the next bus is not offered in its place');
-  // Past the grace and before the next download, the trip is still on the board: its time passed.
   const late = at(min(8) + 1_000);
-  assert.equal(late.state, 'unconfirmed');
-  assert.equal(late.status, 'Orario superato');
-  assert.doesNotMatch(late.provenance, /non risulta/);
-  assert.deepEqual(late.sameLine?.map(item => item.id), ['next']);
-  // A trip absent from the board is still reported as unconfirmed.
-  assert.equal(liveBoarding({ leg, rows: [next], boardAvailable: true, loading: false, now: min(7) }).status, 'Corsa non confermata');
+  assert.deepEqual([late.state, late.status], ['unconfirmed', 'Orario superato']);
+  assert.equal(late.sameLine, undefined);
+  const missing = check(leg, [next], min(1));
+  assert.deepEqual([missing.state, missing.status], ['unconfirmed', 'Corsa non confermata']);
+  assert.deepEqual(missing.sameLine?.map(item => [item.id, item.time, item.label]), [['next', '12:18', 'Programmato']]);
 });
 
-test('a future departure outside the GTT window is not shown as missing or replaced by earlier buses', () => {
-  const leg = { ...journey.legs[1]!, departureAt: min(270), scheduledDepartureAt: min(265) };
-  const check = (now: number) => liveBoarding({ leg, boardAvailable: true, loading: false, now,
-    rows: [row({ id: 'early', scheduledAt: min(95) })] });
-  const before = check(T);
-  assert.equal(before.state, 'unavailable');
-  assert.equal(before.tone, 'neutral');
-  assert.equal(before.sameLine, undefined);
-  assert.match(before.provenance, /più tardi/);
-  assert.equal(check(min(85)).state, 'unconfirmed', 'the timetable departure has entered the three-hour window');
+test('a trip beyond the board’s complete window, or far ahead, is not reported missing', () => {
+  const leg = { ...journey.legs[1]!, departureAt: min(50), scheduledDepartureAt: min(50) };
+  const listed = [departure({ id: 'a', tripId: 'gtt:1U', scheduledAt: min(10), expectedAt: min(10) }), departure({ id: 'b', tripId: 'gtt:2U', scheduledAt: min(20), expectedAt: min(20) })];
+  const window = liveBoarding({ leg, board: board(listed, T, true), boardAvailable: true, loading: false, now: T });
+  assert.deepEqual([window.state, window.tone], ['unavailable', 'neutral']);
+  assert.match(window.provenance, /non è ancora tra le prossime partenze/);
+  assert.equal(liveBoarding({ leg, board: board(listed, T, false), boardAvailable: true, loading: false, now: T }).status, 'Corsa non confermata',
+    'a pattern with fewer departures than requested lists everything for the day');
+  const far = { ...journey.legs[1]!, departureAt: min(270), scheduledDepartureAt: min(265) };
+  const early = check(far, listed);
+  assert.equal(early.state, 'unavailable');
+  assert.match(early.provenance, /più tardi/);
 });
 
-test('one timeline step is current, and an unconfirmed service lists the line’s passages separately', () => {
+test('one timeline step is current, and an unconfirmed trip lists only its line separately', () => {
   assert.equal(currentStepKey(session('walk', 0), journey), 'walk:w1');
   assert.equal(currentStepKey(session('board', 1), journey), 'board:284');
   assert.equal(currentStepKey(session('alight', 1), journey), 'ride:284');
   assert.equal(currentStepKey(session('board', 1), null), undefined);
-  const leg = journey.legs[1]!;
-  const result = liveBoarding({ leg, boardAvailable: true, loading: false, now: T, rows: [row({ id: 'x', scheduledAt: min(9) }), row({ id: 'y', line: '15' })] });
+  const result = check(journey.legs[1]!, [departure({ id: 'x', scheduledAt: min(9), expectedAt: min(9) }), departure({ id: 'y', line: '15' })]);
   assert.equal(result.state, 'unconfirmed');
   assert.deepEqual(result.sameLine?.map(item => [item.id, item.time]), [['x', '12:09']]);
-});
-
-test('a prediction without a known timetable time is never joined by its predicted time', () => {
-  // The selected service is scheduled at 12:00 and predicted at 12:10; MATO supplied no usable delay.
-  const delayed = { ...journey.legs[1]!, timingStatus: 'prediction' as const, realTime: true, departureAt: min(10), scheduledDepartureAt: undefined, tripId: 'mato:gtt:not-on-board' };
-  // Another service of the same line is scheduled at 12:10 at this stop.
-  const other = row({ id: 'other', scheduledAt: min(10), gtt: { tripId: '999U' } });
-  assert.equal(matchBoardingRow([other], delayed), null);
-  const live = liveBoarding({ leg: delayed, rows: [other], boardAvailable: true, loading: false, now: T });
-  assert.equal(live.state, 'unconfirmed');
-  assert.equal(live.status, 'Corsa non confermata');
-  // With its timetable time supplied, the same prediction joins the 12:00 service, not the 12:10 one.
-  const own = row({ id: 'own', scheduledAt: min(0), gtt: { tripId: '998U' } });
-  assert.equal(matchBoardingRow([other, own], { ...delayed, scheduledDepartureAt: min(0) })?.row.id, 'own');
-  // A trip-ID join still works for a prediction without a delay.
-  assert.equal(matchBoardingRow([row({ id: 'trip', scheduledAt: min(0), gtt: { tripId: 'not-on-board' } }), other], delayed)?.method, 'trip');
 });
 
 test('the follow screen has the road panel’s mute control, unavailable in words without an offline voice', () => {
@@ -252,21 +222,6 @@ test('the follow screen has the road panel’s mute control, unavailable in word
   const panel = readFileSync(new URL('./TransitFollowPanel.tsx', import.meta.url), 'utf8');
   assert.match(panel, /const voice = voiceControl\(snapshot, !!busy\)/);
   assert.match(panel, /<IconButton floating icon=\{voice\.icon\} label=\{voice\.label\} active=\{voice\.muted\} disabled=\{!voice\.enabled\} onPress=\{onMute\} \/>/);
-});
-
-test('a same-minute vehicle on the opposite platform, a passed departure and a different service day are never confirmed', () => {
-  const leg = { ...journey.legs[1]!, line: 'M1', headsign: 'Bengasi', mode: 'subway' };
-  const boarding = (rows: GttBoardRow[], now = T) => liveBoarding({ leg, rows, boardAvailable: true, loading: false, now });
-  const expected = row({ line: 'M1', mode: 'metro', headsign: 'BENGASI', gtt: { realtime: 'not-provided' } });
-  assert.equal(boarding([expected]).state, 'matched');
-  const opposite = { ...expected, headsign: 'Fermi' };
-  const wrongDay = { ...expected, gtt: { ...expected.gtt, serviceDate: '20261103' } };
-  for (const result of [boarding([opposite]), boarding([wrongDay]), boarding([expected], min(9))]) {
-    assert.equal(result.state, 'unconfirmed');
-    assert.equal(result.sameLine, undefined);
-  }
-  assert.equal(boarding([opposite, expected]).state, 'matched');
-  assert.equal(boarding([{ ...expected, event: 'arrival' }]).state, 'unconfirmed');
 });
 
 test('manual transfer clearly identifies unavailable positioning and avoids invalid voice controls', () => {
@@ -302,50 +257,6 @@ test('a change shows the planned interval before alighting, then only the curren
   plan.legs[3] = { ...plan.legs[3], timingStatus: 'prediction', realTime: true };
   assert.equal(model('ride', 1).boarding?.changeTime, undefined);
   assert.equal(model('board', 3).boarding?.provenance, 'Previsione MATO da aggiornare');
-});
-
-test('an adjacent timetable minute or a frequency template cannot confirm boarding', () => {
-  const leg = journey.legs[1]!;
-  for (const candidate of [
-    row({ scheduledAt: min(6) - 1 }),
-    row({ gtt: { tripId: '284U', frequency: { from: min(0), until: min(25), headwaySeconds: 600 } } }),
-  ]) {
-    assert.equal(matchBoardingRow([candidate], leg), null);
-  }
-});
-
-test('a cancellation or skipped stop is actionable only for as long as GTT can confirm it', () => {
-  for (const kind of ['cancelled', 'skipped'] as const) {
-    const report = row({
-      realtimeState: 'cancelled', tripCancelled: kind === 'cancelled', sourceUpdatedAt: T,
-      gtt: { tripId: '284U', realtime: kind, report: { kind, reportedAt: T } },
-    });
-    const check = (now: number) => liveBoarding({ leg: journey.legs[1]!, rows: [report], now, loading: false, boardAvailable: true });
-    const fresh = check(min(1));
-    assert.equal(fresh.tone, 'disruption');
-    assert.match(fresh.status!, kind === 'cancelled' ? /Corsa cancellata/ : /Fermata soppressa/);
-    assert.equal(fresh.sourceUpdatedAt, T);
-    const old = check(min(3));
-    assert.equal(old.tone, 'caution');
-    assert.match(old.status!, /non confermat/);
-    assert.equal(old.live, false);
-  }
-});
-
-test('arrival-only predictions identify the right service and keep the GTT source timestamp', () => {
-  const leg = journey.legs[1]!;
-  const arriving = row({ event: 'arrival', predictedAt: min(8), timeBasis: 'predicted',
-    realtimeState: 'realtime-with-source-time', sourceUpdatedAt: T - 20_000, gtt: { tripId: '284U', realtime: 'fresh' } });
-  const result = liveBoarding({ leg, rows: [arriving], now: T, loading: false, boardAvailable: true });
-  assert.equal(result.state, 'matched');
-  assert.equal(result.event, 'arrival');
-  assert.equal(result.sourceUpdatedAt, T - 20_000);
-  assert.match(result.status!, /Arrivo previsto/);
-  const undated = { ...leg, serviceDate: undefined };
-  assert.equal(matchBoardingRow([arriving], undated), null, 'a recurring ID without a matching service date is insufficient');
-  assert.equal(matchBoardingRow([row({ scheduledAt: min(6 + 1440), gtt: { tripId: '284U', serviceDate: '20261103' } })], undated), null);
-  const frequency = row({ scheduledAt: undefined, gtt: { tripId: '284U', frequency: { from: min(0), until: min(25), headwaySeconds: 600 } } });
-  assert.equal(matchBoardingRow([frequency], leg), null, 'a frequency template is not an individual vehicle');
 });
 
 test('a late or stale alighting cue cannot keep showing a nearby stop after the position expires', () => {

@@ -18,6 +18,13 @@ const WALK_DETOUR = 1.25;
 const BOARDING_SLACK_S = 60;
 const REALTIME_HORIZON_MS = 30 * 60_000;
 const gtfs = (id: string) => `${FEED}:${id}`;
+// Live MATO (probed 2026-12-15) identifies a GTT stop by its public code (`gtt:472`), names it
+// without the "Fermata 472 - " prefix, and publishes metro stations without a code.
+const metro = (stop: FixtureStop) => stop.name.startsWith('METRO ');
+const stopGtfs = (stop: FixtureStop) => gtfs(stop.code);
+const stopCode = (stop: FixtureStop) => metro(stop) ? null : stop.code;
+const stopName = (stop: FixtureStop) => stop.name.replace(/^Fermata \d+ - /, '');
+const stopByGtfs = (id: unknown) => STOPS.find(stop => stopGtfs(stop) === id);
 const b64 = (text: string) => Buffer.from(text).toString('base64');
 const local = (id: unknown) => typeof id === 'string' && id.startsWith(`${FEED}:`) ? id.slice(FEED.length + 1) : undefined;
 const walkSeconds = (a: Coordinate, b: Coordinate) => Math.max(1, Math.round(distanceMeters(a, b) * WALK_DETOUR / WALK_SPEED));
@@ -141,19 +148,19 @@ function stoptimeObject(visit: Visit, timing: Timing, context: MatoContext) {
     __typename: 'Stoptime', scheduledArrival: scheduled, realtimeArrival: realtimeAt, arrivalDelay: timing.delay,
     scheduledDeparture: scheduled, realtimeDeparture: realtimeAt, departureDelay: timing.delay,
     timepoint: true, realtime: timing.realtime, realtimeState: timing.state, pickupType: 'SCHEDULED', dropoffType: 'SCHEDULED',
-    serviceDay: serviceDayStart(visit.trip.serviceDate), headsign: visit.trip.pattern.headsign, stopHeadsign: visit.trip.pattern.headsign, stopPosition: visit.position + 1,
+    serviceDay: serviceDayStart(visit.trip.serviceDate), headsign: visit.trip.pattern.headsign, stopHeadsign: visit.trip.pattern.headsign, stopPosition: visit.position + 1, stopSequence: visit.position + 1,
     stop: () => stopObject(visit.stop, context), trip: () => tripObject(visit.trip, context),
   };
 }
 const asNumber = (value: GraphValue | undefined, fallback: number) => typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-function stoptimes(stop: FixtureStop, args: Record<string, GraphValue>, context: MatoContext) {
+function stoptimes(stop: FixtureStop, args: Record<string, GraphValue>, context: MatoContext, only?: FixturePattern) {
   if (context.modes.stops === 'empty') return [];
   const start = asNumber(args.startTime, 0) > 0 ? asNumber(args.startTime, 0) * 1000 : context.now;
   const range = asNumber(args.timeRange, 86_400) * 1000; const count = asNumber(args.numberOfDepartures, 5);
   // OTP's schema default omits cancelled trips; clients pass omitCanceled: false to see them.
   const omitCanceled = args.omitCanceled !== false;
   // Delayed vehicles still due count as upcoming: look back far enough for the largest delay.
-  return PATTERNS.flatMap(pattern => visits(pattern, stop.id, start - 5 * 60_000, start + range))
+  return (only ? [only] : PATTERNS).flatMap(pattern => visits(pattern, stop.id, start - 5 * 60_000, start + range))
     .map(visit => ({ visit, timing: stopTiming(visit, context.modes, context.now) }))
     .filter(({ visit, timing }) => visit.scheduledAt + timing.delay * 1000 >= start && !(omitCanceled && timing.state === 'CANCELED'))
     .sort((a, b) => a.visit.scheduledAt + a.timing.delay * 1000 - (b.visit.scheduledAt + b.timing.delay * 1000))
@@ -165,12 +172,17 @@ function stopObject(stop: FixtureStop, context: MatoContext) {
   const routes = [...new Set(patterns.map(pattern => pattern.route))].map(id => routeById.get(id)!);
   const vehicleMode = routes.some(route => route.mode === 'SUBWAY') ? 'SUBWAY' : routes.some(route => route.mode === 'TRAM') ? 'TRAM' : 'BUS';
   return {
-    __typename: 'Stop', id: b64(`Stop:${gtfs(stop.id)}`), gtfsId: gtfs(stop.id), code: stop.code, name: stop.name, lat: stop.lat, lon: stop.lon,
+    __typename: 'Stop', id: b64(`Stop:${stopGtfs(stop)}`), gtfsId: stopGtfs(stop), code: stopCode(stop), name: stopName(stop), lat: stop.lat, lon: stop.lon,
     desc: null, zoneId: 'U', platformCode: null, locationType: 'STOP', parentStation: null, wheelchairBoarding: 'NO_INFORMATION',
     vehicleMode, vehicleType: vehicleMode === 'SUBWAY' ? 1 : vehicleMode === 'TRAM' ? 0 : 3,
     routes: () => routes.map(route => routeObject(route, context)),
     patterns: () => patterns.map(pattern => patternObject(pattern, context)),
     stoptimesWithoutPatterns: (args: Record<string, GraphValue>) => stoptimes(stop, args, context),
+    // As OTP: the next departures of each pattern (line and direction) through this stop.
+    stoptimesForPatterns: (args: Record<string, GraphValue>) => patterns.flatMap(pattern => {
+      const times = stoptimes(stop, args, context, pattern);
+      return times.length ? [{ pattern: patternObject(pattern, context), stoptimes: times }] : [];
+    }),
     // OTP returns alerts on the stop itself by default; types adds ROUTES (and PATTERNS/TRIPS) alerts.
     alerts: (args: Record<string, GraphValue>) => {
       const types = Array.isArray(args.types) ? args.types : ['STOP'];
@@ -189,8 +201,8 @@ type Leg = Record<string, unknown> & { startTime: number; endTime: number; durat
 type Place = { name: string; lat: number; lon: number };
 const place = (name: string, point: Coordinate) => ({ name, lat: point.latitude, lon: point.longitude, vertexType: 'NORMAL', stop: null });
 const stopPlace = (stop: FixtureStop) => ({
-  name: stop.name, lat: stop.lat, lon: stop.lon, vertexType: 'TRANSIT',
-  stop: { gtfsId: gtfs(stop.id), name: stop.name, code: stop.code, platformCode: null, lat: stop.lat, lon: stop.lon },
+  name: stopName(stop), lat: stop.lat, lon: stop.lon, vertexType: 'TRANSIT',
+  stop: { gtfsId: stopGtfs(stop), name: stopName(stop), code: stopCode(stop), platformCode: null, lat: stop.lat, lon: stop.lon },
 });
 function walkLeg(from: Place, to: Place, start: number): Leg {
   const a = { latitude: from.lat, longitude: from.lon }; const b = { latitude: to.lat, longitude: to.lon };
@@ -298,12 +310,12 @@ function plan(args: Record<string, GraphValue>, context: MatoContext) {
 const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const ROOTS: Record<string, (args: Record<string, GraphValue>, context: MatoContext) => unknown> = {
   plan,
-  stop: (args, context) => { const stop = stopById.get(local(args.id) ?? ''); return stop ? stopObject(stop, context) : null; },
-  /** Approximation: case-insensitive substring of the name or exact public code; `ids` selects GTFS IDs. */
+  stop: (args, context) => { const stop = stopByGtfs(args.id); return stop ? stopObject(stop, context) : null; },
+  /** As live MATO: `name` matches only an exact public code (names find nothing); `ids` selects GTFS IDs. */
   stops: (args, context) => {
-    const ids = Array.isArray(args.ids) ? new Set(args.ids.map(local)) : undefined;
-    const name = typeof args.name === 'string' ? normalize(args.name) : undefined;
-    return STOPS.filter(stop => (!ids || ids.has(stop.id)) && (!name || normalize(stop.name).includes(name) || stop.code === name)).map(stop => stopObject(stop, context));
+    const ids = Array.isArray(args.ids) ? new Set(args.ids) : undefined;
+    const name = typeof args.name === 'string' ? args.name.trim() : undefined;
+    return STOPS.filter(stop => (!ids || ids.has(stopGtfs(stop))) && (name === undefined || stopCode(stop) === name)).map(stop => stopObject(stop, context));
   },
   stopsByRadius: (args, context) => {
     const center = { latitude: asNumber(args.lat, NaN), longitude: asNumber(args.lon, NaN) };
@@ -314,11 +326,11 @@ const ROOTS: Record<string, (args: Record<string, GraphValue>, context: MatoCont
       .map(({ stop, straight }) => ({ cursor: b64(`stop:${stop.id}`), node: { __typename: 'stopAtDistance', id: b64(`stopAtDistance:${stop.id}`), distance: Math.round(straight * WALK_DETOUR), stop: stopObject(stop, context) } }));
     return { __typename: 'stopAtDistanceConnection', edges, pageInfo: { hasNextPage: false, hasPreviousPage: false, startCursor: edges[0]?.cursor ?? null, endCursor: edges.at(-1)?.cursor ?? null } };
   },
-  /** Approximation: short name equal or prefix, or long name substring (case-insensitive). */
+  /** As live MATO: a case-insensitive prefix of the short name ("4" also returns 40–49 and 4N). */
   routes: (args, context) => {
     const ids = Array.isArray(args.ids) ? new Set(args.ids.map(local)) : undefined;
     const name = typeof args.name === 'string' ? normalize(args.name) : undefined;
-    return ROUTES.filter(route => (!ids || ids.has(route.id)) && (!name || normalize(route.shortName).startsWith(name) || normalize(route.longName).includes(name))).map(route => routeObject(route, context));
+    return ROUTES.filter(route => (!ids || ids.has(route.id)) && (!name || normalize(route.shortName).startsWith(name))).map(route => routeObject(route, context));
   },
   route: (args, context) => { const route = routeById.get(local(args.id) ?? ''); return route ? routeObject(route, context) : null; },
   alerts: (_args, context) => alertsFor(context).map(alert => alertObject(alert, context)),

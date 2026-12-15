@@ -125,7 +125,8 @@ export function AppShell() {
   const controlsTop = searchBar ? 76 : 12;
   const freeHeight = availableHeight - (panelVisible && !wide ? currentSheetHeight + 8 : 0) - controlsTop;
   const mapControls = !keyboard.visible && freeHeight >= 64;
-  const areaAction = camera.areaChanged && (top.kind === "transit" || (top.kind === "search" && search.hasSearch));
+  // Trasporti follows the settled map on its own; only a search asks before using a new area.
+  const areaAction = camera.areaChanged && top.kind === "search" && search.hasSearch;
   const overlayPosition = { bottom: !wide && panelVisible ? currentSheetHeight + 24 : 88, left: wide && panelVisible ? SIDE_SHEET_WIDTH + 8 : 16, right: 16 };
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.chrome }} edges={["top", "bottom"]}>

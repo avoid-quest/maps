@@ -53,7 +53,7 @@ function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }
       return task.editing ? planner : <SheetScrollView>{planner}</SheetScrollView>;
     }
     case "place": return <SheetScrollView><PlaceDetail place={task.place} fullName={fullName} /></SheetScrollView>;
-    case "journeyStop": case "stop": return <SheetScrollView><StopSheet stop={task.stop} now={now} /></SheetScrollView>;
+    case "journeyStop": case "stop": return <SheetScrollView><StopSheet now={now} /></SheetScrollView>;
     case "station": return <SheetScrollView><RailStationSheet station={task.station} now={now} /></SheetScrollView>;
     case "browse": return null;
   }

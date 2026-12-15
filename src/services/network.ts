@@ -2,6 +2,9 @@ import { diagnostics, type DiagnosticProvider, type DiagnosticInput } from './di
 import { decodeUtf8 } from './utf8';
 
 export const USER_AGENT = 'AvoidMaps/0.1 (https://github.com/avoid-quest/maps)';
+/** The request never reached the provider (as opposed to a timeout or a provider error). */
+export const OFFLINE_MESSAGE = 'Connessione non disponibile. Controlla la rete e riprova.';
+export const isOffline = (error: unknown) => error instanceof ServiceError && error.message === OFFLINE_MESSAGE;
 export class ServiceError extends Error {
   /** `status` is the HTTP status when the provider answered with an error response. */
   constructor(message: string, public readonly kind: 'network' | 'unavailable' | 'rate-limit' | 'invalid' = 'network', public readonly status?: number) { super(message); this.name = 'ServiceError'; }
@@ -68,9 +71,9 @@ export async function fetchResponse(url: string, options: RequestInit = {}, prov
     rejectAbort(Object.assign(new Error('Request cancelled'), { name: 'AbortError' }));
   };
   options.signal?.addEventListener('abort', cancel, { once: true });
-  // Interactive name lookups have immediate local results. Leave time for a slow mobile link
-  // without holding the completed search and map frame for a route or feed download deadline.
-  const timer = setTimeout(() => { timedOut = true; cancel(); }, provider === 'photon' ? 6_000 : 18_000);
+  // Interactive name lookups have immediate local results and a stop board refreshes on its own.
+  // Leave time for a slow mobile link without holding them to a route planning deadline.
+  const timer = setTimeout(() => { timedOut = true; cancel(); }, provider === 'photon' ? 6_000 : provider === 'mato-stops' ? 10_000 : 18_000);
   try {
     return await Promise.race([aborted, (async () => {
       // No provider needs cookies: 'omit' makes React Native use OkHttp's NO_COOKIES jar (never sent or stored).
@@ -87,7 +90,7 @@ export async function fetchResponse(url: string, options: RequestInit = {}, prov
     if (options.signal?.aborted) { state = 'cancelled'; checkAbort(options.signal); }
     if (error instanceof ServiceError) { state = error.kind; throw error; }
     state = timedOut ? 'timeout' : 'network';
-    throw new ServiceError(timedOut ? 'Il servizio non ha risposto in tempo. Riprova.' : 'Connessione non disponibile. Controlla la rete e riprova.');
+    throw new ServiceError(timedOut ? 'Il servizio non ha risposto in tempo. Riprova.' : OFFLINE_MESSAGE);
   } finally {
     clearTimeout(timer); options.signal?.removeEventListener('abort', cancel);
     diagnostics.record({ type: 'request', state, provider, durationMs: Date.now() - started, httpStatus });

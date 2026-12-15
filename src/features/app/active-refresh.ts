@@ -1,4 +1,4 @@
-export const REFRESH_INTERVALS = { arrivals: 60_000, alerts: 300_000, transit: 120_000 } as const;
+export const REFRESH_INTERVALS = { transit: 120_000 } as const;
 const RATE_LIMIT_MS = 60_000;
 const MAX_BACKOFF_MS = 15 * 60_000;
 const CACHE_RETRY_FLOOR_MS = 1_000;

@@ -8,10 +8,10 @@ import { Button, Display, IconButton, Notice, Num, Text, TransitLineBadge, trans
 import { transitModeFromLeg } from '../../ui/transit-line';
 import { useNow } from '../app/useNow';
 import { useFeedback } from '../app/feedback';
-import { GTT_URL } from '../../transit-data/board-model';
+import { MATO_URL } from '../../services/mato-transit';
 import { journeyTime } from '../planner/journey-presentation';
 import { JourneyTimeline } from '../planner/TransitJourney';
-import type { useStopBoard } from '../transit/useStopBoard';
+import type { StopBoardState } from '../transit/useStopBoard';
 import { departureDay } from '../transit/departure-status';
 import type { NavigationState } from './navigation-controller';
 import { transitFollowLayout } from './guidance-layout';
@@ -20,7 +20,7 @@ import { currentStepKey, followHeadline, liveBoarding, sessionPlan, transitFollo
 import type { RouteLeg, Stop } from '../../domain/types';
 
 const LIVE_TONE: Record<LiveBoarding['tone'], string> = {
-  live: 'text-live', scheduled: 'text-scheduled', caution: 'text-caution', disruption: 'text-cancelled font-semibold', neutral: 'text-secondary',
+  prediction: 'text-primary', scheduled: 'text-scheduled', caution: 'text-caution', disruption: 'text-cancelled font-semibold', neutral: 'text-secondary',
 };
 export const FOLLOW_ACTIONS_HEIGHT = 80;
 
@@ -33,7 +33,7 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
   destination?: string;
   /** Heights of the header and the sheet, so a walking camera anchors the puck between them. */
   onChromeLayout?: (top: number, bottom: number, right?: number) => void;
-  follow: { leg: RouteLeg | null; stop: Stop | null; board: ReturnType<typeof useStopBoard> };
+  follow: { leg: RouteLeg | null; stop: Stop | null; board: StopBoardState };
   onRecenter: () => void; onStop: () => void; onRetry: () => void; onConfirm: (action: TransitAction) => void; onReplan: () => void;
   /** Mutes or restores spoken announcements of the native session. */
   onMute: () => void;
@@ -69,7 +69,7 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
   });
   const voice = voiceControl(snapshot, !!busy);
   const live = follow.leg && model.boarding?.leg === follow.leg
-    ? liveBoarding({ leg: follow.leg, rows: follow.board.board?.rows ?? null, boardAvailable: !!follow.stop, loading: follow.board.arrivalsLoading || follow.board.schedules.phase === 'preparing', error: follow.board.arrivalsError, now })
+    ? liveBoarding({ leg: follow.leg, board: follow.board.board, boardAvailable: !!follow.stop, loading: follow.board.loading, error: follow.board.error, now })
     : null;
   const disruption = live?.tone === 'disruption' ? live.status : undefined;
   // Keep the current alighting stop in view when the *next* vehicle is cancelled.
@@ -78,8 +78,9 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
     : arrived ? destination ?? 'Viaggio completato' : finalWalk && destination ? destination : followHeadline(model);
   const spoken = checkBoarding ? `${headline}. ${disruption}` : arrived ? headline
     : finalWalk && destination ? `${destination}. ${model.instruction}` : model.instruction;
-  const warning = disruption ?? (model.warning && live?.live
-    ? 'L’orario del piano è passato. Verifica la nuova previsione GTT per questa corsa.' : model.warning);
+  const predicted = live?.state === 'matched' && live.tone === 'prediction';
+  const warning = disruption ?? (model.warning && predicted
+    ? 'L’orario del piano è passato. Verifica la nuova previsione MATO per questa corsa.' : model.warning);
   const replanLabel = replanLocation ? 'Termina e ricalcola da qui' : 'Termina e scegli la partenza';
   const showReplan = !starting && !warning && (snapshot.problem === 'transit-replan-needed' ||
     (!terminal && (model.stale || !!model.boarding)));
@@ -112,7 +113,7 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
           <Text className="text-lg font-semibold leading-6 text-primary">{model.alighting.stopName ?? 'Fermata non indicata'}</Text>
           {model.alighting.arrivalAt ? <Text className="text-sm text-secondary">Arrivo alle <Num className="text-sm text-secondary">{journeyTime(model.alighting.arrivalAt)}</Num> · {model.alighting.provenance ?? 'dal piano MATO'}</Text> : null}
         </View> : null}
-        {warning ? <Notice tone={live?.live ? 'caution' : 'danger'}
+        {warning ? <Notice tone={predicted ? 'caution' : 'danger'}
           title={disruption && model.boarding?.role === 'connection' ? 'Coincidenza' : undefined}
           action={busy ? undefined : replanLabel} onAction={onReplan} text={warning} /> : null}
         {error ? <Notice tone="danger" text={error} /> : null}
@@ -136,9 +137,8 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
           <Text accessibilityRole="header" className="pb-2 text-base font-semibold text-primary">Il tuo viaggio</Text>
           <JourneyTimeline plan={plan} now={now} stale={model.stale} destination={destination} currentKey={currentStepKey(snapshot, plan)} />
         </View> : null}
-        {live && follow.board.board?.attributions.map(attribution => <Text key={attribution}
-          accessibilityRole="link" className="min-h-12 py-2 text-sm leading-5 text-secondary underline"
-          onPress={() => { void openLink(GTT_URL); }}>{attribution}</Text>)}
+        {live && follow.board.board ? <Text accessibilityRole="link" className="min-h-12 py-2 text-sm leading-5 text-secondary underline"
+          onPress={() => { void openLink(MATO_URL); }}>Partenze: MATO / 5T (Muoversi a Torino)</Text> : null}
         <Text className="text-sm leading-5 text-secondary">{arrived ? 'Percorso MATO / 5T' : 'MATO / 5T · conferma ogni passaggio. Le corse non sono monitorate automaticamente.'}</Text>
       </ScrollView>
       <View style={[{ minHeight: FOLLOW_ACTIONS_HEIGHT }, hairlines.top]} className="flex-row items-center gap-2 px-4 py-3">
@@ -161,14 +161,13 @@ export function TransitFollowPanel({ state, destination, following, follow, onRe
 function BoardingCard({ model, live, stop, now }: { model: ReturnType<typeof transitFollowModel>; live: LiveBoarding | null; stop: Stop | null; now: number }) {
   const boarding = model.boarding!;
   const mode = boarding.leg ? transitModeFromLeg(boarding.leg.mode) : boarding.line ? transitModeFromLineName(boarding.line) : undefined;
-  const countdown = live?.live ? /^(\d+) min$/.exec(live.timeText ?? '')?.[1] : undefined;
+  const countdown = live?.state === 'matched' ? live.countdown : undefined;
   const planned = boarding.departureAt != null ? journeyTime(boarding.departureAt) : undefined;
-  const arrival = live?.event === 'arrival';
   const day = live?.state === 'matched' ? live.day : departureDay(boarding.departureAt, now);
-  const title = arrival ? 'Arrivo alla fermata' : 'Partenza scelta';
-  const comparePlan = live?.state === 'matched' && live.tone !== 'disruption' && (arrival || (!live.live && boarding.leg?.timingStatus === 'prediction'));
+  // A timetable row on the board beside a predicted plan: show both, never one as the other.
+  const comparePlan = live?.state === 'matched' && live.tone === 'scheduled' && boarding.leg?.timingStatus === 'prediction';
   return <View testID="transit-follow-boarding" className="gap-2">
-    <Text className="text-sm font-semibold text-secondary">{boarding.role === 'connection' ? arrival ? 'Coincidenza · arrivo alla fermata' : 'Coincidenza' : title}{day ? ` · ${day}` : ''}</Text>
+    <Text className="text-sm font-semibold text-secondary">{boarding.role === 'connection' ? 'Coincidenza' : 'Partenza scelta'}{day ? ` · ${day}` : ''}</Text>
     {boarding.changeTime && !model.warning && live?.tone !== 'disruption'
       ? <Text className="text-sm leading-5 text-primary">Nel piano · {boarding.changeTime}</Text> : null}
     <View className="flex-row items-start gap-3">
@@ -183,7 +182,7 @@ function BoardingCard({ model, live, stop, now }: { model: ReturnType<typeof tra
         </Text> : null}
       </View>
       <View className="min-w-16 items-end">
-        {countdown != null ? <View className="flex-row items-baseline gap-1"><Display size={34} className="text-live">{countdown}</Display><Num className="text-sm text-live">min</Num></View>
+        {countdown != null ? <View className="flex-row items-baseline gap-1"><Display size={34} className="text-primary">{countdown}</Display><Num className="text-sm text-primary">min</Num></View>
           : live?.state === 'matched' && live.timeText ? <Num className={`text-2xl ${LIVE_TONE[live.tone]}`}>{live.timeText}</Num>
             : planned ? <Num className="text-2xl text-primary">{planned}</Num> : null}
       </View>
@@ -192,13 +191,12 @@ function BoardingCard({ model, live, stop, now }: { model: ReturnType<typeof tra
     {planned && live?.state !== 'matched' ? <Text className="text-sm leading-5 text-secondary">{boarding.provenance ?? 'Orario dal piano MATO'}</Text> : null}
     {live ? <View accessibilityLiveRegion="polite" className="gap-0.5">
       {live.status && live.tone !== 'disruption' ? <Text className={`text-sm font-semibold ${LIVE_TONE[live.tone]}`}>{live.status}</Text> : null}
-      <Text className="text-sm leading-5 text-secondary">{live.provenance}{live.sourceUpdatedAt != null ? ` · dati delle ${journeyTime(live.sourceUpdatedAt)}` : ''}{live.state === 'matched' && stop && !boarding.stopCode ? <> · fermata <Num className="text-sm text-secondary">{stop.code}</Num></> : null}</Text>
-      {live.note ? <Text className="text-sm leading-5 text-secondary">{live.note}</Text> : null}
+      <Text className="text-sm leading-5 text-secondary">{live.provenance}{live.state === 'matched' && stop?.code && !boarding.stopCode ? <> · fermata <Num className="text-sm text-secondary">{stop.code}</Num></> : null}</Text>
       {live.sameLine?.length ? <View className="gap-0.5 pt-1">
         <Text className="text-sm font-semibold text-secondary">Altri passaggi della linea {boarding.line} a questa fermata</Text>
-        {live.sameLine.map(item => <Text key={item.id} className="text-sm leading-5 text-secondary"><Num className={`text-sm ${item.live ? 'text-live' : 'text-secondary'}`}>{item.time}</Num>{item.headsign ? ` · ${item.headsign}` : ' · Direzione non indicata'} · {item.provenance}</Text>)}
+        {live.sameLine.map(item => <Text key={item.id} className="text-sm leading-5 text-secondary"><Num className="text-sm text-secondary">{item.time}</Num>{item.headsign ? ` · ${item.headsign}` : ' · Direzione non indicata'} · {item.label}</Text>)}
       </View> : null}
       {comparePlan && planned ? <Text className="text-sm leading-5 text-secondary">Partenza nel piano · <Num className="text-sm text-secondary">{planned}</Num> · {boarding.provenance ?? 'Stato non disponibile'}</Text> : null}
-    </View> : planned ? <Text className="text-sm leading-5 text-secondary">Partenze dal vivo non disponibili</Text> : null}
+    </View> : planned ? <Text className="text-sm leading-5 text-secondary">Partenze della fermata non disponibili</Text> : null}
   </View>;
 }

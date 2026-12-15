@@ -1,7 +1,6 @@
 import type { NavigationSnapshot } from '../../domain/navigation';
 import type { Coordinate, RouteLeg, RoutePlan, RouteStop, Stop } from '../../domain/types';
-import { distanceMeters, validCoordinate } from '../../services/geo';
-import { matchJourneyLine } from '../../services/transit-stop-matching';
+import { validCoordinate } from '../../services/geo';
 import { toCoordinate, toMapCoordinate } from '../map/coordinates';
 import type { MapMarker, TransitMapGeometry } from '../map/MapCanvas.types';
 import { sessionPlan } from './transit-follow';
@@ -19,32 +18,10 @@ export function transitMapGeometry(legs: readonly RouteLeg[]): TransitMapGeometr
 
 interface BoardingMarker extends MapMarker {
   kind: 'boarding';
-  /** Null means the tap can only reveal this leg of the selected itinerary. */
-  stop: Stop | null;
+  stop: Stop;
   legIndex: number;
   line?: string;
   label: string;
-}
-
-function matoFeed(id?: string) {
-  return id && /^mato:([\w.-]+):[\w.-]+$/.exec(id)?.[1];
-}
-
-/** An SFM boarding can be part of a MATO plan without any GTT identity.
- * Require a consistent feed and trace before putting it on the map. This
- * never joins the station to a board by name or by proximity. */
-function itineraryMarker(leg: RouteLeg, legIndex: number): BoardingMarker | null {
-  const { fromStop, tripId, line } = leg;
-  const feed = matoFeed(fromStop?.id);
-  if (!feed || /^(gtt|unmatched)$/i.test(feed) || matoFeed(tripId) !== feed) return null;
-  const coordinate = fromStop?.coordinate;
-  const start = leg.geometry[0];
-  if (!coordinate || !validCoordinate(coordinate) || !start || !validCoordinate(start) || distanceMeters(start, coordinate) > 100) return null;
-  if (!line || !/^[A-Za-z0-9][A-Za-z0-9/+.~-]{0,5}$/.test(line)) return null;
-  return {
-    id: `boarding:${tripId}:${fromStop.id}:${legIndex}:${line}`, kind: 'boarding',
-    coordinate: toMapCoordinate(coordinate), label: line, legIndex, stop: null,
-  };
 }
 
 /** Only actual boardings open departure boards. A change of line on the same vehicle is not one. */
@@ -53,15 +30,10 @@ export function boardingMarkers(plan: RoutePlan, match: (stop: RouteStop | undef
   for (const [legIndex, leg] of plan.legs.entries()) {
     if (!leg.transitLeg || leg.interlineWithPreviousLeg || leg.timingStatus === 'cancelled') continue;
     const stop = match(leg.fromStop);
-    if (!stop) {
-      const marker = itineraryMarker(leg, legIndex);
-      if (marker && !pins.some(pin => plan.legs[pin.legIndex]?.fromStop?.id === leg.fromStop?.id)) pins.push(marker);
-      continue;
-    }
-    if (pins.some(pin => pin.stop?.id === stop.id)) continue;
-    // Keep an entire short public line number on the pin. Never truncate a long name into a different line.
-    const line = matchJourneyLine(stop, leg.line);
-    const label = line && line.length <= 6 ? line : 'GTT';
+    if (!stop || pins.some(pin => pin.stop.id === stop.id)) continue;
+    // Keep an entire short public line name on the pin. Never truncate a long name into a different line.
+    const line = leg.line?.trim() && leg.line.trim().length <= 12 ? leg.line.trim() : undefined;
+    const label = line && line.length <= 6 ? line : 'Sali';
     pins.push({ id: `boarding:${stop.id}:${line ?? ''}`, kind: 'boarding', label, coordinate: toMapCoordinate(stop.coordinate), stop, line, legIndex });
   }
   return pins;

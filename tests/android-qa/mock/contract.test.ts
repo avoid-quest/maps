@@ -5,6 +5,7 @@ import { overrideEndpoints, providerUrl } from '../../../src/services/endpoints'
 import { fetchJSON, ServiceError } from '../../../src/services/network';
 import { parseRoadRoute, planRoutes } from '../../../src/services/routing';
 import { searchPlaces } from '../../../src/services/search';
+import { boardDepartures, fetchAreaStops, fetchLineStops, fetchStopBoard, fetchStopByCode } from '../../../src/services/mato-transit';
 import { createTransitousClient, transitousUserAgent } from '../../../src/services/transitous';
 import { getRailPilotStation } from '../../../src/services/transitous-stations';
 import { startMockServer, type MockServer } from './mock';
@@ -110,10 +111,10 @@ test('MATO plan fixtures give a direct and a one-transfer journey on GTT lines',
   assert.deepEqual(mock.requests('mato').at(-1)?.operations, ['plan']);
   const transit = (plan: RoutePlan) => plan.legs.filter(leg => leg.transitLeg);
   assert.deepEqual([direct!.transferCount, transit(direct!).map(leg => [leg.line, leg.mode, leg.timingStatus])], [0, [['4', 'tram', 'prediction']]]);
-  assert.deepEqual([transit(direct!)[0]!.fromStop?.id, transit(direct!)[0]!.toStop?.id, transit(direct!)[0]!.headsign], ['mato:gtt:1687', 'mato:gtt:1626', 'FALCHERA']);
+  assert.deepEqual([transit(direct!)[0]!.fromStop?.id, transit(direct!)[0]!.toStop?.id, transit(direct!)[0]!.headsign], ['mato:gtt:253', 'mato:gtt:247', 'FALCHERA']);
   assert.equal(transit(direct!)[0]!.departureAt! - transit(direct!)[0]!.scheduledDepartureAt!, 60_000);
   assert.deepEqual([transfer!.transferCount, transit(transfer!).map(leg => [leg.line, leg.timingStatus])], [1, [['M1', 'scheduled'], ['13', 'prediction']]]);
-  assert.deepEqual(transit(transfer!)[1]!.intermediateStops?.map(stop => stop.name), ['Fermata 467 - SICCARDI', 'Fermata 469 - BERTOLA']);
+  assert.deepEqual(transit(transfer!)[1]!.intermediateStops?.map(stop => stop.name), ['SICCARDI', 'BERTOLA']);
   assert.ok(transfer!.warnings.includes('Alcune tratte usano orari programmati, senza previsione in tempo reale. Verifica le partenze prima di viaggiare.'));
   for (const plan of [direct!, transfer!]) assert.ok(plan.departureAt! >= started - 1_000 && plan.departureAt! < started + 30 * 60_000, 'journeys start from the current time');
 
@@ -135,6 +136,27 @@ test('MATO plan fixtures give a direct and a one-transfer journey on GTT lines',
   const arriving = await planRoutes({ from: FROM, to: TO, mode: 'transit', transitTime: { kind: 'arrive-by', date: tomorrow, time: '10:00' } });
   const deadline = romeEpoch(tomorrow, 10 * 3600);
   for (const plan of arriving) assert.ok(plan.arrivalAt! <= deadline && plan.arrivalAt! > deadline - 15 * 60_000, 'arrive-by journeys end just before the requested time');
+});
+
+test('MATO stop fixtures reach nearby stops, boards with predictions and cancellations, codes and lines', async () => {
+  scenario({ name: 'normal' });
+  const nearby = await fetchAreaStops(CASTELLO);
+  assert.deepEqual(mock.requests('mato').at(-1)?.operations, ['stopsByRadius']);
+  assert.deepEqual(nearby.slice(0, 2).map(stop => stop.id).sort(), ['gtt:471', 'gtt:472']);
+  const board = await fetchStopBoard('gtt:472');
+  assert.deepEqual([board.stop.code, board.stop.name], ['472', 'CASTELLO']);
+  assert.ok(boardDepartures(board).length > 0);
+  assert.ok(board.departures.some(row => row.state === 'predicted') && board.departures.every(row => row.serviceDate.length === 8));
+  scenario({ name: 'stops-cancelled' });
+  assert.ok((await fetchStopBoard('gtt:471')).departures.some(row => row.state === 'cancelled'), 'the board asks for cancelled trips');
+  scenario({ name: 'stops-no-realtime' });
+  assert.ok((await fetchStopBoard('gtt:253')).departures.every(row => row.state === 'scheduled'));
+  scenario({ name: 'normal' });
+  assert.equal((await fetchStopByCode('472'))?.id, 'gtt:472');
+  assert.equal(await fetchStopByCode('99999'), null);
+  const line = await fetchLineStops('13');
+  assert.deepEqual([line?.id, line?.mode], ['gtt:13U', 'tram']);
+  assert.ok(line!.stops.some(item => item.stop.id === 'gtt:471'));
 });
 
 test('MATO plan failures become the app’s journey errors', async () => {
@@ -165,9 +187,6 @@ test('Transitous fixtures give rail boards with tracks, a platform change and on
   const lingotto = await client.getRailStationBoard(getRailPilotStation('torino-lingotto')!);
   assert.ok(lingotto.rows.some(row => row.headsign === 'Ciriè' && row.headsignAsSupplied === 'Ciri'), 'the published "Ciri" spelling is corrected');
 
-  const fallback = await client.getGttStopFallbackBoard({ id: '3019', code: '472', name: 'Fermata 472 - CASTELLO', coordinate: { latitude: 45.07063, longitude: 7.68494 } });
-  assert.ok(fallback.rows.length > 0 && fallback.rows.every(row => row.stop.id === 'it-Piemonte-Gruppo-Torinese-Trasporti_3019'));
-  assert.ok(fallback.rows.some(row => row.line === '13'));
   assert.ok((await client.searchStops('Lingotto')).some(match => match.stopId === 'it-trenitalia_00452'));
 
   scenario({ name: 'transitous-empty' }); client.clearCache();

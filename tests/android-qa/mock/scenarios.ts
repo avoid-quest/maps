@@ -13,15 +13,13 @@ export const PROVIDER_MODES = {
   stops: ['normal', 'delayed', 'early', 'cancelled', 'no-realtime', 'empty', 'slow', 'hang', 'error', 'graphql-error', 'malformed'],
   /** MATO service alerts (`Stop.alerts`, `Route.alerts`, root `alerts`). */
   alerts: ['none', 'active'],
-  /** Transitous rail station boards and the GTT stop fallback. */
+  /** Transitous rail station boards. */
   transitous: ['normal', 'empty', 'slow', 'hang', 'error', 'rate-limit', 'not-found', 'malformed'],
-  /** Retired GTT GTFS-realtime feeds: always 503, so current boards show their timetable fallback. */
-  gtt: ['unavailable'],
 } as const;
 export type Provider = keyof typeof PROVIDER_MODES;
 export type Modes = { [P in Provider]: (typeof PROVIDER_MODES)[P][number] };
 
-export const NORMAL: Modes = { photon: 'normal', osrm: 'normal', plan: 'normal', stops: 'normal', alerts: 'none', transitous: 'normal', gtt: 'unavailable' };
+export const NORMAL: Modes = { photon: 'normal', osrm: 'normal', plan: 'normal', stops: 'normal', alerts: 'none', transitous: 'normal' };
 
 /** Hand-written combinations; every `<provider>-<mode>` pair is also a preset. */
 const COMBINED: Record<string, Partial<Modes>> = {

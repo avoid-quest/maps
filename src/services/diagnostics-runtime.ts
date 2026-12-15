@@ -12,8 +12,6 @@ export function diagnosticReport(): string {
     platform: Platform.OS,
     // Android's API level is generic; do not collect model, build fingerprint or device ID.
     osVersion: typeof Platform.Version === 'number' ? Platform.Version : undefined,
-    gttVersion: manifest.gtt.version,
-    gttValidTo: manifest.gtt.validTo,
     placesRelease: manifest.places.release,
   });
 }

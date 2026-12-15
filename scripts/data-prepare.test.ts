@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-test('offline place and GTT package generation, validation, and isolation', { timeout: 120_000 }, () => {
+test('offline place package generation, validation, and isolation', { timeout: 120_000 }, () => {
   const result = spawnSync('python3', ['-B', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*_package.py'], {
     cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
     encoding: 'utf8',

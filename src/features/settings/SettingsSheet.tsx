@@ -15,6 +15,7 @@ import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { LocationSettings } from "./LocationSettings";
 import { HistorySettings } from "./HistorySettings";
 import { SearchSettings } from "./SearchSettings";
+import { TransitSettings } from "./TransitSettings";
 
 const PROVIDER_NOTICES = providerNotices(Constants.expoConfig?.extra?.diagnosticsRevision);
 const SOURCE_CODE = "https://github.com/avoid-quest/maps";
@@ -47,7 +48,8 @@ function PrivacyPage() {
       <View className="h-2" />
       <Paragraph>Nessun account, nessuna telemetria. Preferenze, salvati e cronologia restano su questo dispositivo e non entrano nei backup di Android.</Paragraph>
       <Group title="Ricerca" />
-      <Paragraph>Con la ricerca online attiva, Photon riceve i nomi e gli indirizzi digitati e la zona approssimativa della mappa. Categorie, fermate e linee sono cercate solo sul dispositivo. Senza ricerca online la copertura è parziale.</Paragraph>
+      <Paragraph>Con la ricerca online attiva, Photon riceve i nomi e gli indirizzi digitati e la zona approssimativa della mappa. Le categorie restano sul dispositivo. Senza ricerca online la copertura è parziale.</Paragraph>
+      <Paragraph>Codici di fermata e linee sono cercati su MATO (5T), che riceve il codice o il nome della linea, mai il testo digitato. Con la ricerca online attiva, i nomi delle fermate sono confrontati sul dispositivo con le fermate attorno al centro della mappa, arrotondato a circa 100 m.</Paragraph>
       <Paragraph>I nomi che dai ai segnaposto restano sul dispositivo. Se la ricerca corrisponde a un nome privato, l’app cerca solo in locale.</Paragraph>
       <Group title="Cronologia" />
       <Paragraph>Conserva con l’ora le ultime {HISTORY_LIMIT} ricerche inviate, i luoghi e le fermate aperti e le destinazioni dei percorsi. Non registra la tua posizione né i punti scelti sulla mappa e non compare nella diagnostica.</Paragraph>
@@ -55,6 +57,8 @@ function PrivacyPage() {
       <Group title="Posizione" />
       <Paragraph>La mappa usa la posizione con il tuo permesso. La guida su strada richiede la posizione precisa e può usare il GPS anche a schermo spento fino all’arrivo o all’interruzione. Per seguire un viaggio sui mezzi puoi confermare le tappe senza GPS.</Paragraph>
       <Paragraph>L’app salva l’ultima zona della mappa, arrotondata a circa 100 m. Se Android sospende l’app, può conservare la ricerca, la scheda e il percorso manuale per riaprirli dalla stessa attività per un massimo di 4 ore.</Paragraph>
+      <Group title="Trasporti" />
+      <Paragraph>Trasporti chiede a MATO (5T) le fermate attorno al centro della mappa, arrotondato a circa 100 m; una fermata aperta riceve le partenze ogni 30 secondi solo mentre la vedi. Le ultime risposte restano sul dispositivo per al massimo 6 ore per l’uso offline: non contengono la tua posizione, ma rivelano le fermate aperte di recente e le zone consultate.</Paragraph>
       <Group title="Servizi online" />
       <Paragraph>I servizi online ricevono il tuo indirizzo IP e i servizi di mappe la zona visualizzata. Per calcolare o aggiornare un percorso, il servizio riceve le coordinate di partenza e arrivo. Mappe, percorsi e aggiornamenti in tempo reale usano la rete anche senza ricerca online. La guida può usare una voce italiana offline se installata.</Paragraph>
     </View>
@@ -103,6 +107,8 @@ function SettingsList() {
       <HistorySettings />
       <Group title="Posizione" />
       <LocationSettings />
+      <Group title="Trasporti" />
+      <TransitSettings />
       <Group title="Dati e fonti" />
       <ListRow title="Privacy" subtitle="Cosa resta sul dispositivo e cosa ricevono i servizi" icon="shield-checkmark-outline" onPress={() => openSettingsPage("privacy")} />
       <ListRow title="Fonti e licenze" subtitle="Mappe, luoghi, trasporti, caratteri" icon="document-text-outline" onPress={() => openSettingsPage("sources")} />

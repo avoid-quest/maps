@@ -2,9 +2,8 @@ import type { Place, SearchResult, Stop } from '../../domain/types';
 import { distanceMeters, normalize } from '../../services/geo';
 import { stopTitle, timetableTarget, type TransitSearch } from '../../services/transit-search';
 import { getRailPilotStation } from '../../services/transitous-stations';
-import { lineType } from '../../transit-data/stop-catalog';
 
-/** One row of the search list: a group heading, a place (venue, address, street, area) or a GTT stop. */
+/** One row of the search list: a group heading, a place (venue, address, street, area) or a stop. */
 export type SearchRow =
   | { kind: 'section'; key: string; title: string }
   | { kind: 'place'; key: string; place: Place }
@@ -30,15 +29,12 @@ export function withBoardingPoints(result: SearchResult, transit: TransitSearch)
   const places = result.places.filter(place => {
     const platform = place.category === 'platform';
     if (!place.id.startsWith('osm:') || (!platform && place.category !== 'bus_stop' && place.category !== 'tram_stop')) return true;
-    const type = place.category === 'tram_stop' ? 0 : 3;
+    const type = place.category === 'tram_stop' ? 'tram' : 'bus';
     // A generic public_transport platform has no mode. Require a much closer
     // boarding point before replacing it with the stop that has departures.
     return !transit.named.some(stop => stopKey(place.name) === stopKey(stopTitle(stop)) &&
       distanceMeters(place.coordinate, stop.coordinate) <= (platform ? 25 : 65) &&
-      stop.lines.some(line => {
-        const mode = lineType(line);
-        return platform ? mode === 0 || mode === 3 : mode === type;
-      }));
+      (platform ? stop.mode === 'tram' || stop.mode === 'bus' : stop.mode === type));
   });
   return places.length === result.places.length ? result : { ...result, places };
 }

@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Place, SearchResult } from '../../domain/types';
 import { searchLocalResult } from '../../services/search';
-import { searchTransit, stopTitle } from '../../services/transit-search';
-import { lineType } from '../../transit-data/stop-catalog';
+import { stopTitle } from '../../services/transit-search';
+import { fixtureSearch as searchTransit } from '../../services/transit-search.test-support';
 import { railBoardShortcut, searchMapStops, searchRowCount, searchRows, stopsAfter, withBoardingPoints } from './search-rows';
 
 const center = { latitude: 45.0703, longitude: 7.6869 };
@@ -40,7 +40,7 @@ test('a short number shared with a line frames its boarding points and keeps the
 });
 
 test('nearby, exactly named stops stay reachable in long search lists and endpoint suggestions', () => {
-  for (const term of ['Porta Nuova', 'Porta Susa', 'Torino Porta Susa', 'Castello', 'Castello Torino', 'Mole']) {
+  for (const term of ['Porta Nuova', 'Castello']) {
     const { places } = searchLocalResult(term, center);
     const transit = searchTransit(term, center);
     const rows = searchRows(places, transit, term);
@@ -61,9 +61,9 @@ test('nearby, exactly named stops stay reachable in long search lists and endpoi
 
 test('only an actionable boarding point of the same type at the same stop replaces a geocoder duplicate', () => {
   const transit = searchTransit('Porta Nuova', center);
-  const stop = transit.named.find(item => item.lines.some(line => lineType(line) === 3))!;
+  const stop = transit.named.find(item => item.mode === 'tram')!;
   const pin: Place = {
-    id: 'osm:N:1', name: stopTitle(stop), category: 'bus_stop', coordinate: stop.coordinate,
+    id: 'osm:N:1', name: stopTitle(stop), category: 'tram_stop', coordinate: stop.coordinate,
     source: 'Photon / OpenStreetMap', attributions: ['© OpenStreetMap contributors · ODbL'],
   };
   const keep = [
@@ -72,7 +72,7 @@ test('only an actionable boarding point of the same type at the same stop replac
   ];
   const result: SearchResult = { ...searchLocalResult('', center), places: [pin, ...keep] };
   assert.deepEqual(withBoardingPoints(result, transit).places, keep);
-  assert.equal(withBoardingPoints(result, { ...transit, named: [{ ...stop, lines: ['M1'] }] }), result);
+  assert.equal(withBoardingPoints(result, { ...transit, named: [{ ...stop, mode: 'metro' }] }), result);
 });
 
 test('only a closely coincident street platform gives way to a stop with departures', () => {
@@ -85,5 +85,5 @@ test('only a closely coincident street platform gives way to a stop with departu
   const nearby = { ...pin, id: 'osm:N:2', coordinate: { ...pin.coordinate, latitude: pin.coordinate.latitude + 0.0004 } };
   const result = { ...searchLocalResult('', center), places: [pin, nearby] };
   assert.deepEqual(withBoardingPoints(result, { ...transit, named: [stop] }).places, [nearby]);
-  assert.equal(withBoardingPoints(result, { ...transit, named: [{ ...stop, lines: ['M1'] }] }), result);
+  assert.equal(withBoardingPoints(result, { ...transit, named: [{ ...stop, mode: 'metro' }] }), result);
 });

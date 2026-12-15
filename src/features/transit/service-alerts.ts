@@ -13,8 +13,8 @@ export function visibleAlertGroups(groups: AlertGroup[], limit: number) {
   });
 }
 
-/** GTT also publishes agency-wide notices. A line filter applies to the
- * departures, not the validity of those notices or an individual trip. */
+/** A line filter applies to the departures, not the validity of the stop's
+ * other notices or an individual trip. */
 export function boardAlerts(alerts: readonly TransitAlert[], code: string, line?: string) {
   const selected: TransitAlert[] = [];
   const stop: TransitAlert[] = [];
@@ -28,15 +28,15 @@ export function boardAlerts(alerts: readonly TransitAlert[], code: string, line?
   }
   const groups = [
     { title: `Linea ${line}`, alerts: selected },
-    { title: `Fermata ${code}`, alerts: stop },
+    { title: code ? `Fermata ${code}` : 'Questa fermata', alerts: stop },
     { title: 'Linee della fermata', alerts: routes },
-    { title: 'Altri avvisi GTT', alerts: other },
+    { title: 'Altri avvisi', alerts: other },
   ].filter(group => group.alerts.length > 0);
   const count = line ? selected.length : alerts.length;
   return {
     groups,
-    label: count ? `Avvisi (${count})` : 'Avvisi GTT',
+    label: count ? `Avvisi (${count})` : 'Avvisi',
     spoken: line && count ? `Avvisi per la linea ${line} (${count}), ${alerts.length} in totale`
-      : line ? `Avvisi GTT (${alerts.length})` : undefined,
+      : line ? `Avvisi (${alerts.length})` : undefined,
   };
 }

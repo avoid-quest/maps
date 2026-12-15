@@ -4,9 +4,7 @@ import { transitous } from '../../services/transitous-runtime';
 import { transitousConsent, type TransitousConsentSnapshot } from '../../services/transitous-consent';
 import { nearestRailPilotStations, type RailPilotStation } from '../../services/transitous-stations';
 import type { RouteLeg, Stop } from '../../domain/types';
-import { matchJourneyLine, matchJourneyStop, samePlatform } from '../../services/transit-stop-matching';
-import { getNearbyStops } from '../../services/transit';
-import { catalogStop, catalogVersion, subscribeCatalog } from '../../transit-data/stop-catalog';
+import { matchJourneyStop } from '../../services/transit-stop-matching';
 import { savedTravel, type SavedStopEntry, type SavedTravelSnapshot } from '../../services/saved-travel';
 import { createFeatureContext } from '../app/feature-context';
 import type { ResumedTask } from '../app/task-resume';
@@ -16,31 +14,31 @@ import type { DeviceLocation } from '../map/useDeviceLocation';
 import type { MapCamera } from '../map/useMapCamera';
 import type { NavigationModel } from '../navigation/useNavigation';
 import { boardingCheckAt, followBoarding } from '../navigation/transit-follow';
+import { useAreaStops, type AreaStops } from './useAreaStops';
 import { useProviderBoard, type ProviderBoardState } from './useProviderBoard';
-import { useStopBoard } from './useStopBoard';
+import { useStopBoard, type StopBoardState } from './useStopBoard';
 
 type StationOptions = { fromPlace?: boolean; event?: 'departure' | 'arrival' };
+const NEARBY_LIMIT = 15;
 
 export interface Transit {
-  /** Stops around the explicit search area. */
+  /** MATO stops around the settled map centre, while Trasporti is open. */
   nearbyStops: Stop[];
+  nearby: Pick<AreaStops, 'loading' | 'error' | 'fetchedAt' | 'retry'>;
   /** The stop whose board is open, if any. */
   stop: Stop | null;
-  board: ReturnType<typeof useStopBoard>;
+  board: StopBoardState;
+  /** Public lines of the open stop: from its board once loaded, else from where it was opened. */
+  stopLines: string[];
   /**
-   * The next boarding of a followed transit journey: its plan leg, the GTT stop it validates to
-   * (strict matcher) and that stop's board, polled only while following is on screen.
+   * The next boarding of a followed transit journey: its plan leg, its MATO stop and that stop's
+   * board, polled only while following is on screen.
    */
-  follow: { leg: RouteLeg | null; stop: Stop | null; board: ReturnType<typeof useStopBoard> };
-  /** Pilot rail stations near the search area, from the bundled mapping, computed on the device. */
+  follow: { leg: RouteLeg | null; stop: Stop | null; board: StopBoardState };
+  /** Pilot rail stations near the map, from the bundled mapping, computed on the device. */
   nearbyStations: (RailPilotStation & { distanceMeters: number })[];
   /** The open rail station board (Transitous), departures or arrivals. */
   rail: { station: RailPilotStation | null; event: 'departure' | 'arrival'; paused: boolean; setEvent(event: 'departure' | 'arrival'): void; board: ProviderBoardState };
-  /**
-   * "Cerca su Transitous" for the open GTT stop: an explicit replacement of the board's online
-   * source, never merged with GTT rows. While shown, GTT realtime requests for that board pause.
-   */
-  fallback: { stopId: string | null; open(): void; close(): void; board: ProviderBoardState };
   consent: TransitousConsentSnapshot;
   acceptTransitous(): void;
   openStation(station: RailPilotStation, options?: StationOptions): void;
@@ -52,9 +50,6 @@ export interface Transit {
   openStop(stop: Stop, line?: string, options?: { fromPlace: boolean }): void;
   /** A line search or journey boarding opens that line's departures, with a way back to all lines. */
   boardLine?: string;
-  /** A package switch removed the selected line or is still replacing the stop list. */
-  missingBoardLine?: string;
-  checkingPlatform: boolean;
   filters: readonly { stop: Stop; line?: string }[];
   selectBoardLine(line?: string): void;
   /** Opens a journey's stop board above its planner. */
@@ -68,9 +63,7 @@ function boardIdentity(state: TaskState): string | null {
   return stop ? `${state.details[state.details.length - 1]?.kind}:${stop.id}` : null;
 }
 
-const catalogPackageHash = () => catalogVersion().packageHash;
-
-/** A future trip shouldn't keep fetching the next three hours of unrelated vehicles. */
+/** A future trip shouldn't keep fetching the next hours of unrelated vehicles. */
 function useBoardWindow(leg: RouteLeg | null, active: boolean) {
   const from = boardingCheckAt(leg);
   const [revision, tick] = useReducer((current: number) => current + 1, 0);
@@ -86,47 +79,33 @@ function useBoardWindow(leg: RouteLeg | null, active: boolean) {
 
 export function useTransit({ tasks, camera, location, appActive, navigation, initial }: {
   initial?: Pick<ResumedTask, 'filters' | 'railEvent'>;
-  tasks: TaskModel; camera: MapCamera; location: DeviceLocation; appActive: boolean; navigation: NavigationModel;
+  tasks: TaskModel; camera: Pick<MapCamera, 'viewCenter' | 'focus'>; location: Pick<DeviceLocation, 'cancel'>; appActive: boolean; navigation: NavigationModel;
 }): Transit {
   const navigationVisible = navigation.visible;
-  const searchCenter = camera.searchCenter;
-  // Recomputed when the active timetable package (and so its stop catalog) changes.
-  const catalogHash = useSyncExternalStore(subscribeCatalog, catalogPackageHash, catalogPackageHash);
-  const showingNearby = tasks.state.root.kind === 'transit';
-  const nearbyStops = useMemo(() => {
-    void catalogHash;
-    return showingNearby ? getNearbyStops(searchCenter, { limit: 15, radiusMeters: 1800 }) : [];
-  }, [showingNearby, searchCenter, catalogHash]);
-  const nearbyStations = useMemo(() => showingNearby ? nearestRailPilotStations(searchCenter, { radiusMeters: 3000, limit: 3 }) : [], [showingNearby, searchCenter]);
-  const opened = boardStop(tasks.state);
-  // A new timetable can reuse a stop ID or change the lines serving the platform while
-  // its sheet is open. Keep the task for Back, but never offer the new platform as the old one.
-  const current = opened && catalogStop(opened.id);
-  const stop = opened && current && samePlatform(opened, current) ? current : null;
+  const showingNearby = tasks.state.root.kind === 'transit' && appActive;
+  // The settled map centre: a pan refreshes the list once the map stops, never per frame.
+  const area = useAreaStops(showingNearby ? camera.viewCenter : null);
+  const nearbyStops = useMemo(() => area.stops.slice(0, NEARBY_LIMIT), [area.stops]);
+  const { loading, error, fetchedAt, retry } = area;
+  const nearby = useMemo(() => ({ loading, error, fetchedAt, retry }), [loading, error, fetchedAt, retry]);
+  const center = camera.viewCenter;
+  const nearbyStations = useMemo(() => showingNearby ? nearestRailPilotStations(center, { radiusMeters: 3000, limit: 3 }) : [], [showingNearby, center]);
+  const stop = boardStop(tasks.state);
   const consent = useSyncExternalStore(transitousConsent.subscribe, transitousConsent.getSnapshot, transitousConsent.getSnapshot);
-  const [fallbackFor, setFallbackFor] = useState<string | null>(null);
-  const fallbackStopId = stop && fallbackFor === stop.id ? stop.id : null;
   // A board can open a planner and another board. Back restores the parent's filter, even at the same stop.
   const boardDepth = tasks.state.details.filter(task => task.kind === 'stop' || task.kind === 'journeyStop').length;
   const [filters, setFilters] = useState<{ stop: Stop; line?: string }[]>(initial?.filters ?? []);
   const filter = filters[boardDepth - 1];
-  const requestedLine = filter?.stop === opened ? filter.line : undefined;
-  const boardLine = requestedLine && stop?.lines.includes(requestedLine) ? requestedLine : undefined;
-  const selectBoardLine = useCallback((line?: string) => {
-    if (opened && stop && (line === undefined || stop.lines.includes(line))) {
-      setFilters(current => [...current.slice(0, boardDepth - 1), { stop: opened, line }]);
-    }
-  }, [stop, opened, boardDepth]);
   const board = useStopBoard({
-    stop: stop && opened, line: boardLine, openSheet: true,
-    active: !!stop && appActive && !navigationVisible && boardInFront(tasks.state) && !fallbackStopId,
+    stop, active: !!stop && appActive && !navigationVisible && boardInFront(tasks.state),
   });
-  const checkingPlatform = !!stop && !!board.schedules.meta && board.schedules.meta.packageHash !== catalogHash;
-  const fallbackBoard = useProviderBoard({
-    identity: fallbackStopId ?? '', enabled: !!fallbackStopId && consent.accepted,
-    active: !!fallbackStopId && appActive && !navigationVisible && boardInFront(tasks.state),
-    load: signal => transitous.getGttStopFallbackBoard(stop!, { signal }),
-  });
+  const stopLines = board.board && stop && board.board.stop.id === stop.id ? board.board.stop.lines : stop?.lines ?? [];
+  const requestedLine = filter?.stop === stop ? filter.line : undefined;
+  // A requested line stays selected until the board shows the stop's own lines.
+  const boardLine = requestedLine && (!board.board || stopLines.includes(requestedLine)) ? requestedLine : undefined;
+  const selectBoardLine = useCallback((line?: string) => {
+    if (stop) setFilters(current => [...current.slice(0, boardDepth - 1), { stop, line }]);
+  }, [stop, boardDepth]);
   const station = selectedStation(tasks.state);
   // Keep the result under an open walking plan. Restoring a task or reading
   // stored consent never authorizes a new station request by itself.
@@ -144,28 +123,23 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
   });
   const following = followBoarding(navigation.snapshot, navigation.transitPlan);
   const followLeg = following?.leg ?? null;
-  const followStop = useMemo(() => { void catalogHash; return followLeg ? matchJourneyStop(followLeg.fromStop) : null; }, [followLeg, catalogHash]);
-  // At busy stops, other lines can exhaust the board limit before the selected departure appears.
-  const followLine = followStop ? matchJourneyLine(followStop, followLeg?.line) : undefined;
+  const followStop = useMemo(() => followLeg ? matchJourneyStop(followLeg.fromStop, followLeg.line) : null, [followLeg]);
   const canCheck = useBoardWindow(followLeg, !!followStop && appActive && navigationVisible);
   const followBoard = useStopBoard({
-    stop: canCheck ? followStop : null, line: followLine, alerts: false,
+    stop: canCheck ? followStop : null,
     active: canCheck && !!followStop && appActive && navigationVisible && navigation.snapshot.mode === 'transit',
   });
   const { suspend: suspendStopBoard } = board;
   const { suspend: suspendFollowBoard } = followBoard;
   const { suspend: suspendRail } = railBoard;
-  const { suspend: suspendFallback } = fallbackBoard;
   // Suspend each transport before a late provider response can reach a hidden view.
   const suspend = useCallback(() => {
-    suspendStopBoard(); suspendFollowBoard(); suspendRail(); suspendFallback();
-  }, [suspendStopBoard, suspendFollowBoard, suspendRail, suspendFallback]);
+    suspendStopBoard(); suspendFollowBoard(); suspendRail();
+  }, [suspendStopBoard, suspendFollowBoard, suspendRail]);
   // A board stops before React renders a different stop or a task in front of it.
   useTaskTransitions(tasks, (previous, next) => {
     const before = boardIdentity(previous);
     if (before && (before !== boardIdentity(next) || (boardInFront(previous) && !boardInFront(next)))) suspendStopBoard();
-    // Another stop (or none) closes the Transitous replacement: each stop starts from GTT again.
-    if (before && before !== boardIdentity(next)) setFallbackFor(null);
   });
   const snapshot = useSyncExternalStore(savedTravel.subscribe, savedTravel.getSnapshot, savedTravel.getSnapshot);
   const [stopsBusy, setStopsBusy] = useState(false);
@@ -175,13 +149,10 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     try { await action(); }
     finally { setStopsBusy(false); }
   }, [stopsBusy]);
-  const savedStop = useCallback((id: string) => {
-    const entry = snapshot.stops.find(item => item.saved.id === id);
-    return entry?.current ? entry : undefined;
-  }, [snapshot.stops]);
+  const savedStop = useCallback((id: string) => snapshot.stops.find(item => item.saved.id === id), [snapshot.stops]);
   const { dispatch, getState } = tasks;
   const openStop = useCallback((next: Stop, line?: string, options?: { fromPlace: boolean }) => {
-    setFilters([{ stop: next, line: line && next.lines.includes(line) ? line : undefined }]);
+    setFilters([{ stop: next, line }]);
     Keyboard.dismiss();
     location.cancel();
     dispatch({ type: 'openStop', stop: next, fromPlace: options?.fromPlace });
@@ -194,20 +165,14 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     dispatch({ type: 'openStation', station: next, fromPlace: options?.fromPlace });
     camera.focus(next.coordinate);
   }, [camera, location, dispatch, chooseRailEvent]);
-  const fallback = useMemo(() => ({
-    stopId: fallbackStopId, board: fallbackBoard,
-    open: () => { if (stop) setFallbackFor(stop.id); },
-    close: () => setFallbackFor(null),
-  }), [fallbackStopId, fallbackBoard, stop]);
   const acceptTransitous = useCallback(() => {
     if (station) requestRail(true);
     void transitousConsent.accept();
   }, [station]);
-  const openJourneyStop = useCallback((next: Stop, requested?: string) => {
+  const openJourneyStop = useCallback((next: Stop, line?: string) => {
     // A native tap can arrive after an editor or another board has already claimed the sheet.
     const currentTask = getState();
     if (navigationVisible || currentTask.travel.mode !== 'transit' || !plannerInFront(currentTask)) return;
-    const line = next.lines.length > 1 ? matchJourneyLine(next, requested) : undefined;
     setFilters(current => [...current.slice(0, boardDepth), { stop: next, line }]);
     Keyboard.dismiss();
     location.cancel();
@@ -215,9 +180,9 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     camera.focus(next.coordinate);
   }, [camera, location, dispatch, getState, boardDepth, navigationVisible]);
   return {
-    nearbyStops, stop, board, boardLine, missingBoardLine: boardLine ? undefined : requestedLine,
-    checkingPlatform, filters, selectBoardLine, follow: { leg: followLeg, stop: followStop, board: followBoard },
-    nearbyStations, rail: { station, event: railEvent, paused: !requestedRail, setEvent: chooseRailEvent, board: railBoard }, fallback, consent, acceptTransitous, openStation,
+    nearbyStops, nearby, stop, board, stopLines, boardLine, filters, selectBoardLine,
+    follow: { leg: followLeg, stop: followStop, board: followBoard },
+    nearbyStations, rail: { station, event: railEvent, paused: !requestedRail, setEvent: chooseRailEvent, board: railBoard }, consent, acceptTransitous, openStation,
     savedTravel: snapshot, stopsBusy, savedStop, mutateSavedStops, openStop, openJourneyStop, suspend };
 }
 

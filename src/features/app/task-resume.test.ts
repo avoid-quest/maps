@@ -16,7 +16,7 @@ const start = { latitude: 45.069, longitude: 7.688 };
 const center = { latitude: 45.07047, longitude: 7.68568 };
 const view = { center, searchCenter: start, zoom: 17, areaChanged: true };
 const square: Place = { id: 'square', name: 'Piazza Castello', coordinate: center, source: 'Test', attributions: ['Test'] };
-const stop: Stop = { id: 'stop', code: '471', name: 'Castello', lines: ['13'], coordinate: center };
+const stop: Stop = { id: 'gtt:471', code: '471', name: 'Castello', lines: ['13'], coordinate: center };
 const open: TaskAction[] = [{ type: 'focusSearch' }, { type: 'openPlace', place: square }];
 const route: TaskAction[] = [...open, { type: 'beginRoute', viewport: center, locating: false }, { type: 'setOrigin', coordinate: start }];
 const plan = parseRoadRoute({ code: 'Ok', routes: [{
@@ -36,7 +36,7 @@ function make(actions: TaskAction[]): TaskSnapshot {
   }, initialTaskState);
   return { state, pages: history.pages(), query: 'Castello', editor: 'Via Nizza', filters: [{ stop, line: '13' }], view, preview: () => ({ plan, savedSourceKey: null }) };
 }
-const roundTrip = (input: TaskSnapshot) => resumeTask(encodeTask(input, now), now + 30_000, id => id === stop.id ? stop : undefined)!;
+const roundTrip = (input: TaskSnapshot) => resumeTask(encodeTask(input, now), now + 30_000)!;
 
 test('a saved point with a disputed position can be inspected but cannot reopen a route to that pin', () => {
   const place = placeCatalog.materialize('overture:fc7e6789-ca1d-4b62-a78e-6af0f8c06f33')!;
@@ -202,7 +202,8 @@ test('a walk nested above a transit plan never replaces the parent arrival time 
   const manual = make([...route, ...turn]);
   for (const input of [gps, manual]) {
     assert.equal(input.state.travel.mode, 'walk');
-    const restored = resumeTask(encodeTask(input, now), now, () => undefined)!;
+    // A stop that can no longer be read (here, one saved by an earlier version) ends recovery there.
+    const restored = resumeTask(encodeTask(input, now)!.replace(`"id":"${stop.id}"`, '"id":"3019"'), now)!;
     assert.deepEqual(restored.state.travel, { mode: 'transit', transitTime: when });
     assert.equal(plannerTask(restored.state)?.destination.id, square.id);
   }
@@ -211,15 +212,16 @@ test('a walk nested above a transit plan never replaces the parent arrival time 
   assert.deepEqual(taskReducer(full.state, { type: 'back' }).travel, { mode: 'transit', transitTime: when });
 });
 
-test('boards are resolved from the current catalog and preserve the selected line, never stale departures', () => {
+test('a board reopens the stop as shown and its selected line, never stale departures', () => {
   const input = make([{ type: 'openTab', tab: 'transit' }, { type: 'openStop', stop }]);
+  const raw = encodeTask(input, now)!;
+  assert.doesNotMatch(raw, /departures|fetchedAt/);
   const restored = roundTrip(input);
   assert.equal(topTask(restored.state).kind, 'stop');
-  assert.equal(restored.filters[0]?.stop, stop);
+  assert.deepEqual(restored.filters[0]?.stop, stop);
   assert.equal(restored.filters[0]?.line, '13');
-  const moved = resumeTask(encodeTask(input, now), now, () => ({ ...stop, coordinate: start }))!;
-  assert.equal(topTask(moved.state).kind, 'transit');
-  assert.equal(moved.filters.length, 0);
+  const legacy = raw.replace(`"id":"${stop.id}"`, '"id":"3019"');
+  assert.equal(topTask(resumeTask(legacy, now)!.state).kind, 'transit', 'a stop from an earlier version is not guessed');
 });
 
 test('expired, corrupt, unsupported or oversized Android state cannot reopen a task', () => {

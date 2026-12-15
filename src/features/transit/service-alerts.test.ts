@@ -4,7 +4,7 @@ import type { TransitAlert } from '../../domain/types';
 import { boardAlerts, visibleAlertGroups } from './service-alerts';
 
 function alert(id: string, scope: 'stop' | 'route' | 'general', ...lines: string[]): TransitAlert {
-  return { id, title: id, description: '', source: 'GTT', target: { scope, lines } };
+  return { id, title: id, description: '', source: 'MATO / 5T', target: { scope, lines } };
 }
 const all = [
   alert('city', 'general'), alert('other', 'route', '13+'), alert('pole', 'stop'),
@@ -16,7 +16,7 @@ test('a filtered stop leads with selected-line alerts and keeps every other bull
   assert.equal(label, 'Avvisi (2)');
   assert.equal(spoken, 'Avvisi per la linea 13 (2), 5 in totale');
   assert.deepEqual(groups.map(group => [group.title, ...group.alerts.map(item => item.id)]), [
-    ['Linea 13', 'shared', 'line'], ['Fermata 472', 'pole'], ['Linee della fermata', 'other'], ['Altri avvisi GTT', 'city'],
+    ['Linea 13', 'shared', 'line'], ['Fermata 472', 'pole'], ['Linee della fermata', 'other'], ['Altri avvisi', 'city'],
   ]);
   assert.deepEqual(boardAlerts(all, '472', '13+').groups[0]!.alerts.map(item => item.id), ['other']);
   assert.deepEqual(boardAlerts(all, '472', '15').groups[0]!.alerts.map(item => item.id), ['shared']);
@@ -24,9 +24,9 @@ test('a filtered stop leads with selected-line alerts and keeps every other bull
 
 test('general and stop-wide alerts stay reachable without reporting unrelated disruptions for a selected line', () => {
   const filtered = boardAlerts(all, '472', '18');
-  assert.equal(filtered.label, 'Avvisi GTT');
-  assert.equal(filtered.spoken, 'Avvisi GTT (5)');
-  assert.deepEqual(filtered.groups.map(group => group.title), ['Fermata 472', 'Linee della fermata', 'Altri avvisi GTT']);
+  assert.equal(filtered.label, 'Avvisi');
+  assert.equal(filtered.spoken, 'Avvisi (5)');
+  assert.deepEqual(filtered.groups.map(group => group.title), ['Fermata 472', 'Linee della fermata', 'Altri avvisi']);
   const ordinary = boardAlerts(all, '472');
   assert.equal(ordinary.label, 'Avvisi (5)');
   assert.deepEqual(ordinary.groups.flatMap(group => group.alerts.map(item => item.id)), ['pole', 'shared', 'other', 'line', 'city']);

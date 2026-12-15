@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Place } from '../domain/types';
-import { catalogStops } from '../transit-data/stop-catalog';
-import { isTransitQuery, searchTransit } from './transit-search';
+import { isTransitQuery, parseTransitQuery } from './transit-search';
 import { placeCatalog } from './place-catalog';
 import { distanceMeters } from './geo';
 import { prepareIndex } from './place-index';
@@ -138,12 +137,11 @@ test('a bundled rail station leads incidental shop names without disclosing a st
   }
 });
 
-test('every public line in the stop catalog resolves locally, including alphabetic and punctuated lines', () => {
-  const lines = new Set(catalogStops().flatMap(stop => stop.lines));
-  assert.ok(lines.size);
-  for (const name of lines) {
+test('published line names, including alphabetic and punctuated ones, are line lookups that never go online', () => {
+  // Names as MATO publishes them for GTT (probe of 2026-12-15).
+  for (const name of ['4', '13+', '58/', '16 CS', 'STAR 2', 'VEX', 'SPX', 'M1', 'M1S', '10N', 'N04', 'W15', 'E68', '3990']) {
     for (const query of new Set([name, name.toLowerCase()])) {
-      assert.equal(searchTransit(query, center).line?.name, name, query);
+      assert.equal(parseTransitQuery(query)?.line?.name.toUpperCase(), name.toUpperCase(), query);
       assert.equal(isTransitQuery(query), true, query);
       assert.equal(preparePlaceSearch(query, center, 'local-and-online').online, undefined, query);
     }
@@ -151,12 +149,12 @@ test('every public line in the stop catalog resolves locally, including alphabet
 });
 
 test('pasted stop labels and nearby transport stay local while ordinary numbered addresses remain searchable', () => {
-  for (const query of ['fermata n. 472', '472 - Castello', '472 Castello', '132699', '133688', 'mezzi vicino a me',
+  for (const query of ['fermata n. 472', '472 - Castello', 'fermata 132699', 'mezzi vicino a me',
     'fermate nei dintorni', 'fermate in zona', 'bus 4 a Torino', 'metro in direzione Bengasi']) {
     assert.equal(preparePlaceSearch(query, center, 'local-and-online').online, undefined, query);
   }
   for (const query of ['15 Via Brissogne', '4 Torri', 'Bar 15', '16 case', '15 marzo', '2 Via del Porto',
-    '350 Fifth Avenue', '10 Downing Street', '472 Main Street', '472 Castel', '472 Castello Road', '123456']) {
+    '350 Fifth Avenue', '10 Downing Street', '472 Main Street', '472 Castel', '472 Castello Road', '123456', '472 Castello']) {
     assert.ok(preparePlaceSearch(query, center, 'local-and-online').online, query);
   }
 });
@@ -166,7 +164,7 @@ test('only an exact stop label overrides a false link or coordinate warning', ()
     assert.equal(planQuery(query).onlyTransit, true, query);
     assert.equal(preparePlaceSearch(query, center, 'local-and-online').online, undefined, query);
   }
-  for (const query of ['472 - CROTTE (V. S.CARLO/BV. STRAMBINO)', 'Fermata 472 - CASTELLO https://example.com/', '45.0703,']) {
+  for (const query of ['Fermata 472 - CASTELLO https://example.com/', '45.0703,']) {
     assert.ok(planQuery(query).pin?.warning, query);
     assert.equal(preparePlaceSearch(query, center, 'local-and-online').online, undefined, query);
   }
@@ -180,7 +178,7 @@ test('a nearby line is local and searching the map area keeps the correct line v
     const plan = planQuery(query);
     assert.equal(plan.nearMe, true, query);
     assert.equal(preparePlaceSearch(query, center, 'local-and-online').online, undefined, query);
-    assert.equal(searchTransit(plan.areaQuery!, center).line?.name, name, query);
+    assert.equal(parseTransitQuery(plan.areaQuery!)?.line?.name, name.toLowerCase(), query);
     assert.equal(planQuery(plan.areaQuery!).nearMe, false, query);
     assert.equal(preparePlaceSearch(plan.areaQuery!, center, 'local-and-online').online, undefined, query);
   }

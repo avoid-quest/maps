@@ -51,12 +51,12 @@ function gttStopLinkLeg(): MatoLeg {
   return value;
 }
 
-test('captured MATO endpoint identities resolve through the parser to installed GTT stops', () => {
+test('captured MATO endpoint identities resolve through the parser to their MATO stops', () => {
   const value = gttStopLinkLeg();
   value.from.stop!.name = ' STAZIONE LINGOTTO '; value.from.stop!.platformCode = ' 2 ';
   const parsed = parseTransitRoute(response({ duration: 600, legs: [value] }), fetchedAt).legs[0]!;
-  assert.equal(matchJourneyStop(parsed.fromStop)?.id, '1765');
-  assert.equal(matchJourneyStop(parsed.toStop)?.id, '3035');
+  assert.equal(matchJourneyStop(parsed.fromStop)?.id, 'gtt:2603');
+  assert.equal(matchJourneyStop(parsed.toStop)?.id, 'gtt:488');
   assert.equal(parsed.fromStop?.name, 'STAZIONE LINGOTTO');
   assert.equal(parsed.fromStop?.platformCode, '2');
 });
@@ -83,7 +83,7 @@ test('provider stop identity whitespace survives parsing and cannot acquire an a
   }
 });
 
-test('blank optional stop codes remain saveable and never acquire links after reload', async () => {
+test('blank optional stop codes remain saveable; only an exact identity links to a board after reload', async () => {
   const original = gttStopLinkLeg();
   const baseline = parseTransitRoute(response({ duration: 600, legs: [original] }), fetchedAt);
   for (const endpoint of ['from', 'to'] as const) {
@@ -108,7 +108,8 @@ test('blank optional stop codes remain saveable and never acquire links after re
       for (const current of [plan, restored]) {
         const stop = endpoint === 'from' ? current.legs[0]!.fromStop : current.legs[0]!.toStop;
         assert.equal(stop?.code, code === paddedCode ? paddedCode : undefined);
-        assert.equal(matchJourneyStop(stop), null);
+        // A GTT stop without a published code (the metro) keeps the number of its MATO ID.
+        assert.equal(matchJourneyStop(stop)?.code, code === paddedCode ? undefined : original[endpoint].stop!.code);
         assert.equal(current.id, baseline.id);
       }
     }

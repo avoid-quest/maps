@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { RouteLeg, RoutePlan, Stop } from '../../domain/types';
-import { catalogStops } from '../../transit-data/stop-catalog';
 import { journeyBoardEvent } from './journey-board';
 
 const now = Date.parse('2026-12-14T10:37:00Z');
 const depart = Date.parse('2026-12-14T12:49:00Z');
 const arrive = Date.parse('2026-12-14T13:00:00Z');
-const from = catalogStops().find(stop => stop.code === '52')!;
-const to = catalogStops().find(stop => stop.code === '2604')!;
-const endpoint = (stop: Stop) => ({ ...stop, id: 'mato:gtt:' + stop.code });
+const from: Stop = { id: 'gtt:52', code: '52', name: 'BIGLIERI', coordinate: { latitude: 45.0302, longitude: 7.6512 }, lines: ['18'] };
+const to: Stop = { id: 'gtt:2604', code: '2604', name: 'STAZIONE LINGOTTO', coordinate: { latitude: 45.0265, longitude: 7.6575 }, lines: ['18'] };
+const endpoint = (stop: Stop) => ({ ...stop, id: 'mato:' + stop.id });
 const ride: RouteLeg = {
   id: 'outbound', line: '18', headsign: 'MIRAFIORI SUD', mode: 'bus',
   from: from.name, to: to.name, fromStop: endpoint(from), toStop: endpoint(to),

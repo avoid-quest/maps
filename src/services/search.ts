@@ -537,7 +537,7 @@ export function searchLocalResult(query: string, center: Coordinate): SearchResu
 export function searchLocalPlaces(query: string, center: Coordinate): Place[] {
   return searchLocalResult(query, center).places;
 }
-const TRANSPORT_TAGS = new Set(['station', 'halt', 'bus_stop', 'tram_stop', 'bus_station', 'subway_entrance', 'platform', 'Fermata GTT']);
+const TRANSPORT_TAGS = new Set(['station', 'halt', 'bus_stop', 'tram_stop', 'bus_station', 'subway_entrance', 'platform', 'Fermata', 'Fermata GTT']);
 const FACILITY_TAGS = new Set(['atm', 'bank', 'parking', 'bicycle_parking', 'bicycle_repair_station', 'charging_station',
   'fuel', 'car_wash', 'drinking_water', 'toilets', 'board', 'dormitory', 'pharmacy', 'non_dispensing']);
 

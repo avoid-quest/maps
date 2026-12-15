@@ -5,7 +5,7 @@ import { distanceMeters } from './geo';
 import { osmAddressMatches } from './osm-addresses';
 import { osmVenues } from './osm-venues';
 import { planQuery, preparePlaceSearch, searchLocalPlaces } from './search';
-import { searchTransit } from './transit-search';
+import { fixtureSearch as searchTransit } from './transit-search.test-support';
 
 const torino = { longitude: 7.6869, latitude: 45.0703 };
 const away = { longitude: 9.19, latitude: 45.46 };

@@ -1,9 +1,8 @@
 import { roadManeuver } from '../domain/road-maneuver';
 import { journeyKeyForPlan, routeQueryKey, savedEndpointLabel } from '../domain/route-endpoints';
 import type { Coordinate, RouteIntermediateStop, RouteLeg, RoutePlan, RouteStep, RouteStop, Stop, TransitTime, TravelMode } from '../domain/types';
-import { catalogStop, catalogVersion, subscribeCatalog } from '../transit-data/stop-catalog';
+import { isMatoId } from './mato-transit';
 import { diagnostics } from './diagnostics';
-import { samePlatform } from './transit-stop-matching';
 import { resolveTransitTime } from './transit-time';
 
 export const JOURNEY_STORAGE_KEY = '@avoid-maps/saved-journey-v1';
@@ -24,14 +23,18 @@ export interface SavedJourneyInput {
   plan: RoutePlan;
 }
 export interface SavedJourney extends SavedJourneyInput { savedAt: number }
+/** A MATO stop. Saves from versions with a bundled GTT timetable are read with the stop's MATO ID. */
 export interface SavedStop {
-  id: string; code: string; name: string; coordinate: Coordinate; datasetVersion: string;
+  id: string; code: string; name: string; coordinate: Coordinate;
+  /** Kept for older app versions, which require it; the value is not interpreted. */
+  datasetVersion: string;
   /** The public line selected at save time. Never inferred from a departure. */
   line?: string;
 }
 export interface SavedStopEntry {
-  saved: SavedStop; current: Stop | null;
-  /** Only present while the active timetable still publishes this line at this platform. */
+  saved: SavedStop;
+  /** The saved stop, opened on MATO; its board confirms whether MATO still lists it. */
+  current: Stop;
   line?: string;
 }
 export type SavedTravelFailure = 'invalid-data' | 'too-large' | 'storage-unavailable' | 'stop-unavailable' | 'line-unavailable' | 'limit-reached' | 'journeys-full' | 'not-ready';
@@ -53,8 +56,6 @@ export interface SavedTravelStorage {
 }
 export interface StoreOptions {
   now?: () => number;
-  getStop?: (id: string) => Stop | undefined;
-  datasetVersion?: string;
   onFailure?: (state: SavedTravelFailureEvent) => void;
 }
 
@@ -325,11 +326,17 @@ function encodeJourneys(values: SavedJourney[]): string {
   try { withinBytes(raw, MAX_JOURNEYS_BYTES); } catch { invalid('journeys-full'); }
   return raw;
 }
+const STOP_SOURCE = 'mato';
+/** A stop saved with the bundled GTT timetable has a bare GTT stop_id; MATO identifies it by public code. */
 function savedStop(value: unknown): SavedStop {
   const item = record(value);
+  const code = typeof item.code === 'string' && item.code.length <= 128 ? item.code : invalid();
+  const stored = text(item.id, 128);
+  const id = !stored.includes(':') && /^\d{1,8}$/.test(code) ? `gtt:${code}` : stored;
+  if (!isMatoId(id)) invalid();
   return {
-    id: text(item.id, 128), code: text(item.code, 128), name: text(item.name),
-    coordinate: coordinate(item.coordinate), datasetVersion: text(item.datasetVersion, 128),
+    id, code, name: text(item.name), coordinate: coordinate(item.coordinate),
+    datasetVersion: typeof item.datasetVersion === 'string' ? text(item.datasetVersion, 128) : STOP_SOURCE,
     ...(item.line === undefined ? {} : { line: text(item.line, 128) }),
   };
 }
@@ -337,9 +344,13 @@ function savedStop(value: unknown): SavedStop {
 function stopList(raw: string): SavedStop[] {
   const envelope = decode(raw, MAX_STOPS_BYTES);
   if (envelope.version !== 1) invalid();
-  const values = list(envelope.stops, MAX_SAVED_STOPS).map(savedStop);
-  if (new Set(values.map(item => item.id)).size !== values.length) invalid();
-  return values;
+  // An earlier save without a numeric public code has no MATO stop: drop it alone, keep the rest.
+  const values = list(envelope.stops, MAX_SAVED_STOPS).filter(value => {
+    const item = record(value);
+    return typeof item.id !== 'string' || item.id.includes(':') || (typeof item.code === 'string' && /^\d{1,8}$/.test(item.code));
+  }).map(savedStop);
+  // Two legacy records of one public code become one MATO stop: keep the most recent save.
+  return values.filter((item, index) => values.findIndex(other => other.id === item.id) === index);
 }
 
 interface SlotState<T> { value: T; status: LoadStatus; failure: SavedTravelFailure | null }
@@ -402,16 +413,8 @@ function createSlot<T>(key: string, empty: T, parse: (raw: string) => T, seriali
   };
 }
 
-/** The dataset a saved stop came from; a blank feed_version (the format allows one) falls back to the package hash. */
-export function datasetLabel(version: { feedVersion: string; packageHash: string }): string {
-  return version.feedVersion.trim() || version.packageHash;
-}
-
 export function createSavedTravel(options: StoreOptions = {}) {
   const now = options.now ?? Date.now;
-  // The installed (active) package's stops; saved stops record the package's feed version.
-  const getStop = options.getStop ?? catalogStop;
-  const datasetVersion = () => options.datasetVersion ?? datasetLabel(catalogVersion());
   function onFailure(state: SavedTravelFailureEvent) {
     try { options.onFailure?.(state); } catch { /* Diagnostics must not change persistence outcomes. */ }
   }
@@ -419,28 +422,9 @@ export function createSavedTravel(options: StoreOptions = {}) {
   let snapshot: SavedTravelSnapshot = Object.freeze({
     journeys: Object.freeze([]), stops: Object.freeze([]), journeyStatus: 'loading', stopsStatus: 'loading', journeyFailure: null, stopsFailure: null,
   });
-  function currentStop(saved: SavedStop): Stop | null {
-    const current = getStop(saved.id);
-    if (!current || !samePlatform(saved, current)) return null;
-    return { id: current.id, code: current.code, name: text(current.name), coordinate: coordinate(current.coordinate), lines: list(current.lines, 256).map(value => text(value, 128)) };
-  }
-  // Loading the favourites file on launch must not decode the entire stop catalog. Resolve only
-  // when a consumer needs the shortcut. Each newly published snapshot rechecks the active package.
   function shortcut(saved: SavedStop): SavedStopEntry {
-    let resolved: Stop | null | undefined;
-    return Object.freeze({
-      saved,
-      get current() {
-        if (resolved === undefined) {
-          try { resolved = freeze(currentStop(saved)); }
-          catch { resolved = null; }
-        }
-        return resolved;
-      },
-      get line() {
-        return saved.line && this.current?.lines.includes(saved.line) ? saved.line : undefined;
-      },
-    });
+    const current: Stop = { id: saved.id, code: saved.code, name: saved.name, coordinate: saved.coordinate, lines: saved.line ? [saved.line] : [] };
+    return { saved, current, ...(saved.line ? { line: saved.line } : {}) };
   }
   function notify() {
     const journey = journeys.state(); const savedStops = stops.state();
@@ -454,8 +438,6 @@ export function createSavedTravel(options: StoreOptions = {}) {
   const journeys = createSlot<SavedJourney[]>(JOURNEY_STORAGE_KEY, [], readJourneys, encodeJourneys, notify, onFailure);
   const stops = createSlot<SavedStop[]>(STOPS_STORAGE_KEY, [], stopList,
     value => encode({ version: 1, stops: value }, MAX_STOPS_BYTES), notify, onFailure);
-  // Saved shortcuts are re-evaluated against the active package's stops after a package switch.
-  if (!options.getStop) subscribeCatalog(notify);
   let initialization: Promise<void> | undefined;
   return {
     getSnapshot: () => snapshot,
@@ -482,14 +464,13 @@ export function createSavedTravel(options: StoreOptions = {}) {
       previous => previous.filter(item => item !== selected), next => next.length === 0, true,
     ),
     clearJourneys: () => journeys.mutate(() => [], true),
-    saveStop(selected: string | Stop, line?: string): Promise<boolean> {
+    /** Save the stop as shown. `line` must be one of the stop's listed lines. */
+    saveStop(selected: Stop, line?: string): Promise<boolean> {
       let next: SavedStop; let failure: SavedTravelFailure | undefined;
       try {
-        const id = text(typeof selected === 'string' ? selected : selected.id, 128);
-        const current = getStop(id);
-        if (!current || current.id !== id || (typeof selected !== 'string' && !samePlatform(selected, current))) invalid('stop-unavailable');
-        if (line !== undefined && !current.lines.includes(line)) invalid('line-unavailable');
-        next = savedStop({ ...current, line, datasetVersion: datasetVersion() });
+        if (line !== undefined && !selected.lines.includes(line)) invalid('line-unavailable');
+        next = savedStop({ ...selected, line, datasetVersion: STOP_SOURCE });
+        if (next.id !== selected.id) invalid('stop-unavailable');
       } catch (error) { failure = reason(error); }
       return stops.mutate(previous => {
         if (failure) invalid(failure);

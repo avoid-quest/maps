@@ -57,7 +57,16 @@ export interface RoutePlan {
   walkingDurationSeconds: number; walkingDistanceMeters: number; waitingDurationSeconds: number; transferCount: number;
   geometry: Coordinate[]; legs: RouteLeg[]; source: string; warnings: string[]; fetchedAt: number;
 }
-export interface Stop { id: string; code: string; name: string; coordinate: Coordinate; lines: string[]; distanceMeters?: number }
+export type StopMode = 'metro' | 'tram' | 'bus' | 'rail';
+/** A MATO stop. `id` is its gtfsId (`gtt:472`); `code` is the public code, empty when none is published. */
+export interface Stop {
+  id: string; code: string; name: string; coordinate: Coordinate;
+  /** Public line names, when known. A journey or saved stop may list only the line it was opened for. */
+  lines: string[];
+  /** Leading mode among the serving routes, as supplied by MATO. */
+  mode?: StopMode;
+  distanceMeters?: number;
+}
 export type SearchPolicy = 'local-only' | 'local-and-online';
 export interface SearchOptions { center: Coordinate; signal?: AbortSignal; policy?: SearchPolicy }
 /** Coverage of the local package only; it never describes Photon coverage or completeness. */
@@ -76,14 +85,13 @@ export interface TransitAlert {
   /** Matching published selectors for this stop. A route notice need not affect every trip or direction. */
   target?: { scope: 'stop' | 'route' | 'general'; lines: string[] };
 }
-export interface TransitAlertSnapshot { alerts: TransitAlert[]; fetchedAt: number; sourceUpdatedAt?: number; source: string; warnings: string[] }
 
 /**
  * Provider-neutral stop/station board model shared by online transit providers.
  * Each row carries its own provider, retrieval time and (only when the provider supplies one)
  * source update time. Never derive `sourceUpdatedAt` from the retrieval time.
  */
-export type TransitBoardProvider = 'transitous' | 'gtt';
+export type TransitBoardProvider = 'transitous';
 export type TransitRealtimeState =
   /** Realtime prediction with a provider-supplied source timestamp in `sourceUpdatedAt`. */
   | 'realtime-with-source-time'

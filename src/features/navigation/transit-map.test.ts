@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { idleNavigation, type NavigationSnapshot } from '../../domain/navigation';
 import type { Coordinate, RouteLeg, RoutePlan } from '../../domain/types';
-import { createJourneyStopMatcher } from '../../services/transit-stop-matching';
+import { matchJourneyStop } from '../../services/transit-stop-matching';
 import { boardingMarkers, transitLegBounds, transitMapGeometry, transitTarget } from './transit-map';
 
 const origin = { latitude: 45.07, longitude: 7.68 };
@@ -53,39 +53,29 @@ test('disjoint MATO legs stay separate and missing walks never become straight r
   assert.equal(transitMapGeometry([leg(0, 'A', 'B', [board, { ...origin, latitude: NaN }, alight], true)]), null);
 });
 
-test('only validated, distinct boardings have pins, even without walking geometry', () => {
+test('only distinct MATO boardings have pins, labelled with the planned line, even without walking geometry', () => {
   const first = { id: 'mato:gtt:100', code: '100', name: 'A', coordinate: board };
   const second = { id: 'mato:gtt:200', code: '200', name: 'C', coordinate: change };
-  const match = createJourneyStopMatcher([
-    { ...first, id: 'stop-a', lines: ['18', 'S18'] },
-    { ...second, id: 'stop-b', lines: ['58', '58/'] },
-  ]);
-  const a = { ...plan.legs[1]!, fromStop: first, line: ' s18 ' };
+  const a = { ...plan.legs[1]!, fromStop: first, line: 'S18' };
   const b = { ...plan.legs[3]!, fromStop: second, line: '58/' };
-  const pins = (...legs: RouteLeg[]) => boardingMarkers({ ...plan, legs }, match);
-  assert.deepEqual(pins(a, plan.legs[2]!, b, a).map(pin => [pin.stop?.id, pin.label]), [['stop-a', 'S18'], ['stop-b', '58/']]);
+  const pins = (...legs: RouteLeg[]) => boardingMarkers({ ...plan, legs }, matchJourneyStop);
+  assert.deepEqual(pins(a, plan.legs[2]!, b, a).map(pin => [pin.stop?.id, pin.label, pin.line]), [['gtt:100', 'S18', 'S18'], ['gtt:200', '58/', '58/']]);
   assert.deepEqual(pins({ ...a, interlineWithPreviousLeg: true }, { ...b, timingStatus: 'cancelled' }), []);
-  assert.deepEqual(pins({ ...a, fromStop: { ...first, id: 'mato:rail:100' } }, { ...b, fromStop: { ...second, coordinate: board } }), []);
-  for (const line of ['58+', undefined, ''] as const) {
-    const [pin] = pins({ ...b, line });
-    assert.equal(pin?.label, 'GTT');
-    assert.equal(pin?.line, undefined, 'an unmatched line opens the full board');
+  assert.deepEqual(pins({ ...a, fromStop: { ...first, id: 'gtt:100' } }, { ...b, fromStop: { ...second, coordinate: undefined } }), [],
+    'a stop without its MATO identity or position has no board pin');
+  for (const [line, label] of [['VEX', 'VEX'], [undefined, 'Sali'], ['', 'Sali'], ['Regionale veloce', 'Sali']] as const) {
+    assert.equal(pins({ ...b, line })[0]?.label, label);
   }
 });
 
-test('a provider-only transfer links to its actual boarding row, never to a nearby board', () => {
+test('a rail boarding in a MATO plan opens its own MATO stop, never a nearby board', () => {
   const station = { id: 'mato:2:830000452', name: 'TORINO LINGOTTO', coordinate: change };
   const train = { ...plan.legs[3]!, mode: 'rail', fromStop: station, line: 'SFM', tripId: 'mato:2:72-26409' };
-  const match = createJourneyStopMatcher([{ ...station, id: 'gtt-station', code: '2603', lines: ['18'] }]);
-  const pins = (leg: RouteLeg) => boardingMarkers({ ...plan, legs: [...plan.legs.slice(0, 3), leg, leg] }, match);
-  const boarding = pins(train);
-  assert.deepEqual(boarding.map(pin => [pin.label, pin.coordinate, pin.legIndex, pin.stop]), [['SFM', [7.662, 45.059], 3, null]]);
+  const pins = (leg: RouteLeg) => boardingMarkers({ ...plan, legs: [...plan.legs.slice(0, 3), leg, leg] }, matchJourneyStop);
+  assert.deepEqual(pins(train).map(pin => [pin.label, pin.coordinate, pin.legIndex, pin.stop?.id]), [['SFM', [7.662, 45.059], 3, '2:830000452']]);
   for (const change of [
-    { tripId: 'mato:3:72' }, { tripId: 'mato:2:' }, { tripId: undefined }, { geometry: [] }, { geometry: [origin, next] },
     { fromStop: { ...station, coordinate: undefined } }, { fromStop: { ...station, coordinate: { ...origin, latitude: NaN } } },
-    { line: 'Regionale' }, { line: 'SFM\n' }, { interlineWithPreviousLeg: true }, { timingStatus: 'cancelled' },
-    { tripId: 'mato:gtt:72', fromStop: { ...station, id: 'mato:gtt:2603', code: '999' } },
-    { tripId: 'mato:unmatched:72', fromStop: { ...station, id: 'mato:unmatched:2603' } },
+    { interlineWithPreviousLeg: true }, { timingStatus: 'cancelled' },
   ] satisfies Partial<RouteLeg>[]) assert.deepEqual(pins({ ...train, ...change }), []);
 });
 

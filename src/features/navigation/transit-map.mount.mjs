@@ -2,9 +2,6 @@
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import { act, createElement, Fragment, useImperativeHandle } from 'react';
-import { bundledManifest } from '../../transit-data/bundled';
-import { serviceTime } from '../../transit-data/calendar';
-import { catalogStops } from '../../transit-data/stop-catalog';
 import { createEmptyRoot } from '../app/test-support/empty-root.mjs';
 import { plannerTask, topTask } from '../app/task-model';
 import { TaskStateProvider, useTaskModel } from '../app/useTaskModel';
@@ -27,7 +24,7 @@ function MapHost({ ref, children }) {
 }
 globalThis.requestAnimationFrame = callback => callback(0);
 globalThis.fetch = (url, options) => new Promise(resolve => requests.push({ signal: options.signal, resolve }));
-Date.now = () => serviceTime(bundledManifest.valid_from, 8 * 3600);
+Date.now = () => Date.parse('2026-12-15T07:00:00Z');
 const navigation = { visible: false, snapshot: { status: 'idle' }, transitPlan: null };
 const focus = [];
 const camera = {
@@ -36,10 +33,10 @@ const camera = {
   bookmark() { return { center: this.center, zoom: 14 }; }, restoreView: noop,
 };
 const location = { cancel: noop };
-const origin = catalogStops().find(stop => stop.code === '2603');
-const exit = catalogStops().find(stop => stop.code === '488');
+const origin = { id: 'gtt:2603', code: '2603', name: 'STAZIONE LINGOTTO', coordinate: { latitude: 45.0262, longitude: 7.6568 }, lines: ['14'] };
+const exit = { id: 'gtt:488', code: '488', name: 'GARRONE', coordinate: { latitude: 45.0131, longitude: 7.6498 }, lines: [] };
 const destination = { id: 'destination', name: 'Garrone', coordinate: exit.coordinate };
-const endpoint = stop => ({ ...stop, id: 'mato:gtt:' + stop.code });
+const endpoint = stop => ({ ...stop, id: 'mato:' + stop.id });
 let route = {
   mode: 'transit', fetchedAt: Date.now(), legs: [{
     id: 'trip', mode: 'bus', transitLeg: true, line: '14', timingStatus: 'scheduled', durationSeconds: 600,
@@ -114,12 +111,12 @@ try {
   assert.equal(requests.length, 0, 'displaying a journey never opens its boards');
   await tap([pins()[0], boarding]);
   assert.equal(transit.stop.id, origin.id, 'a coincident origin cannot intercept the boarding tap');
-  assert.equal(transit.boardLine, '14');
-  assert.ok(transit.board.board?.rows.length && transit.board.board.rows.every(row => row.line === '14'));
+  assert.equal(transit.boardLine, '14', 'the planned line is selected while the board loads');
+  assert.equal(requests.length, 1, 'opening the board asks MATO once');
   assert.deepEqual(focus, ['journeyStop']);
   assert.equal(badge(), undefined);
   await act(async () => transit.selectBoardLine());
-  assert.ok(transit.board.board.rows.some(row => row.line !== '14'));
+  assert.equal(transit.boardLine, undefined);
   await dispatch(back);
   assert.equal(plannerTask(tasks.state).session, session);
   assert.equal(badge().properties.label, '14');
@@ -174,35 +171,14 @@ try {
   await dispatch({ type: 'toggleSettings' });
   await act(async () => release([bus]));
   assert.equal(transit.stop, null, 'a label lookup cannot open a board over a different page');
-  assert.equal(sheet.inspectingItem, false);
   await dispatch(back);
-  const fetches = requests.length;
-  for (const previous of [null, 'peek', 'half']) {
-    if (previous) await act(async () => sheet.request(previous));
-    await tap([rail]);
-    assert.deepEqual(sheet.scroll.reveal, { path: ['timeline', 'boarding:1'] });
-    assert.equal(sheet.requested, 'full');
-    assert.equal(sheet.inspectingItem, true);
-    await act(async () => sheet.collapse());
-    assert.equal(sheet.requested, previous, 'return to the same map space');
-    assert.equal(sheet.inspectingItem, false);
-    assert.equal(sheet.scroll.reveal, false);
-  }
-  assert.equal(requests.length, fetches, 'an itinerary-only stop does not fetch another provider');
-  assert.equal(transit.stop, null);
-  assert.equal(plannerTask(tasks.state).session, session);
   await tap([rail]);
-  await act(async () => sheet.revealSection());
-  assert.equal(sheet.inspectingItem, false, 'choosing the alternatives clears the return to a stop');
-  await act(async () => sheet.collapse());
-  const reveal = sheet.revealItem;
-  await act(async () => { tasks.dispatch({ type: 'toggleSettings' }); reveal('timeline', 'boarding:1'); });
-  assert.equal(sheet.requested, null, 'a same-event task transition prevents a late tap from expanding a new page');
+  assert.equal(transit.stop.id, '2:830000452', 'a rail boarding opens its own MATO stop');
+  assert.equal(transit.boardLine, 'SFM');
   await dispatch(back);
+  assert.equal(plannerTask(tasks.state).session, session);
   route = original;
   await render();
-  await tap([rail], delayed);
-  assert.equal(sheet.inspectingItem, false, 'a stale train tap must not move the new itinerary');
   navigation.visible = true;
   await render();
   assert.equal(badge(), undefined);

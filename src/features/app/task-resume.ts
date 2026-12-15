@@ -5,7 +5,7 @@ import { disputedPin } from '../../services/branch-review';
 import { disputedEndpoint } from '../../services/saved-journey-check';
 import { encodeJourney, journeyKey, readJourney, transitTime, withinBytes, type SavedJourneyInput } from '../../services/saved-travel';
 import { getRailPilotStation } from '../../services/transitous-stations';
-import { catalogStop } from '../../transit-data/stop-catalog';
+import { isMatoId } from '../../services/mato-transit';
 import { parseViewport, serializeViewport } from '../map/viewport-store';
 import { routeQueryKey, type RouteRecovery } from '../planner/route-state';
 import { categoryTitle } from '../search/categories';
@@ -92,8 +92,8 @@ function detailSnapshots(input: TaskSnapshot) {
       details.push({ kind: task.kind, place: task.place });
     } else if (task.kind === 'stop' || task.kind === 'journeyStop') {
       const filter = input.filters[board++];
-      const { id, code, coordinate } = task.stop;
-      details.push({ kind: task.kind, id, code, coordinate, line: filter?.stop === task.stop ? filter.line : undefined });
+      const { id, code, name, coordinate, lines, mode } = task.stop;
+      details.push({ kind: task.kind, id, code, name, coordinate, lines: lines.slice(0, 40), mode, line: filter?.stop === task.stop ? filter.line : undefined });
     } else if (task.kind === 'station') {
       details.push({ kind: task.kind, key: task.station.key, event: input.railEvent });
     } else if (task.kind === 'roadSteps') {
@@ -219,7 +219,16 @@ function readPreview(value: unknown, query: Query): RoutePlan | null {
   } catch { return null; }
 }
 
-export function resumeTask(raw: string | null, now = Date.now(), resolveStop = catalogStop): ResumedTask | undefined {
+/** The stop as it was shown. Its board asks MATO again, which confirms it. */
+function resumedStop(value: Record<string, unknown>): Stop | null {
+  const id = short(value.id), name = short(value.name), at = point(value.coordinate);
+  if (!isMatoId(id) || !name || !at || typeof value.code !== 'string' || value.code.length > 16) return null;
+  const lines = Array.isArray(value.lines) ? value.lines.filter((line): line is string => typeof line === 'string' && !!line && line.length <= 32).slice(0, 40) : [];
+  const mode = (['metro', 'tram', 'bus', 'rail'] as const).find(item => item === value.mode);
+  return { id, code: value.code, name, coordinate: at, lines, ...(mode ? { mode } : {}) };
+}
+
+export function resumeTask(raw: string | null, now = Date.now()): ResumedTask | undefined {
   if (!raw) return;
   try {
     withinBytes(raw, MAX_BYTES);
@@ -240,10 +249,10 @@ export function resumeTask(raw: string | null, now = Date.now(), resolveStop = c
         if (!place || devicePoint(place)) return;
         details.push({ kind: 'place', place });
       } else if (value.kind === 'stop' || value.kind === 'journeyStop') {
-        const stop = resolveStop(short(value.id)), at = point(value.coordinate);
-        if (!stop || stop.code !== value.code || !at || distanceMeters(stop.coordinate, at) > 65) break;
+        const stop = resumedStop(value);
+        if (!stop) break;
         const line = short(value.line);
-        filters.push({ stop, line: stop.lines.includes(line) ? line : undefined });
+        filters.push({ stop, line: line || undefined });
         details.push({ kind: value.kind, stop });
       } else if (value.kind === 'station') {
         const station = getRailPilotStation(short(value.key));

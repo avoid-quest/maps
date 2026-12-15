@@ -31,6 +31,30 @@ mock.module('react-native', () => ({
   Platform: platform,
   AppState: { currentState: 'active', addEventListener: noOp },
 }));
+// MATO answers from recorded stops plus a few synthetic ones; no request reaches fetch.
+const mato = await import('../../../services/mato-transit');
+const { OFFLINE_MESSAGE, ServiceError } = await import('../../../services/network');
+const { fixtureStops, line4 } = await import('../../../services/transit-search.test-support');
+const extra = [
+  { id: 'gtt:740', code: '740', name: 'CARDUCCI', coordinate: { latitude: 45.0412, longitude: 7.6722 }, lines: ['18'], mode: 'bus' },
+  { id: 'gtt:778', code: '778', name: 'MADAMA CRISTINA', coordinate: { latitude: 45.0601, longitude: 7.6851 }, lines: ['18'], mode: 'bus' },
+  { id: 'gtt:3333', code: '3333', name: 'SANTA RITA', coordinate: { latitude: 45.0459, longitude: 7.6461 }, lines: ['17'], mode: 'bus' },
+];
+const network = [...fixtureStops, ...extra];
+const areaCalls = [];
+const offlineCodes = new Set();
+mock.module('../../../services/mato-transit', () => ({
+  ...mato,
+  fetchAreaStops: async center => { areaCalls.push(center); return network; },
+  fetchStopByCode: async code => {
+    if (offlineCodes.delete(code)) throw new ServiceError(OFFLINE_MESSAGE);
+    return network.find(stop => stop.id === `gtt:${code}`) ?? null;
+  },
+  fetchLineStops: async name => name === '4' ? line4 : null,
+}));
+const { lookupDelays } = await import('../../transit/useAreaStops');
+Object.assign(lookupDelays, { settleMs: 0, typingMs: 0 });
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 const { useSearch } = await import('../useSearch');
 const { usePlaceLookup } = await import('../usePlaceLookup');
 const { usePlanner } = await import('../../planner/usePlanner');
@@ -167,6 +191,7 @@ assert.equal(search.query, 'farmacia di turno');
 assert.deepEqual(search.center, other);
 assert.match(search.result.warnings.join(' '), /Turni e orari non verificati/);
 await act(async () => { search.changeQuery('fermate vicino a me'); editing = ''; render(); });
+await settle();
 assert.equal(search.transit.named[0].code, '409');
 await act(async () => { search.changeQuery('stazioni vicino a me'); search.submit(); });
 assert.equal(search.result.places[0].name, 'Torino Porta Nuova');
@@ -204,13 +229,15 @@ await act(async () => { editing = 'Via Nizza 224 Torino'; render(); });
 await act(async () => { lookup.submit(); });
 assert.equal(lookup.places[0]?.name, 'Via Nizza 224', 'a quick submit flushes only the last edit');
 await act(async () => { editing = 'fermata 472'; render(); });
-assert.equal(lookup.places[0].category, 'Fermata GTT');
+await settle();
+assert.equal(lookup.places[0].category, 'Fermata');
 assert.equal(lookup.places[0].name, '472 · CASTELLO');
-assert.match(lookup.places[0].address, /^Linea 13 verso PARELLA/);
+assert.match(lookup.places[0].address, /^Linee 13, 13\+/);
+assert.equal(lookup.places[0].source, 'MATO / 5T');
 const opposite = lookup.places[0];
 await act(async () => { editing = '471'; render(); });
+await settle();
 assert.equal(lookup.places[0].name, '471 · CASTELLO');
-assert.match(lookup.places[0].address, /^Linea 13 verso BORGO PO/);
 assert.notEqual(lookup.places[0].id, opposite.id);
 await act(async () => { editing = 'ristoranti a Roma'; render(); });
 assert.deepEqual(lookup.places, []);
@@ -388,10 +415,11 @@ await act(async () => {
   parks.render(createElement(SearchHarness));
 });
 await act(async () => { search.submit(); lookup.submit(); });
+await settle();
 assert.deepEqual(search.result.places.map(place => place.name), ['Parella']);
 assert.deepEqual(search.transit.named, [], 'a distant town sharing the district name is not a nearby boarding point');
 assert.equal(lookup.places[0].name, 'Santa Rita');
-assert.ok(lookup.places.some(place => place.category === 'Fermata GTT' && place.name.includes('SANTA RITA')));
+assert.ok(lookup.places.some(place => place.category === 'Fermata' && place.name.includes('SANTA RITA')));
 assert.equal(requests.length, submitted, 'neither field uploads a known district with its municipality');
 await act(async () => {
   editing = 'centro di Torino';
@@ -404,7 +432,7 @@ assert.match(search.result.warnings[0], /centro esatto/);
 assert.deepEqual(search.transit.named, []);
 assert.equal(lookup.places[0].name, 'Centro');
 assert.equal(lookup.places[0].address, 'Torino');
-assert.ok(!lookup.places.some(place => place.category === 'Fermata GTT'));
+assert.ok(!lookup.places.some(place => place.category === 'Fermata'));
 assert.equal(requests.length, submitted);
 await act(async () => { parks.unmount(); });
 
@@ -422,10 +450,12 @@ assert.equal(search.result.places[0].name, 'Stop Pizza');
 assert.equal(lookup.places[0].name, 'Stop Pizza');
 assert.deepEqual(search.transit.named, [], 'a distant stop containing PIZZA in its description is incidental');
 await act(async () => { editing = 'Fermata Carducci'; search.changeQuery(editing); shops.render(createElement(SearchHarness)); });
+await settle();
 assert.equal(search.transit.named[0].code, '740', 'an actual matching boarding point still leads');
-assert.equal(lookup.places[0].category, 'Fermata GTT');
+assert.equal(lookup.places[0].category, 'Fermata');
 assert.ok(lookup.places.some(place => place.name === 'Fermata Carducci'));
 await act(async () => { search.changeQuery('778'); });
+await settle();
 assert.equal(search.transit.code.code, '778');
 assert.ok(search.result.places.some(place => place.name === '778'));
 await act(async () => { search.submit(); lookup.submit(); });
@@ -454,7 +484,29 @@ assert.deepEqual(search.center, other);
 assert.deepEqual(search.result.places, []);
 assert.equal(search.result.coverage.extent, 'outside');
 await act(async () => { search.changeQuery('472 vicino a me'); });
+await settle();
 assert.equal(search.transit.code?.code, '472');
+// A map showing another part of the city: MATO receives its centre, never the device fix.
+const mapArea = { latitude: 45.1, longitude: 7.7 };
+camera.searchCenter = mapArea;
+areaCalls.length = 0;
+await act(async () => { search.changeQuery('fermate vicino a me'); });
+await settle();
+assert.ok(areaCalls.length > 0);
+assert.ok(areaCalls.every(point => point.latitude === mapArea.latitude && point.longitude === mapArea.longitude),
+  'MATO receives the map centre, never the device position');
+assert.ok(search.transit.named.length && search.transit.named.every(stop => Math.abs(stop.coordinate.latitude - center.latitude) < 0.02),
+  'nearby stops are chosen by the device distance on the phone');
+offlineCodes.add('245');
+await act(async () => { search.changeQuery('245'); });
+await settle();
+assert.match(search.result.warnings.join(' '), /Serve una connessione per cercare fermate e linee/);
+await act(async () => { search.retry(); });
+await settle();
+assert.equal(search.transit.code?.code, '245', 'retrying the search also retries the stop lookup');
+camera.searchCenter = other;
+await act(async () => { search.changeQuery('472 vicino a me'); });
+await settle();
 location.usableForDistances = false;
 await act(async () => { editing = 'in zona'; nearby.render(createElement(SearchHarness)); });
 assert.deepEqual(lookup.places, [], 'an incomplete query cannot pick an incidental Zona Industriale');

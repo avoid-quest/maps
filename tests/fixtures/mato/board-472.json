@@ -1,0 +1,519 @@
+{
+ "data": {
+  "stop": {
+   "gtfsId": "gtt:472",
+   "code": "472",
+   "name": "CASTELLO",
+   "lat": 45.07063,
+   "lon": 7.68494,
+   "routes": [
+    {
+     "shortName": "S04",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "VEX",
+     "mode": "BUS",
+     "color": "33CC00",
+     "textColor": "000000",
+     "agency": {
+      "name": "GTT Servizi Turistici"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "N04",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "STAR 2",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "N10",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "W60",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "55",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "W15",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "W01",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "3990",
+     "mode": "BUS",
+     "color": "33CC00",
+     "textColor": "000000",
+     "agency": {
+      "name": "GTT Servizi Turistici"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "56",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "13+",
+     "mode": "BUS",
+     "color": "FF9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "13",
+     "mode": "TRAM",
+     "color": "CC9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    },
+    {
+     "shortName": "15",
+     "mode": "TRAM",
+     "color": "CC9900",
+     "textColor": "0000FF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    }
+   ],
+   "alerts": [],
+   "stoptimesForPatterns": [
+    {
+     "pattern": {
+      "code": "gtt:VEXU:1:01",
+      "route": {
+       "shortName": "VEX",
+       "mode": "BUS"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 27300,
+       "realtimeDeparture": 27300,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "VENARIA EXPRESS, CASTELLO DELLA MANDRIA",
+       "trip": {
+        "gtfsId": "gtt:28583230U"
+       }
+      },
+      {
+       "scheduledDeparture": 34800,
+       "realtimeDeparture": 34800,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "VENARIA EXPRESS, CASTELLO DELLA MANDRIA",
+       "trip": {
+        "gtfsId": "gtt:28583231U"
+       }
+      },
+      {
+       "scheduledDeparture": 42000,
+       "realtimeDeparture": 42000,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "VENARIA EXPRESS, CASTELLO DELLA MANDRIA",
+       "trip": {
+        "gtfsId": "gtt:28583232U"
+       }
+      },
+      {
+       "scheduledDeparture": 45600,
+       "realtimeDeparture": 45600,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "VENARIA EXPRESS, CASTELLO DELLA MANDRIA",
+       "trip": {
+        "gtfsId": "gtt:28583236U"
+       }
+      },
+      {
+       "scheduledDeparture": 52800,
+       "realtimeDeparture": 52800,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "VENARIA EXPRESS, CASTELLO DELLA MANDRIA",
+       "trip": {
+        "gtfsId": "gtt:28583237U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:55U:0:01",
+      "route": {
+       "shortName": "55",
+       "mode": "BUS"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 17460,
+       "realtimeDeparture": 17460,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "GERBIDO, VIA MONCALIERI",
+       "trip": {
+        "gtfsId": "gtt:28562917U"
+       }
+      },
+      {
+       "scheduledDeparture": 19020,
+       "realtimeDeparture": 19020,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "GERBIDO, VIA MONCALIERI",
+       "trip": {
+        "gtfsId": "gtt:28562955U"
+       }
+      },
+      {
+       "scheduledDeparture": 20580,
+       "realtimeDeparture": 20580,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "GERBIDO, VIA MONCALIERI",
+       "trip": {
+        "gtfsId": "gtt:28562971U"
+       }
+      },
+      {
+       "scheduledDeparture": 22080,
+       "realtimeDeparture": 22080,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "GERBIDO, VIA MONCALIERI",
+       "trip": {
+        "gtfsId": "gtt:28563005U"
+       }
+      },
+      {
+       "scheduledDeparture": 23580,
+       "realtimeDeparture": 23580,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "GERBIDO, VIA MONCALIERI",
+       "trip": {
+        "gtfsId": "gtt:28562918U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:56U:0:02",
+      "route": {
+       "shortName": "56",
+       "mode": "BUS"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 74940,
+       "realtimeDeparture": 74940,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "SABOTINO EST",
+       "trip": {
+        "gtfsId": "gtt:28563122U"
+       }
+      },
+      {
+       "scheduledDeparture": 76980,
+       "realtimeDeparture": 76980,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "SABOTINO EST",
+       "trip": {
+        "gtfsId": "gtt:28563134U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:13U:0:01",
+      "route": {
+       "shortName": "13",
+       "mode": "TRAM"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 16380,
+       "realtimeDeparture": 16380,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "PARELLA, PIAZZA CAMPANELLA",
+       "trip": {
+        "gtfsId": "gtt:28557387U"
+       }
+      },
+      {
+       "scheduledDeparture": 17400,
+       "realtimeDeparture": 17400,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "PARELLA, PIAZZA CAMPANELLA",
+       "trip": {
+        "gtfsId": "gtt:28557435U"
+       }
+      },
+      {
+       "scheduledDeparture": 21600,
+       "realtimeDeparture": 21600,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "PARELLA, PIAZZA CAMPANELLA",
+       "trip": {
+        "gtfsId": "gtt:28557472U"
+       }
+      },
+      {
+       "scheduledDeparture": 23160,
+       "realtimeDeparture": 23160,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "PARELLA, PIAZZA CAMPANELLA",
+       "trip": {
+        "gtfsId": "gtt:28557512U"
+       }
+      },
+      {
+       "scheduledDeparture": 23880,
+       "realtimeDeparture": 23880,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "PARELLA, PIAZZA CAMPANELLA",
+       "trip": {
+        "gtfsId": "gtt:28557534U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:15U:0:02",
+      "route": {
+       "shortName": "15",
+       "mode": "TRAM"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 18180,
+       "realtimeDeparture": 18180,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BORGATA LESNA, VIA BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28557960U"
+       }
+      },
+      {
+       "scheduledDeparture": 19380,
+       "realtimeDeparture": 19380,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BORGATA LESNA, VIA BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558000U"
+       }
+      },
+      {
+       "scheduledDeparture": 20580,
+       "realtimeDeparture": 20580,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BORGATA LESNA, VIA BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558142U"
+       }
+      },
+      {
+       "scheduledDeparture": 21780,
+       "realtimeDeparture": 21780,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BORGATA LESNA, VIA BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558080U"
+       }
+      },
+      {
+       "scheduledDeparture": 22980,
+       "realtimeDeparture": 22980,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BORGATA LESNA, VIA BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558021U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:15U:0:03",
+      "route": {
+       "shortName": "15",
+       "mode": "TRAM"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 16500,
+       "realtimeDeparture": 16500,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558012U"
+       }
+      },
+      {
+       "scheduledDeparture": 17400,
+       "realtimeDeparture": 17400,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558047U"
+       }
+      },
+      {
+       "scheduledDeparture": 22740,
+       "realtimeDeparture": 22740,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558008U"
+       }
+      },
+      {
+       "scheduledDeparture": 23460,
+       "realtimeDeparture": 23460,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558028U"
+       }
+      },
+      {
+       "scheduledDeparture": 24180,
+       "realtimeDeparture": 24180,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "BRISSOGNE",
+       "trip": {
+        "gtfsId": "gtt:28558032U"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

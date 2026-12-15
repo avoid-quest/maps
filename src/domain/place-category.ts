@@ -142,7 +142,7 @@ const LABELS: Record<string, string> = {
 };
 
 /** Labels written by the app are already Italian. */
-export const APP_CATEGORY_LABELS: ReadonlySet<string> = new Set(['Fermata GTT']);
+export const APP_CATEGORY_LABELS: ReadonlySet<string> = new Set(['Fermata', 'Fermata GTT']);
 
 /** Multi-value provider tags may contain both generic and specific categories. */
 export function placeCategoryLabel(category?: string | null): string {

@@ -180,3 +180,10 @@ test('unreadable history pauses recording until cleared; a failed write can be r
   assert.equal(history.getSnapshot().error, undefined);
   assert.match(db.data.get(HISTORY_KEY)!, /bar/);
 });
+
+test('a stop recorded with a bundled GTT stop_id reopens as its MATO stop', async () => {
+  const legacy = { kind: 'stop', at: 900, stop: { id: '3019', code: '472', name: 'Fermata 472 - CASTELLO', coordinate: center, lines: ['15'] } };
+  const unusable = { kind: 'stop', at: 800, stop: { id: '9', code: 'A1', name: 'Altra', coordinate: center, lines: [] } };
+  const history = await started(memory({ [HISTORY_KEY]: JSON.stringify({ version: 1, enabled: true, entries: [legacy, unusable] }) }));
+  assert.deepEqual(kinds(history), ['stop:gtt:472']);
+});

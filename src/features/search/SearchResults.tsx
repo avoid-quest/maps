@@ -35,7 +35,7 @@ function EmptySearch() {
     : outside ? "La ricerca in zona copre Torino e dintorni. Prova il nome di un luogo senza indicare la zona o sposta la mappa."
     : nearbyName ? "Nessuna corrispondenza in zona. Prova a spostare la mappa o cerca il nome senza indicare la zona."
     : onlyRail ? "Le stazioni ferroviarie incluse sono a Torino e dintorni. Prova il nome della stazione."
-    : onlyTransit ? "Prova il numero della linea, il nome o il codice della fermata GTT."
+    : onlyTransit ? "Prova il numero della linea, il nome o il codice della fermata."
       : local ? "Hai cercato solo nei dati del dispositivo. La ricerca online trova anche altri nomi e indirizzi."
         : "Controlla l’ortografia, prova un nome più breve o aggiungi la città all’indirizzo.";
   return (
@@ -111,7 +111,7 @@ export function SearchResults() {
         <Text className="text-sm leading-5 text-secondary">© OpenStreetMap contributors · ODbL. Licenze in Impostazioni › Fonti e licenze.</Text>
         {result.source.includes("GeoNames") ? <Text className="text-sm leading-5 text-secondary">Comuni italiani da GeoNames · CC BY 4.0. Posizioni indicative, copertura parziale.</Text> : null}
         {result.source.includes("Photon") ? <Text className="text-sm leading-5 text-secondary">Nomi e indirizzi online da Photon e OpenStreetMap.</Text> : null}
-        <Text className="text-sm leading-5 text-secondary">Fermate e linee dagli orari GTT, stazioni ferroviarie da Transitous. I dati possono essere incompleti.</Text>
+        <Text className="text-sm leading-5 text-secondary">Fermate e linee da MATO (5T), stazioni ferroviarie da Transitous. I dati possono essere incompleti.</Text>
       </Disclosure>
     </View>
   );

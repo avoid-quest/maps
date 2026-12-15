@@ -13,7 +13,7 @@ test('empty travel sections leave room for saved places, while unavailable recor
   assert.equal(hasSavedTravel({ ...empty, stopsStatus: 'unavailable' }), true);
   assert.equal(showJourney({ ...empty, journeyFailure: 'storage-unavailable' }), true);
   assert.equal(showStops({ ...empty, stopsFailure: 'stop-unavailable' }), true);
-  const snapshot = { ...empty, stops: [{ saved: { id: 'a', name: 'Alfa', code: '101', coordinate: { latitude: 45, longitude: 7 }, datasetVersion: '1' }, current: null }] };
+  const snapshot = { ...empty, stops: [{ saved: { id: 'a', name: 'Alfa', code: '101', coordinate: { latitude: 45, longitude: 7 }, datasetVersion: '1' }, current: { id: 'a', name: 'Alfa', code: '101', coordinate: { latitude: 45, longitude: 7 }, lines: [] } }] };
   assert.equal(showJourney(snapshot), false);
   assert.equal(showStops(snapshot), true);
   assert.equal(hasSavedTravel(snapshot), true);

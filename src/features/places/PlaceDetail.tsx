@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import { copyText } from "../../platform/clipboard";
 import { meta as osm } from "../../data/osm-manifest.json";
 import { Alert, Platform, Share, useWindowDimensions, View } from "react-native";
@@ -22,22 +22,21 @@ import { placeCategoryLabel } from "./category-label";
 import { confidenceLabel, freshnessLabel, needsFullWidthName, placeActionLayout, placeHours, positionNote, sourceLines, websiteLabel } from "./place-detail-model";
 import { getRailPilotStation } from "../../services/transitous-stations";
 import { dialNote, dialNumber, placePhone, placeWebsite, websiteAction } from "../../services/place-contacts";
-import { catalogVersion, subscribeCatalog } from "../../transit-data/stop-catalog";
 import { useTransitContext } from "../transit/useTransit";
 import { coordinateText, openStreetMapUrl, placeShareText } from "./place-sharing";
-import { nearbyBoards } from "./nearby-boards";
+import { nearbyBoards, wantsNearbyBoards } from "./nearby-boards";
+import { useAreaStops } from "../transit/useAreaStops";
 import { facilityAccess, facilityFee, facilityNote } from "./amenities";
 import { usePlacesContext } from "./usePlaces";
 import { useReviewedPlace } from "./useReviewedPlace";
 import { PinNameButton } from "./PinNameButton";
 
-const catalogHash = () => catalogVersion().packageHash;
-
 /** Selecting a transport label can leave several plausible platforms or a station entrance. */
 function NearbyDepartures({ place }: { place: Place }) {
   const { openStop, openStation } = useTransitContext();
-  const catalog = useSyncExternalStore(subscribeCatalog, catalogHash, catalogHash);
-  const boards = useMemo(() => { void catalog; return nearbyBoards(place); }, [place, catalog]);
+  // Only a transport label asks MATO, with the label's public position rounded like any map centre.
+  const area = useAreaStops(wantsNearbyBoards(place) ? place.coordinate : null);
+  const boards = useMemo(() => nearbyBoards(place, area.stops), [place, area.stops]);
   if (!boards) return null;
   const { station, stops } = boards;
   return <>

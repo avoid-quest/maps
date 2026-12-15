@@ -37,23 +37,22 @@ test('the control endpoint selects scenarios, rejects unknown ones and logs requ
   const photon = await fetch(`${mock.url}/photon/api/?q=museo+egizio&limit=5`);
   assert.ok(Date.now() - slowStart >= 150, 'slow answers wait slowMs');
   assert.equal(((await photon.json()) as { features: unknown[] }).features.length, 1);
-  assert.equal((await fetch(`${mock.url}/gtt/das_gtfsrt/trip_update.aspx`)).status, 503);
   await post('/__scenario', { name: 'photon-hang' });
   await assert.rejects(fetch(`${mock.url}/photon/api/?q=x`), 'a hung request is dropped without an answer');
   const log = (await (await fetch(`${mock.url}/__state`)).json() as { requests: { provider: string; path: string; mode: string; status: number }[] }).requests;
   // A client may retry a dropped connection once; every attempt is logged.
-  assert.deepEqual(log.slice(0, 3).map(entry => [entry.provider, entry.path, entry.mode, entry.status]), [
-    ['photon', '/api/', 'slow', 200], ['gtt', '/das_gtfsrt/trip_update.aspx', 'unavailable', 503], ['photon', '/api/', 'hang', 0],
+  assert.deepEqual(log.slice(0, 2).map(entry => [entry.provider, entry.path, entry.mode, entry.status]), [
+    ['photon', '/api/', 'slow', 200], ['photon', '/api/', 'hang', 0],
   ]);
-  assert.ok(log.slice(3).every(entry => entry.mode === 'hang'));
+  assert.ok(log.slice(2).every(entry => entry.mode === 'hang'));
 });
 
 test('MATO stop boards: departures relative to now, with SCHEDULED, UPDATED and CANCELED states', async () => {
   mock.setScenario({ name: 'normal' });
   const now = Date.now() / 1000;
-  const { body } = await mato(BOARD, { id: 'gtt:3019' });
+  const { body } = await mato(BOARD, { id: 'gtt:472' });
   const stop = body.data!.stop;
-  assert.deepEqual([stop.gtfsId, stop.code, stop.name, stop.vehicleMode], ['gtt:3019', '472', 'Fermata 472 - CASTELLO', 'TRAM']);
+  assert.deepEqual([stop.gtfsId, stop.code, stop.name, stop.vehicleMode], ['gtt:472', '472', 'CASTELLO', 'TRAM']);
   assert.deepEqual(stop.routes.map((route: { shortName: string }) => route.shortName), ['13', '15', '55', '56', 'STAR 2']);
   const times: Stoptime[] = stop.stoptimesWithoutPatterns;
   assert.equal(times.length, 12);
@@ -65,36 +64,36 @@ test('MATO stop boards: departures relative to now, with SCHEDULED, UPDATED and 
   assert.deepEqual(stop.alerts, []);
 
   mock.setScenario({ name: 'stops-delayed' });
-  const delayed: Stoptime[] = (await mato(BOARD, { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns;
+  const delayed: Stoptime[] = (await mato(BOARD, { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns;
   assert.ok(delayed.filter(time => time.realtime).every(time => time.departureDelay === 180) && delayed.some(time => time.realtime));
   mock.setScenario({ name: 'stops-early' });
-  assert.ok(((await mato(BOARD, { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).filter(time => time.realtime).every(time => time.departureDelay === -60));
+  assert.ok(((await mato(BOARD, { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).filter(time => time.realtime).every(time => time.departureDelay === -60));
 
   // OTP's schema omits cancelled trips unless the client passes omitCanceled: false.
   mock.setScenario({ name: 'stops-cancelled' });
-  const hidden: Stoptime[] = (await mato(BOARD, { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns;
+  const hidden: Stoptime[] = (await mato(BOARD, { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns;
   assert.ok(hidden.every(time => time.realtimeState !== 'CANCELED'));
-  const shown: Stoptime[] = (await mato(BOARD.replace('omitNonPickups: true', 'omitNonPickups: true, omitCanceled: false'), { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns;
+  const shown: Stoptime[] = (await mato(BOARD.replace('omitNonPickups: true', 'omitNonPickups: true, omitCanceled: false'), { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns;
   const cancelled = shown.filter(time => time.realtimeState === 'CANCELED');
   assert.ok(cancelled.length >= 1 && cancelled.every(time => time.realtime && time.departureDelay === 0));
 
   mock.setScenario({ name: 'stops-no-realtime' });
-  assert.ok(((await mato(BOARD, { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).every(time => time.realtimeState === 'SCHEDULED' && !time.realtime));
+  assert.ok(((await mato(BOARD, { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).every(time => time.realtimeState === 'SCHEDULED' && !time.realtime));
   mock.setScenario({ name: 'stops-empty' });
-  assert.deepEqual((await mato(BOARD, { id: 'gtt:3019' })).body.data!.stop.stoptimesWithoutPatterns, []);
+  assert.deepEqual((await mato(BOARD, { id: 'gtt:472' })).body.data!.stop.stoptimesWithoutPatterns, []);
   mock.setScenario({ name: 'stops-graphql-error' });
-  const failed = await mato(BOARD, { id: 'gtt:3019' });
+  const failed = await mato(BOARD, { id: 'gtt:472' });
   assert.deepEqual([failed.status, failed.body.data, failed.body.errors?.length], [200, null, 1]);
   mock.setScenario({ name: 'stops-error' });
-  assert.equal((await mato(BOARD, { id: 'gtt:3019' })).status, 500);
+  assert.equal((await mato(BOARD, { id: 'gtt:472' })).status, 500);
 
   // The metro has no GTT predictions; the journey planner's trips are the ones on the boards.
   mock.setScenario({ name: 'normal' });
-  const metro: Stoptime[] = (await mato(BOARD, { id: 'gtt:3634' })).body.data!.stop.stoptimesWithoutPatterns;
+  const metro: Stoptime[] = (await mato(BOARD, { id: 'gtt:8224' })).body.data!.stop.stoptimesWithoutPatterns;
   assert.ok(metro.length && metro.every(time => time.realtimeState === 'SCHEDULED' && time.trip.route.mode === 'SUBWAY'));
   const plan = await mato('{ plan(from: {lat: 45.0621, lon: 7.6782}, to: {lat: 45.0712, lon: 7.6857}, numItineraries: 1) { itineraries { legs { mode trip { gtfsId } } } } }');
   const tram = plan.body.data!.plan.itineraries[0].legs.find((leg: { mode: string }) => leg.mode === 'TRAM').trip.gtfsId;
-  assert.ok(((await mato(BOARD, { id: 'gtt:1687' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).some(time => time.trip.gtfsId === tram));
+  assert.ok(((await mato(BOARD, { id: 'gtt:253' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).some(time => time.trip.gtfsId === tram));
 });
 
 test('MATO stop search, nearby stops, lines and alerts follow the requested selection', async () => {
@@ -102,27 +101,27 @@ test('MATO stop search, nearby stops, lines and alerts follow the requested sele
   const nearby = await mato(`{ stopsByRadius(lat: 45.0706, lon: 7.6851, radius: 400, first: 3) {
     edges { node { distance stop { gtfsId code name lat lon vehicleMode routes { shortName } } } } } }`);
   const edges = nearby.body.data!.stopsByRadius.edges as { node: { distance: number; stop: { gtfsId: string } } }[];
-  assert.deepEqual(edges.map(edge => edge.node.stop.gtfsId).slice(0, 2).sort(), ['gtt:3018', 'gtt:3019']);
+  assert.deepEqual(edges.map(edge => edge.node.stop.gtfsId).slice(0, 2).sort(), ['gtt:471', 'gtt:472']);
   assert.ok(edges.every((edge, index) => Number.isInteger(edge.node.distance) && (!index || edge.node.distance >= edges[index - 1]!.node.distance)));
 
   const search = await mato('{ byName: stops(name: "castello") { gtfsId code } byCode: stops(name: "472") { gtfsId } lines: routes(name: "13") { gtfsId shortName mode longName } }');
   assert.deepEqual(search.body.data, {
-    byName: [{ gtfsId: 'gtt:3018', code: '471' }, { gtfsId: 'gtt:3019', code: '472' }], byCode: [{ gtfsId: 'gtt:3019' }],
+    byName: [], byCode: [{ gtfsId: 'gtt:472' }],
     lines: [{ gtfsId: 'gtt:13U', shortName: '13', mode: 'TRAM', longName: 'piazza Campanella - piazza Gran Madre' }],
   });
 
-  const alerts = await mato(`{ own: stop(id: "gtt:3019") { alerts { alertHeaderText effectiveStartDate effectiveEndDate } }
-    all: stop(id: "gtt:3019") { alerts(types: [STOP, ROUTES]) { alertHeaderText alertEffect route { shortName } } } }`);
+  const alerts = await mato(`{ own: stop(id: "gtt:472") { alerts { alertHeaderText effectiveStartDate effectiveEndDate } }
+    all: stop(id: "gtt:472") { alerts(types: [STOP, ROUTES]) { alertHeaderText alertEffect route { shortName } } } }`);
   const own = alerts.body.data!.own.alerts as { alertHeaderText: string; effectiveStartDate: number; effectiveEndDate: number }[];
   assert.deepEqual(own.map(alert => alert.alertHeaderText), ['Avviso di prova: fermata 472 Castello spostata']);
   assert.ok(own[0]!.effectiveStartDate * 1000 <= Date.now() && own[0]!.effectiveEndDate * 1000 > Date.now());
   assert.deepEqual((alerts.body.data!.all.alerts as { route: { shortName: string } | null }[]).map(alert => alert.route?.shortName ?? 'stop'), ['stop', '13', '15']);
 
-  const unknown = await mato('{ stop(id: "gtt:3019") { gtfsId notAField } }');
-  assert.deepEqual(unknown.body.data, { stop: { gtfsId: 'gtt:3019', notAField: null } });
+  const unknown = await mato('{ stop(id: "gtt:472") { gtfsId notAField } }');
+  assert.deepEqual(unknown.body.data, { stop: { gtfsId: 'gtt:472', notAField: null } });
   assert.ok(((await (await fetch(`${mock.url}/__state`)).json()) as { unknownFields: string[] }).unknownFields.includes('stop.notAField'));
   assert.match((await mato('{ trip(id: "gtt:1") { gtfsId } }')).body.errors![0]!.message, /not served by the mock/);
-  assert.equal((await mato('query { stop(id: "gtt:3019") { ...Named } } fragment Named on Stop { gtfsId }')).body.errors?.length, 1);
+  assert.equal((await mato('query { stop(id: "gtt:472") { ...Named } } fragment Named on Stop { gtfsId }')).body.errors?.length, 1);
 });
 
 test('Rome time helpers follow daylight saving changes and OTP service days', async () => {
@@ -140,7 +139,7 @@ test('Rome time helpers follow daylight saving changes and OTP service days', as
     const fixed = await startMockServer({ now: () => at });
     try {
       const response = await fetch(`${fixed.url}/mato/routing/v1/routers/mat/index/graphql`, { method: 'POST', body: JSON.stringify({
-        query: '{ plan(from: {lat: 45.0621, lon: 7.6782}, to: {lat: 45.0712, lon: 7.6857}) { itineraries { startTime } } stop(id: "gtt:3019") { stoptimesWithoutPatterns(numberOfDepartures: 3) { serviceDay realtimeDeparture } } }' }) });
+        query: '{ plan(from: {lat: 45.0621, lon: 7.6782}, to: {lat: 45.0712, lon: 7.6857}) { itineraries { startTime } } stop(id: "gtt:472") { stoptimesWithoutPatterns(numberOfDepartures: 3) { serviceDay realtimeDeparture } } }' }) });
       const { data } = await response.json() as { data: { plan: { itineraries: { startTime: number }[] }; stop: { stoptimesWithoutPatterns: { serviceDay: number; realtimeDeparture: number }[] } } };
       assert.equal(data.plan.itineraries.length, 2, iso);
       assert.ok(data.plan.itineraries.every(itinerary => itinerary.startTime >= at && itinerary.startTime < at + 30 * 60_000), iso);

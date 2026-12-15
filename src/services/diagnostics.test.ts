@@ -53,7 +53,7 @@ test('ingest, persisted hydration and export rebuild only allowlisted fields', a
     for (const secret of [PRIVATE, '12.345678', '67.891234', 'Authorization', 'https://']) assert.ok(!text.includes(secret), secret);
   }
   const hostileSnapshot = { ...store.getSnapshot(), events: [injected] } as unknown as DiagnosticSnapshot;
-  const exported = createDiagnosticReport(hostileSnapshot, { version: PRIVATE, build: PRIVATE, revision: PRIVATE, platform: PRIVATE, osVersion: PRIVATE, gttVersion: PRIVATE, gttValidTo: PRIVATE, placesRelease: PRIVATE }, NOW);
+  const exported = createDiagnosticReport(hostileSnapshot, { version: PRIVATE, build: PRIVATE, revision: PRIVATE, platform: PRIVATE, osVersion: PRIVATE, placesRelease: PRIVATE }, NOW);
   assert.ok(!exported.includes(PRIVATE));
   assert.match(exported, /App: unknown/);
   assert.match(exported, /provider=other/);
@@ -371,20 +371,12 @@ test('unexpected JS errors log a fixed category and preserve the original fatal 
   assert.equal(originalCalls, 2);
 });
 
-test('timetable events keep a bounded integer count; realtime join events are rate-limited', async () => {
+test('events carry no counts and unknown providers are reported as other', async () => {
   const { createDiagnostics, createDiagnosticReport } = await import('./diagnostics');
   const local = createDiagnostics(() => 1_800_000_000_000);
-  local.record({ type: 'timetable', state: 'realtime-partial', count: 12 });
-  local.record({ type: 'timetable', state: 'realtime-partial', count: 1.5 });
-  local.record({ type: 'timetable', state: 'realtime-partial', count: 1_000_000 });
   local.record({ type: 'service', state: 'invalid', provider: 'gtt-stop', count: 3 } as never);
-  const counts = local.getSnapshot().events.map(event => event.count);
-  assert.deepEqual(counts, [12, undefined, undefined, undefined]);
-  assert.match(createDiagnosticReport(local.getSnapshot(), {}), /timetable\.realtime-partial count=12/);
-  const { recordJoin } = await import('./transit');
-  const { diagnostics } = await import('./diagnostics');
-  const before = diagnostics.getSnapshot().events.length;
-  const at = 1_900_000_000_000;
-  recordJoin('realtime-identity', 3, at); recordJoin('realtime-identity', 3, at + 30_000); recordJoin('realtime-identity', 4, at + 31 * 60_000);
-  assert.equal(diagnostics.getSnapshot().events.length - before, 2, 'first occurrence, then at most every 30 minutes');
+  local.record({ type: 'request', state: 'ok', provider: 'mato-stops' });
+  const events = local.getSnapshot().events;
+  assert.deepEqual(events.map(event => [event.provider, 'count' in event]), [['other', false], ['mato-stops', false]]);
+  assert.doesNotMatch(createDiagnosticReport(local.getSnapshot(), {}), /count=|GTT/);
 });

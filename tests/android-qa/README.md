@@ -12,9 +12,8 @@ Release builds are unchanged: without the build variable every provider keeps it
 |---|---|---|---|
 | `photon` | `https://photon.komoot.io` | `/photon/api/?q=…` | Online place search |
 | `fossgis` | `https://routing.openstreetmap.de` | `/fossgis/routed-foot/route/v1/driving/…` | Road previews (JavaScript) and Android route requests, Start and rerouting (`RoadRequestCoordinator.kt`) |
-| `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`); on-demand stops and departures |
-| `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards, explicit GTT stop fallback |
-| `gtt` | `https://percorsieorari.gtt.to.it` | `/gtt/das_gtfsrt/…` | GTT GTFS-realtime feeds. Always **503** from the mock: the current stop boards show their timetable with the realtime-unavailable notice. These feeds are being replaced by MATO queries and get no fixtures. |
+| `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), nearby stops, stop boards, stop codes, lines and alerts |
+| `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards |
 
 Not routed:
 
@@ -62,7 +61,7 @@ Control routes, on the same port:
 | `POST /__scenario` `{"name": "stops-delayed", "modes": {"alerts": "active"}, "slowMs": 8000, "hangMs": 30000}` | Selects a preset and optionally changes individual providers. Unknown names or modes return 400; nothing is ignored silently. |
 | `POST /__reset` | Selects `normal` and clears the request log |
 | `GET /__state` | Current scenario, modes, mock clock, request log and any GraphQL fields the mock does not serve (`unknownFields`) |
-| `GET /__requests?provider=mato` | Request log, optionally for one provider (`photon`, `osrm`, `mato`, `transitous`, `gtt`) |
+| `GET /__requests?provider=mato` | Request log, optionally for one provider (`photon`, `osrm`, `mato`, `transitous`) |
 | `GET /__scenarios` | Every provider mode and preset |
 
 Each log entry records the provider, path, query, MATO root fields (`operations`, for example `["plan"]`), the mode applied, the status (0 for a dropped connection) and the duration. The log stays in memory, capped at 500 entries. Its queries contain the coordinates the app sent. Use public test points only.
@@ -79,7 +78,6 @@ Every non-default `<provider>-<mode>` pair is a preset, for example `photon-slow
 | `stops` | `normal`, `delayed`, `early`, `cancelled`, `no-realtime`, `empty`, `slow`, `hang`, `error`, `graphql-error`, `malformed` |
 | `alerts` | `none`, `active` |
 | `transitous` | `normal`, `empty`, `slow`, `hang`, `error`, `rate-limit`, `not-found` (404), `malformed` |
-| `gtt` | `unavailable` (503) |
 
 Combined presets:
 
@@ -119,22 +117,22 @@ Other in-trip times and all headways are fixture choices. Service runs all day, 
   - `delayed` adds +180 s to the trams.
   - `cancelled` cancels the tram 4 leg.
   - `missed-connection` makes the metro arrive two minutes after the tram leaves. The legs then overlap and the app discards that journey with a warning.
-- `stop(id: "gtt:<stop_id>")` returns the stop with `stoptimesWithoutPatterns`, `routes`, `patterns` and `alerts`. `stopsByRadius` returns a connection of `{ distance, stop }` nodes. `stops(name:)` matches a substring of the name or the exact public code. `routes(name:)` matches the start of the short name or a substring of the long name. `route` and `alerts` are also served. The name matching is an approximation of the real server, which has not been verified.
+- As on the live server (probed 2026-12-15), a GTT stop's ID is its public code (`gtt:472`), its name has no `Fermata 472 - ` prefix, and metro stations have `code: null` (`gtt:8224`). `stop(id:)` returns the stop with `stoptimesForPatterns` (the next departures of each line and direction), `stoptimesWithoutPatterns`, `routes`, `patterns` and `alerts`. `stopsByRadius` returns a connection of `{ distance, stop }` nodes. `stops(name:)` matches only an exact public code, as live: names find nothing (the live `stopsByName` fails server-side). `routes(name:)` matches the start of the short name, case-insensitively. `route` and `alerts` are also served.
 - Departure times are seconds from `serviceDay`, as OTP defines them: noon minus 12 h, which differs from midnight on DST change days.
   - In `normal`, departures due within 30 minutes are `UPDATED` with a delay of −30 to +120 s. Later departures are `SCHEDULED`.
   - The metro is always `SCHEDULED`, because GTT publishes no metro predictions.
   - `delayed` and `early` set the delay of live departures to +180 s and −60 s. `no-realtime` makes everything `SCHEDULED`. `empty` returns no departures.
   - `cancelled` marks `CANCELED` the next trip of each bus and tram pattern to leave the pattern's first fixture stop.
-  - Like OTP's schema (`omitCanceled: true` by default), cancelled trips are returned only when the query passes `omitCanceled: false`. Check this default against the live server when writing the client.
+  - As the live schema declares (`omitCanceled: true` by default for `stoptimesForPatterns` and `stoptimesWithoutPatterns`), cancelled trips are returned only when the query passes `omitCanceled: false`, which the app's board query does. No cancelled trip existed during the live probe, so the server's handling of one was not observed.
 - `alerts-active` serves three alerts, worded as test text, with periods aligned to the hour so they stay the same between polls: a stop alert at stop 472, a line 13 alert and a line 15 alert that starts tomorrow. `Stop.alerts` returns the stop's own alerts by default. `alerts(types: [STOP, ROUTES])` adds the alerts of the lines serving the stop.
 
-**Transitous.** Station boards for Porta Nuova, Porta Susa and Lingotto, with departures or arrivals (`arriveBy=true`) and a track on every row. Trains due within 90 minutes are `PREDICTED` with a delay of 0–5 minutes. Later trains are `NO_RT_DATA`. In the next clock hour, one train is cancelled and one train's platform changes. Lingotto includes the published "Ciri" spelling, which the app corrects to Ciriè. The GTT stop fallback (`it-Piemonte-Gruppo-Torinese-Trasporti_<stop_id>`) serves the MATO fixture lines. `trip`, `geocode` and `map/stops` also answer. An unknown stop returns 404.
+**Transitous.** Station boards for Porta Nuova, Porta Susa and Lingotto, with departures or arrivals (`arriveBy=true`) and a track on every row. Trains due within 90 minutes are `PREDICTED` with a delay of 0–5 minutes. Later trains are `NO_RT_DATA`. In the next clock hour, one train is cancelled and one train's platform changes. Lingotto includes the published "Ciri" spelling, which the app corrects to Ciriè. The former GTT stop fallback (`it-Piemonte-Gruppo-Torinese-Trasporti_<stop_id>`) still answers but the app no longer requests it. `trip`, `geocode` and `map/stops` also answer. An unknown stop returns 404.
 
 ## Selecting scenarios from a device test
 
 1. Start the mock on the host. Install the QA APK on an emulator whose clock follows the host. Use the Europe/Rome time zone if the test asserts displayed times.
 2. Before each journey, `POST /__reset` and then `POST /__scenario`. From the host this is `http://127.0.0.1:8787`; from the emulator it is `http://10.0.2.2:8787`.
-3. Drive the UI. Assert the labels for the state the scenario selects, not absolute clock times, because fixtures move with the current time. Also assert the requests the app made: `GET /__requests?provider=mato` shows one `plan` per search, and `provider=gtt` shows only refused feed reads.
+3. Drive the UI. Assert the labels for the state the scenario selects, not absolute clock times, because fixtures move with the current time. Also assert the requests the app made: `GET /__requests?provider=mato` shows one `plan` per search, a `stopsByRadius` per newly settled Trasporti area and a `stop` board query per open board and 30-second refresh.
 4. To change behaviour mid-journey, for example to make a retry succeed after an error, post a new scenario and act on the UI.
 
 Simulated GPS positions, permissions and network state remain emulator controls (see `tests/android-journeys`). A passing QA run shows how the app handles these provider answers. It says nothing about the live providers' current behaviour or on-device GPS reception.

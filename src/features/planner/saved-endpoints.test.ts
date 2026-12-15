@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Place, Stop } from '../../domain/types';
-import { catalogStops } from '../../transit-data/stop-catalog';
 import { initialTaskState, mapEndpoint, ORIGIN_LABELS, plannerTask, taskReducer } from '../app/task-model';
 import { savedEndpoints } from './saved-endpoints';
 import { endpointText } from './saved-journey';
@@ -59,13 +58,13 @@ test('saved stop shortcuts use current catalog positions, keep opposite platform
   const outgoing = stop('471', 45.06);
   const incoming = stop('472', 45.0601);
   const choices = savedEndpoints(plannerTask(picking)!, places, [
-    { current: null }, { current: stop('473', 45.07) }, { current: outgoing }, { current: incoming },
+    { current: stop('473', 45.07) }, { current: outgoing }, { current: incoming },
   ]);
   assert.deepEqual(choices.slice(0, 6), places.slice(1, 7));
   assert.deepEqual(choices.slice(6).map(item => [item.name, item.coordinate]), [
     ['471 · CASTELLO', outgoing.coordinate], ['472 · CASTELLO', incoming.coordinate],
   ]);
-  assert.ok(choices.slice(6).every(item => item.source === 'GTT' && item.attributions.length));
+  assert.ok(choices.slice(6).every(item => item.source === 'MATO / 5T' && item.attributions.length));
 });
 
 test('an old pin never represents a live device fix, and a disputed branch is not suggested', () => {
@@ -83,21 +82,21 @@ test('an old pin never represents a live device fix, and a disputed branch is no
 test('more saved choices keep the first screen stable and eventually include every valid platform and pin', () => {
   const task = plannerTask(picking)!;
   const pins = Array.from({ length: 19 }, (_, n) => place(`point:${n}`, 45.1 + n / 1000));
-  const platform = catalogStops().find(stop => stop.code === '478' && stop.lines.includes('24'))!;
-  const stops = [{ current: null }, { current: platform, line: '24' },
+  const platform: Stop = { id: 'gtt:478', code: '478', name: 'CORSO VERCELLI', coordinate: { latitude: 45.09, longitude: 7.69 }, lines: ['24'] };
+  const stops = [{ current: platform, line: '24' },
     ...Array.from({ length: 12 }, (_, n) => ({
       current: { id: `test-${n}`, code: '14', name: 'Fermata', lines: [], coordinate: { latitude: 45.21 + n / 1000, longitude: 7.68 } },
     }))];
   const all = savedEndpoints(task, [...pins, destination, pins[0]!], stops, 100);
   assert.equal(all.length, 32);
   assert.equal(new Set(all.map(item => item.id)).size, 32);
-  assert.match(all[6]!.address!, /^Linea 24 verso CNH IVECO/);
+  assert.equal(all[6]!.address, 'Linea 24');
   for (const limit of [1, 6, 8, 9, 15, 16, 17, 24, 25, 32, 33]) {
     assert.deepEqual(savedEndpoints(task, pins, stops, limit), all.slice(0, limit));
   }
   assert.deepEqual(savedEndpoints(task, pins, [], 40), pins);
   assert.equal(savedEndpoints(task, [], stops, 40).length, 13);
-  assert.deepEqual(savedEndpoints(task, pins, [{ current: null }], 10), pins.slice(0, 10));
+  assert.deepEqual(savedEndpoints(task, pins, [], 10), pins.slice(0, 10));
 });
 
 test('swapping a restored trip keeps a named endpoint even when the planner only stored its coordinates', () => {

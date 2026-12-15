@@ -1,20 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Coordinate, Place, SearchPolicy } from '../../domain/types';
-import { distanceMeters, normalize } from '../../services/geo';
+import { normalize } from '../../services/geo';
 import type { PinNames } from '../../services/pin-names';
 import { indexReady, prepareIndex, resolveSearchName } from '../../services/place-index';
 import { planQuery, preparePlaceSearch } from '../../services/search';
 import { possibleStoreName, STREET } from '../../services/search-language';
 import { searchPreferences } from '../../services/search-preferences';
-import { EMPTY_TRANSIT_SEARCH, prepareTransitSearch, searchTransit, stopTitle } from '../../services/transit-search';
-import { catalogVersion, subscribeCatalog } from '../../transit-data/stop-catalog';
+import { EMPTY_TRANSIT_SEARCH, stopTitle } from '../../services/transit-search';
 import type { DeviceLocation } from '../map/useDeviceLocation';
 import { createPlaceRequests, type PlaceResponse } from './place-requests';
 import { includeSavedPlaces } from './saved-matches';
 import { namedPins, withNamedPins } from './named-pins';
 import { withBoardingPoints } from './search-rows';
-
-const catalogHash = () => catalogVersion().packageHash;
+import { useTransitLookup } from './useTransitLookup';
 
 /** Shared by the main field and the route endpoint editor. Both use the same local-only guard. */
 export function usePlaceResults(text: string, mapCenter: Coordinate, active: boolean, saved: readonly Place[], category = '', location?: DeviceLocation, resumed = false, pinNames?: PinNames | null) {
@@ -31,16 +29,13 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     return () => { mounted = false; };
   }, [index]);
 
-  const catalog = useSyncExternalStore(subscribeCatalog, catalogHash, catalogHash);
   const term = text || category;
   const plan = useMemo(() => {
-    // An adopted timetable can change whether a name is a local stop.
-    void catalog;
     const parsed = planQuery(term);
     // Named facilities use the current search centre for distances. Do
     // not load an index synchronously while the first search is opening.
     return index === 'ready' ? resolveSearchName(parsed) : parsed;
-  }, [term, index, catalog]);
+  }, [term, index]);
   // Keep the map's explicit bias independent. Never write a GPS fix back into the camera or
   // reuse it in a subsequent remote lookup, even when the new query differs by one character.
   const area = plan.categoryTerms.length ? plan.locality?.locality : undefined;
@@ -70,41 +65,40 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     const timer = setTimeout(() => setAcceptedText(term), 130);
     return () => clearTimeout(timer);
   }, [term, active, typing]);
-  useEffect(() => {
-    // Let the keyboard open while the index warms. A direct lookup can finish this same work.
-    if (active) void prepareTransitSearch().catch(() => { /* Optional, retried on the next focus. */ });
-  }, [active, catalog]);
-  const foundTransit = useMemo(() => {
-    void catalog;
+  // Which text, if any, asks MATO for a stop code, a line or nearby stop names.
+  const transitQuery = useMemo((): { text: string; center?: Coordinate; radius?: number } | null => {
     // "bar" shouldn't add stops named Barolo and "Via Roma" isn't a request for a stop.
-    if (typing || !text || plan.pin || plan.onlyRail || plan.cityCenter ||
-        (!plan.onlyTransit && (plan.categoryTerms.length || plan.street === 0 || STREET.has(plan.normalized)))) return EMPTY_TRANSIT_SEARCH;
+    // A restored search waits for the user before asking MATO again.
+    // With local search only, a place name does not also ask MATO for stops around the map.
+    if (!active || resumed || typing || !text || (searchPolicy === 'local-only' && !plan.onlyTransit) || plan.pin || plan.onlyRail || plan.cityCenter ||
+        (!plan.onlyTransit && (plan.categoryTerms.length || plan.street === 0 || STREET.has(plan.normalized)))) return null;
     if (plan.nearbyName !== undefined) {
       // Nearby business names must not pull in a remote boarding point.
       // A public stop code is still useful if its platform is nearby.
-      if (/^\d{3,6}$/.test(plan.nearbyName)) return searchTransit('fermata ' + plan.nearbyName + ' in zona', { latitude, longitude });
-      if (!plan.onlyTransit || !plan.normalized.includes(' ')) return EMPTY_TRANSIT_SEARCH;
+      if (/^\d{3,6}$/.test(plan.nearbyName)) return { text: 'fermata ' + plan.nearbyName + ' in zona' };
+      if (!plan.onlyTransit || !plan.normalized.includes(' ')) return null;
     }
     if (plan.namedDistrict && plan.locality) {
       // “Parella Torino” must not offer stops in the municipality of
       // Parella, 40 km away. Explicit stop or line queries remain separate.
       const { coordinate, radiusMeters } = plan.locality.locality;
-      const stops = searchTransit(plan.namedDistrict, coordinate);
-      return { ...stops, named: stops.named.filter(stop => distanceMeters(stop.coordinate, coordinate) <= radiusMeters) };
+      return { text: plan.namedDistrict, center: coordinate, radius: radiusMeters };
     }
-    return searchTransit(text, { latitude, longitude });
-  }, [text, plan, latitude, longitude, catalog, typing]);
+    return { text };
+  }, [text, plan, typing, active, resumed, searchPolicy]);
+  // MATO receives the map's own centre; a device fix only ranks and limits stops on the phone.
+  const foundTransit = useTransitLookup(transitQuery?.text ?? null, transitQuery?.center ?? { latitude, longitude },
+    { mapCenter: transitQuery?.center ?? mapCenter, radiusMeters: transitQuery?.radius });
   const storePending = possibleStoreName(plan) && index !== 'ready';
   const waiting = index !== 'ready' && (needsIndex || (storePending && !foundTransit.line && !foundTransit.code));
-  const prepared = useMemo(() => {
-    void catalog;
-    return preparePlaceSearch(waiting || typing || storePending ? '' : term, { latitude, longitude }, searchPolicy);
-  }, [typing, waiting, storePending, term, latitude, longitude, searchPolicy, catalog]);
+  const prepared = useMemo(() => preparePlaceSearch(waiting || typing || storePending ? '' : term, { latitude, longitude }, searchPolicy),
+    [typing, waiting, storePending, term, latitude, longitude, searchPolicy]);
   // “Stop Pizza” is a pizzeria. A distant stop mentioning pizza in its
   // address cannot displace it. “Fermata Carducci” actually names both.
   const transit = plan.onlyTransit && prepared.local.places.length && !foundTransit.line && !foundTransit.code &&
     !foundTransit.named.some(stop => normalize(stopTitle(stop)).replace(/ cap$/, '') === plan.tokens.slice(1).join(' '))
     ? EMPTY_TRANSIT_SEARCH : foundTransit;
+  const unavailable = transit === foundTransit ? foundTransit.unavailable : undefined;
   const [response, setResponse] = useState<PlaceResponse>();
   const [requests] = useState(() => createPlaceRequests(setResponse));
   useLayoutEffect(() => {
@@ -133,15 +127,22 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     const candidates = awaitingLocal ? [] : saved;
     const listed = includeSavedPlaces(withBoardingPoints(source, transit), candidates, plan, { latitude, longitude });
     const shown = plan.pin ? listed : withNamedPins(listed, pins.ids, candidates, { latitude, longitude });
-    return fallback ? { ...shown, warnings: ['Posizione non disponibile. Cerco dal centro della mappa.', ...shown.warnings] } : shown;
-  }, [source, saved, plan, latitude, longitude, transit, fallback, awaitingLocal, pins]);
-  const searching = active && (awaitingLocal || (needsIndex && !preference.ready)
+    const warnings = [
+      ...(fallback ? ['Posizione non disponibile. Cerco dal centro della mappa.'] : []),
+      ...(unavailable === 'offline' ? ['Serve una connessione per cercare fermate e linee.']
+        : unavailable ? ['Fermate e linee non disponibili da MATO. Riprova più tardi.'] : []),
+    ];
+    return warnings.length ? { ...shown, warnings: [...warnings, ...shown.warnings] } : shown;
+  }, [source, saved, plan, latitude, longitude, transit, fallback, awaitingLocal, pins, unavailable]);
+  const searching = active && (awaitingLocal || foundTransit.pending || (needsIndex && !preference.ready)
     || (!resumed && !!prepared.online && (!current || current.refreshing)));
+  const { retry: retryTransit } = foundTransit;
   const retry = useCallback(() => {
     if (!active) return;
+    retryTransit();
     if (waiting && index === 'failed') setIndex('loading');
     else if (!resumed) requests.request(prepared, true);
-  }, [active, requests, prepared, waiting, index, resumed]);
+  }, [active, requests, prepared, waiting, index, resumed, retryTransit]);
   // The pending submit effect re-runs if preparation or the policy finishes loading.
   const submit = useCallback(() => {
     if (typing || waiting || !preference.ready) {

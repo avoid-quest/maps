@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize } from './geo';
 import { planQuery, preparePlaceSearch, searchLocalPlaces } from './search';
-import { searchTransit } from './transit-search';
+import { fixtureSearch as searchTransit } from './transit-search.test-support';
 import { searchRows } from '../features/search/search-rows';
 
 const center = { latitude: 45.0703, longitude: 7.6869 };
@@ -16,7 +16,8 @@ test('short business names share the local picker with route codes without makin
     assert.ok(titles.length && titles.every(title => title === name || title === name + ' Supermercato'), q);
     assert.ok(local.places.every((place, i) => i === 0 || place.distanceMeters! >= local.places[i - 1]!.distanceMeters!));
   }
-  const both = searchRows(searchLocalPlaces('778', center), searchTransit('778', center), '778');
+  const stop778 = { id: 'gtt:778', code: '778', name: 'PROVA', coordinate: center, lines: ['10'] };
+  const both = searchRows(searchLocalPlaces('778', center), { code: stop778, line: null, named: [], explicit: false }, '778');
   const results = both.filter(row => row.kind !== 'section');
   assert.equal(results[0]?.kind, 'stop');
   assert.ok(results.some(row => row.kind === 'place' && row.place.name === '778'));

@@ -14,7 +14,7 @@ export function placeIcon(place: Place): IconName {
   if (place.kind === "address") return "home-outline";
   if (place.kind === "street") return "trail-sign-outline";
   if (place.kind === "area") return "map-outline";
-  if (place.category === "Fermata GTT" || place.category === "bus_stop") return "bus-outline";
+  if (place.category === "Fermata" || place.category === "Fermata GTT" || place.category === "bus_stop") return "bus-outline";
   if (place.category === "tram_stop") return "train-outline";
   if (place.category === "station") return "train-outline";
   if (place.category === "pharmacy") return "medical-outline";

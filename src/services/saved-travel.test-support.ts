@@ -6,8 +6,8 @@ export const fetchedAt = Date.parse('2026-10-11T12:00:00Z');
 export const departureAt = Date.parse('2026-10-12T07:00:00Z');
 export const from = { latitude: 45.07545, longitude: 7.63915 };
 export const to = { latitude: 45.09606, longitude: 7.65752 };
-export const stopA: Stop = { id: '6', code: '10', name: 'RUBIANA', coordinate: from, lines: ['36', 'W01'] };
-export const stopB: Stop = { id: '7', code: '100', name: 'TOSCANA', coordinate: to, lines: ['2'] };
+export const stopA: Stop = { id: 'gtt:10', code: '10', name: 'RUBIANA', coordinate: from, lines: ['36', 'W01'] };
+export const stopB: Stop = { id: 'gtt:100', code: '100', name: 'TOSCANA', coordinate: to, lines: ['2'] };
 export function journey(id = 'selected-alternative'): SavedJourneyInput {
   const statuses = ['prediction', 'cancelled', 'unknown', 'scheduled'] as const;
   const legs: RouteLeg[] = statuses.map((timingStatus, index) => ({

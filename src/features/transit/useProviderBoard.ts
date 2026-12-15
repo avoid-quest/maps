@@ -1,7 +1,36 @@
 import { useCallback, useLayoutEffect, useReducer, useRef } from 'react';
 import type { TransitBoardSnapshot } from '../../domain/types';
 import { createActiveRefresh, type ActiveRefresh } from '../app/active-refresh';
-import { emptyResource, retainedResourceReducer, visibleResource } from './useStopBoard';
+
+export interface RetainedResource<T> {
+  identity: string;
+  data: T | null;
+  loading: boolean;
+  error: string;
+}
+type ResourceAction<T> =
+  | { type: 'identity'; identity: string; keepRefresh?: boolean }
+  | { type: 'loading'; identity: string; loading: boolean }
+  | { type: 'success'; identity: string; data: T }
+  | { type: 'failure'; identity: string; error: string };
+export function emptyResource<T>(identity = ''): RetainedResource<T> {
+  return { identity, data: null, loading: false, error: '' };
+}
+/** A failure keeps the last answer and its age; a new identity hides both at once. */
+export function retainedResourceReducer<T>(state: RetainedResource<T>, action: ResourceAction<T>): RetainedResource<T> {
+  if (action.type === 'identity') {
+    if (state.identity === action.identity) return state;
+    return action.keepRefresh ? { ...state, identity: action.identity, data: null } : emptyResource(action.identity);
+  }
+  if (state.identity !== action.identity) return state;
+  if (action.type === 'success') return { ...state, data: action.data, loading: false, error: '' };
+  if (action.type === 'failure') return { ...state, loading: false, error: action.error };
+  // Keep a failure visible until a successful response supersedes it.
+  return { ...state, loading: action.loading };
+}
+export function visibleResource<T>(state: RetainedResource<T>, identity: string): RetainedResource<T> {
+  return state.identity === identity ? state : emptyResource(identity);
+}
 
 export interface ProviderBoardState {
   board: TransitBoardSnapshot | null;

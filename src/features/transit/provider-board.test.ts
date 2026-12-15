@@ -1,9 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TransitBoardRow } from '../../domain/types';
-import type { StopBoard } from '../../transit-data/board-model';
-import { boardModeBadge, providerRowView, transitousFallbackOffered } from './provider-board';
-import { metroOnlyStop, nearbyStopSubtitle } from './stop-labels';
+import { boardModeBadge, providerRowView } from './provider-board';
 
 const T = Date.parse('2026-11-02T11:00:00Z');
 const min = (value: number) => T + value * 60_000;
@@ -53,25 +51,6 @@ test('platforms: a changed track names the timetable one; a published track is s
   assert.deepEqual(['bus', 'coach', 'tram', 'metro', 'rail-high-speed', 'ferry'].map(mode => boardModeBadge(mode as TransitBoardRow['mode'])), ['bus', 'bus', 'tram', 'metro', 'rail', undefined]);
 });
 
-test('Cerca su Transitous is offered only when GTT realtime is unavailable or unjoinable', () => {
-  const board = (state: StopBoard['realtime']['state']) => ({ realtime: { state, tripUpdates: 0, matchedTrips: 0, unmatchedTrips: 0 } }) as StopBoard;
-  assert.equal(transitousFallbackOffered(board('ok'), ''), false);
-  assert.equal(transitousFallbackOffered(board('unavailable'), ''), true);
-  assert.equal(transitousFallbackOffered(board('unmatched'), ''), true);
-  assert.equal(transitousFallbackOffered(board('not-requested'), ''), false);
-  assert.equal(transitousFallbackOffered(board('not-requested'), 'Rete assente'), true);
-  assert.equal(transitousFallbackOffered(null, ''), false);
-  assert.equal(transitousFallbackOffered(null, 'Rete assente'), true);
-});
-
-test('metro-only stops say they have timetable times only', () => {
-  assert.equal(metroOnlyStop({ lines: ['M1'] }), true);
-  assert.equal(metroOnlyStop({ lines: ['M1', '4'] }), false);
-  assert.equal(metroOnlyStop({ lines: [] }), false);
-  assert.equal(nearbyStopSubtitle({ code: '8221', lines: ['M1'] }), 'Fermata 8221 · M1 · Solo orari programmati — tempo reale non disponibile');
-  assert.equal(nearbyStopSubtitle({ code: '472', lines: ['4', '15'] }), 'Fermata 472 · 4, 15');
-});
-
 test('a retained board ages on the visible time, including early or delayed trains, with tomorrow shown at midnight', async () => {
   const { upcomingProviderRows } = await import('./provider-board');
   const delayed = row({ id: 'later', scheduledAt: min(-5), predictedAt: min(3), realtimeState: 'declared-realtime-no-source-time' });
@@ -85,14 +64,3 @@ test('a retained board ages on the visible time, including early or delayed trai
   assert.match(next.accessibilityLabel, /Domani, alle 00:01/);
 });
 
-test('a valid citywide feed without upcoming predictions here can offer the explicit alternative, a fresh cancellation cannot', () => {
-  const view = (realtime: 'fresh' | 'cancelled' | 'not-provided') => ({
-    realtime: { state: 'ok' },
-    rows: [{ ...row(), provider: 'gtt', predictedAt: min(5), sourceUpdatedAt: T, gtt: { realtime },
-      realtimeState: realtime === 'fresh' ? 'realtime-with-source-time' : realtime === 'cancelled' ? 'cancelled' : 'scheduled' }],
-  }) as StopBoard;
-  assert.equal(transitousFallbackOffered(view('not-provided'), '', T), true);
-  assert.equal(transitousFallbackOffered(view('fresh'), '', T), false);
-  assert.equal(transitousFallbackOffered(view('cancelled'), '', T), false);
-  assert.equal(transitousFallbackOffered(view('fresh'), '', min(3)), true, 'prediction has aged');
-});

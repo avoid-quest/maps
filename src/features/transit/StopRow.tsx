@@ -6,19 +6,19 @@ import { PressableSurface } from "../../ui/PressableSurface";
 import { distanceFrom, type DistanceReference } from "../map/distance-reference";
 import { stopDescription } from "./stop-labels";
 
-/** Keep the distance beside the title so long directions have the full width of the row. */
+/** Keep the distance beside the title so long names have the full width of the row. */
 export function StopRow({ stop, line, reference, onPress }: { stop: Stop; line?: string; reference: DistanceReference; onPress: () => void }) {
   const colors = useThemeColors();
   const hairlines = useHairlines();
   const distance = distanceFrom(reference, stop.coordinate);
-  const { title, subtitle, detail, mode } = stopDescription(stop, line);
+  const { title, subtitle, mode } = stopDescription(stop, line);
   return (
     <PressableSurface
       surfaceStyle={hairlines.bottom}
       contentClassName="min-h-14 gap-0.5 px-4 py-3"
       rippleColor={`${colors.textPrimary}14`}
       accessibilityRole="button"
-      accessibilityLabel={[line && `Linea ${line}`, title, subtitle, detail?.replace("→", "verso"), distance.spoken].filter(Boolean).join(", ")}
+      accessibilityLabel={[line && `Linea ${line}`, title, subtitle, distance.spoken].filter(Boolean).join(", ")}
       onPress={onPress}
     >
       <View className="flex-row flex-wrap items-center gap-x-2">
@@ -36,7 +36,6 @@ export function StopRow({ stop, line, reference, onPress }: { stop: Stop; line?:
         </View>
       </View>
       <Text className="text-sm leading-5 text-secondary">{subtitle}</Text>
-      {detail ? <Text className="text-sm leading-5 text-primary">{detail}</Text> : null}
     </PressableSurface>
   );
 }

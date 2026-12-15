@@ -1,0 +1,11 @@
+{
+ "errors": [
+  {
+   "errorType": "DataFetchingException",
+   "message": "Exception while fetching data: null"
+  }
+ ],
+ "data": {
+  "a": null
+ }
+}

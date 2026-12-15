@@ -76,7 +76,7 @@ export function EndpointEditor({ endpoint, task }: { endpoint: PlannerEndpoint; 
           <ListRow title="Scegli sulla mappa" icon="map-outline" kind="none" onPress={() => planner.pickEndpointOnMap(endpoint)} />
           <SavedEndpoints task={task} reference={reference} onChoose={choose} />
           <Text className="px-4 pt-3 text-sm leading-5 text-secondary">
-            {lookup.policy === 'local-only' ? 'Solo ricerca locale: il testo resta sul dispositivo.' : 'Luoghi e fermate locali; nomi e indirizzi anche con Photon / OpenStreetMap.'}
+            {lookup.policy === 'local-only' ? 'Solo ricerca locale: il testo resta sul dispositivo.' : 'Luoghi locali, fermate da MATO; nomi e indirizzi anche con Photon / OpenStreetMap.'}
           </Text>
         </View>
       ) : (

@@ -12,13 +12,11 @@ export const PROVIDER_ORIGINS = {
   fossgis: 'https://routing.openstreetmap.de',
   mato: 'https://mapi.5t.torino.it',
   transitous: 'https://api.transitous.org',
-  /** GTT's GTFS-realtime feeds. The QA mock answers 503, so boards show their timetable fallback. */
-  gtt: 'https://percorsieorari.gtt.to.it',
 } as const;
 export type EndpointProvider = keyof typeof PROVIDER_ORIGINS;
 export type Endpoints = Record<EndpointProvider, string>;
 
-/** MATO's Digitransit GraphQL endpoint: journeys today, stops and departures next. */
+/** MATO's Digitransit GraphQL endpoint: journeys, stops, departures, lines and alerts. */
 export const MATO_GRAPHQL_PATH = '/routing/v1/routers/mat/index/graphql';
 
 const ORIGIN = /^https?:\/\/[^/?#\s@]+$/;

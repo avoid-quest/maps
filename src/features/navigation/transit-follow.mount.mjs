@@ -46,7 +46,7 @@ const leg = (id, mode, from, to, departure, arrival, distanceMeters, line) => ({
   geometry: [{ latitude: 45.03, longitude: 7.65 }, { latitude: 45.031, longitude: 7.65 }],
 });
 const legs = [
-  leg('bus', 'bus', 'BIGLIERI', 'STAZIONE LINGOTTO', 0, 10, 2000, '18'),
+  { ...leg('bus', 'bus', 'BIGLIERI', 'STAZIONE LINGOTTO', 0, 10, 2000, '18'), tripId: 'mato:gtt:bus', serviceDate: '20261214' },
   leg('change', 'walk', 'STAZIONE LINGOTTO', 'TORINO LINGOTTO', 10, 10.8, 86),
   leg('train', 'rail', 'TORINO LINGOTTO', 'Venaria Reale Reggia', 14, 35, 10000, 'SFM'),
   leg('last', 'walk', 'Venaria Reale Reggia', 'Destinazione', 35, 44, 935),
@@ -65,7 +65,7 @@ async function render(phase, legIndex, confirmation, now, busy = null, row = nul
   await act(async () => root.render(createElement(TransitFollowPanel, {
     state: { snapshot, transitPlan: plan, busy }, destination: 'Reggia di Venaria',
     follow: { leg: phase === 'board' ? legs[legIndex] : legs[2], stop: row ? { code: '52' } : null,
-      board: { schedules: {}, board: row ? { rows: [row], attributions: [] } : null } },
+      board: { loading: false, error: '', board: row ? { departures: [row], patterns: [], alerts: [], fetchedAt: start } : null } },
     onConfirm: action => calls.push(action), onReplan: () => calls.push('replan'),
   })));
   return text.slice(0, text.indexOf('Il tuo viaggio'));
@@ -91,7 +91,7 @@ try {
   assert.match(transfer.find(label => label.startsWith('Traccia indicativa')), /segnaletica/);
   assert.ok(transfer.some(label => label.includes('Binario non indicato')));
   assert.ok(transfer.includes('Orario programmato'));
-  assert.ok(transfer.includes('Partenze dal vivo non disponibili per questa fermata'));
+  assert.ok(transfer.includes('Partenze della fermata non disponibili per questa tratta'));
   assert.ok(!transfer.some(label => label.includes('4 min per il cambio')));
   actions.get('Sono alla fermata')();
   const missed = await render('board', 2, 'board', 16);
@@ -103,15 +103,15 @@ try {
   assert.equal(actions.has(replan), false);
   // A fresh cancellation must supersede the generic waiting instruction, including for TalkBack.
   const cancelled = await render('board', 0, 'board', 0, null, {
-    id: 'cancelled', line: '18', event: 'departure', scheduledAt: start, realtimeState: 'cancelled',
-    tripCancelled: true, sourceUpdatedAt: start, retrievedAt: start, gtt: { realtime: 'cancelled' },
+    id: 'cancelled', tripId: 'gtt:bus', serviceDate: '20261214', line: '18', pattern: 'gtt:18U:0:01',
+    scheduledAt: start, expectedAt: start, state: 'cancelled',
   });
   assert.ok(notices.some(item => item.message.includes('Corsa cancellata') && item.action === replan));
   assert.ok(!cancelled.includes('Attendi alla fermata'));
   assert.ok(!cancelled.includes('Istruzione'));
   assert.ok(labels.some(label => label.includes('Linea 18') && label.includes('Corsa cancellata')));
   assert.ok(!labels.includes('Istruzione'));
-  assert.ok(cancelled.some(label => label.includes('GTT') && label.includes('dati delle')));
+  assert.ok(cancelled.some(label => label.includes('MATO · aggiornato alle')));
   assert.ok(actions.has('Sono a bordo'));
   const last = await render('walk', 3, 'walk-complete', 35);
   assert.ok(last.includes('Reggia di Venaria'));

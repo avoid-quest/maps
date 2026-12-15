@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import type { RoutePlan, Stop, TransitTime } from '../../domain/types';
 import { stopTitle } from '../../services/transit-search';
-import { matchJourneyLine, matchJourneyStop } from '../../services/transit-stop-matching';
+import { matchJourneyStop } from '../../services/transit-stop-matching';
 import { useThemeColors } from '../../theme';
 import type { ThemeColors } from '../../theme/palette';
 import { Button, Icon, IconButton, Notice, Num, Text, TransitLineBadge } from '../../ui';
@@ -242,11 +242,13 @@ function RideStops({ item, open, toggle }: { item: Extract<TimelineItem, { kind:
   </View>;
 }
 
+/** The planner names the line as MATO publishes it; the board checks it against the stop's own lines. */
 function StopBoardButton({ stop, boardingLine, onOpen }: { stop: Stop; boardingLine?: string; onOpen: OpenJourneyStop }) {
-  const line = matchJourneyLine(stop, boardingLine);
+  const line = boardingLine?.trim() && boardingLine.trim().length <= 12 ? boardingLine.trim() : undefined;
+  const label = stop.code ? `Partenze · ${stop.code}` : 'Partenze';
   return <View className="self-start">
-    <Button variant="secondary" icon="time-outline" accessibilityLabel={`Partenze della fermata ${stop.code}, ${stopTitle(stop)}${line ? `, linea ${line}` : ''}`}
-      onPress={() => onOpen(stop, line)}>{line ? `Partenze linea ${line}` : `Partenze · ${stop.code}`}</Button>
+    <Button variant="secondary" icon="time-outline" accessibilityLabel={`Partenze della fermata ${stop.code ? `${stop.code}, ` : ''}${stopTitle(stop)}${line ? `, linea ${line}` : ''}`}
+      onPress={() => onOpen(stop, line)}>{line ? `Partenze linea ${line}` : label}</Button>
   </View>;
 }
 

@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { searchHistory } from '../../services/search-history';
 import { savedTravel } from '../../services/saved-travel';
 import { searchPreferences } from '../../services/search-preferences';
+import { transitCache } from '../../services/transit-cache';
 import { transitousConsent } from '../../services/transitous-consent';
 import { useDeviceLocation } from '../map/useDeviceLocation';
 import { useMapCamera } from '../map/useMapCamera';
@@ -53,6 +54,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     void searchHistory.initialize(AsyncStorage);
     void savedTravel.initialize(AsyncStorage);
     void transitousConsent.initialize(AsyncStorage);
+    void transitCache.load(AsyncStorage);
   }, []);
   return (
     <TaskStateProvider value={tasks.state}>

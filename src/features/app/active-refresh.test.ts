@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createActiveRefresh, REFRESH_INTERVALS, type RefreshResult } from './active-refresh';
 import { FakeClock, deferred, flush } from './active-refresh.test-support';
 
-function harness(intervalMs: number | null = REFRESH_INTERVALS.arrivals, clock = new FakeClock()) {
+function harness(intervalMs: number | null = 60_000, clock = new FakeClock()) {
   const requests: { at: number; signal: AbortSignal; result: ReturnType<typeof deferred<RefreshResult<string>>> }[] = [];
   const successes: string[] = []; const errors: unknown[] = []; const loading: boolean[] = []; const delayed: number[] = [];
   const control = createActiveRefresh({ intervalMs, timing: clock,
@@ -32,7 +32,7 @@ test('saved restore stays unarmed through visible, privacy and background transi
 
 test('arrivals, alerts and transit use independent 60/300/120 second deadlines', async () => {
   const clock = new FakeClock();
-  const resources = Object.values(REFRESH_INTERVALS).map(interval => harness(interval, clock));
+  const resources = [60_000, 300_000, REFRESH_INTERVALS.transit].map(interval => harness(interval, clock));
   resources.forEach(h => h.open()); await Promise.all(resources.map(h => h.success()));
   clock.advance(59_999); assert.deepEqual(resources.map(h => h.requests.length), [1, 1, 1]);
   clock.advance(1); assert.deepEqual(resources.map(h => h.requests.length), [2, 1, 1]);
@@ -136,7 +136,7 @@ test('wall-clock jumps cannot change waiting poll or cooldown deadlines', async 
 });
 
 test('early manual cache hits keep the original alert deadline, then overdue cache hits wait a full interval', async () => {
-  const h = harness(REFRESH_INTERVALS.alerts);
+  const h = harness(300_000);
   const fetchedAt = h.clock.wall;
   h.open(); await h.success('initial', fetchedAt);
   assert.equal(h.clock.nextDue, 300_000);

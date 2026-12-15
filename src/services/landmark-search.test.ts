@@ -4,7 +4,7 @@ import { searchRows, withBoardingPoints } from '../features/search/search-rows';
 import { osmVenues } from './osm-venues';
 import { readIndex } from './place-index';
 import { preparePlaceSearch, searchLocalPlaces } from './search';
-import { searchTransit } from './transit-search';
+import { fixtureSearch as searchTransit } from './transit-search.test-support';
 
 const center = { latitude: 45.072, longitude: 7.684 };
 

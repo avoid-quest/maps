@@ -1,8 +1,7 @@
 import { liveNavigationPosition, navigationPresentation, type NavigationSnapshot, type TransitConfirmation } from '../../domain/navigation';
 import type { RouteLeg, RoutePlan } from '../../domain/types';
-import type { GttBoardRow } from '../../transit-data/board-model';
-import { DEFAULT_WINDOW } from '../../transit-data/scheduled-board';
-import { departedRow, departureDay, rowPresentation, rowStatusLines, visibleRows } from '../transit/departure-status';
+import { boardDepartures, type Departure, type StopBoard } from '../../services/mato-transit';
+import { boardStale, departedRow, departureDay, departureView, visibleDepartures } from '../transit/departure-status';
 import { journeyDate, journeyTime } from '../planner/journey-presentation';
 import { boardingPlatformHint, changeWindow, legProvenance, PLAN_FRESH_MS, walkDetails } from '../planner/transit-journey';
 
@@ -184,42 +183,24 @@ export function transitFollowModel(snapshot: NavigationSnapshot, startedPlan: Ro
 }
 
 // ---------------------------------------------------------------------------------------------
-// Live departure for the next boarding, from the stop's GTT board
+// The next boarding on its stop's MATO board
 
-const normalizedDestination = (name?: string) => name?.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
-
-function compatibleService(row: GttBoardRow, leg: RouteLeg) {
-  if (leg.serviceDate && row.gtt.serviceDate && row.gtt.serviceDate !== leg.serviceDate) return false;
-  if (leg.line && row.line && leg.line.trim().toUpperCase() !== row.line.trim().toUpperCase()) return false;
-  const expected = normalizedDestination(leg.headsign);
-  const actual = normalizedDestination(row.headsign ?? row.destination);
-  return !expected || !actual || expected === actual;
-}
-
-export interface BoardingMatch { row: GttBoardRow; method: 'trip' | 'schedule' }
+/** The stop board is checked from this long before the planned departure. */
+export const FOLLOW_CHECK_MS = 60 * 60_000;
 
 /**
- * Joins the selected service to a GTT board row: by GTT trip ID (and service date), else by the same
- * line with the same scheduled departure at this stop when exactly one row qualifies. Anything else
- * is unmatched; the rider sees "Corsa non confermata" rather than a guessed vehicle.
+ * The planned trip on its stop board: the same MATO trip on the same service date. Planner and
+ * board come from the same MATO data, so nothing is matched by line or destination. A trip can pass
+ * the stop twice (a loop line): a known timetable time must then be the visit's own, to the minute.
  */
-export function matchBoardingRow(rows: readonly GttBoardRow[], leg: RouteLeg): BoardingMatch | null {
-  const eligible = rows.filter(row => !row.gtt.frequency && compatibleService(row, leg));
-  const trip = /^mato:gtt:([A-Za-z0-9_.-]+)$/.exec(leg.tripId ?? '')?.[1];
-  // One trip ID can run every day. Frequency templates do not identify a vehicle.
-  if (trip && leg.serviceDate) {
-    const exact = eligible.filter(row => row.gtt.tripId === trip && row.gtt.serviceDate === leg.serviceDate);
-    if (exact.length === 1) return { row: exact[0]!, method: 'trip' };
-  }
-  // Only a known timetable time can identify a service: a scheduled leg's own time, or a prediction's
-  // supplied timetable time. A predicted time without one would match whatever is scheduled then.
-  const scheduled = leg.scheduledDepartureAt ?? (leg.timingStatus === 'scheduled' ? leg.departureAt : undefined);
-  const line = leg.line?.trim().toUpperCase();
-  if (scheduled == null || !line) return null;
-  // 08:04:59 and 08:05:00 are near each other but are different timetable minutes.
-  const candidates = eligible.filter(row => row.event === 'departure' && row.line?.trim().toUpperCase() === line && row.scheduledAt != null
-    && Math.floor(row.scheduledAt / 60_000) === Math.floor(scheduled / 60_000));
-  return candidates.length === 1 ? { row: candidates[0]!, method: 'schedule' } : null;
+export function matchBoardingDeparture(departures: readonly Departure[], leg: RouteLeg): Departure | null {
+  const trip = /^mato:([A-Za-z0-9]{1,16}:[A-Za-z0-9_.-]{1,64})$/.exec(leg.tripId ?? '')?.[1];
+  if (!trip || !leg.serviceDate) return null;
+  const scheduled = leg.scheduledDepartureAt ?? (leg.timingStatus === 'prediction' ? undefined : leg.departureAt);
+  const minute = (at: number) => Math.floor(at / 60_000);
+  const matches = departures.filter(item => item.tripId === trip && item.serviceDate === leg.serviceDate
+    && (scheduled === undefined || minute(item.scheduledAt) === minute(scheduled)));
+  return matches.length === 1 ? matches[0]! : null;
 }
 
 export interface LiveBoarding {
@@ -227,15 +208,13 @@ export interface LiveBoarding {
   /** Time to show, from the board row when matched. */
   timeText?: string;
   day?: string;
-  event?: GttBoardRow['event'];
-  sourceUpdatedAt?: number;
-  live: boolean;
+  /** A current prediction within the hour, in whole minutes. */
+  countdown?: number;
   status?: string;
   provenance: string;
-  note?: string;
-  tone: 'live' | 'scheduled' | 'caution' | 'disruption' | 'neutral';
-  /** When the selected service is unconfirmed: the line's next passages at this stop, never presented as that service. */
-  sameLine?: { id: string; time: string; provenance: string; live: boolean; headsign?: string }[];
+  tone: 'prediction' | 'scheduled' | 'caution' | 'disruption' | 'neutral';
+  /** When the selected trip is unconfirmed: the line's next departures here, never presented as that trip. */
+  sameLine?: { id: string; time: string; label: string; headsign?: string }[];
 }
 
 /** Key of the timeline step being followed, matching `journeyTimeline` keys. */
@@ -251,50 +230,50 @@ export function currentStepKey(snapshot: NavigationSnapshot, plan: RoutePlan | n
   return undefined;
 }
 
-/** A departure outside the normal GTT window cannot be disproved by today's board. */
+/** A departure far ahead cannot be confirmed or disproved by the stop's next departures. */
 export function boardingCheckAt(leg: RouteLeg | null): number | undefined {
   const expected = leg?.departureAt;
   const scheduled = leg?.scheduledDepartureAt;
   const first = expected == null ? scheduled : scheduled == null ? expected : Math.min(expected, scheduled);
-  return first === undefined ? undefined : first - DEFAULT_WINDOW.horizonMs;
+  return first === undefined ? undefined : first - FOLLOW_CHECK_MS;
 }
 
-export function liveBoarding(input: { leg: RouteLeg | null; rows: readonly GttBoardRow[] | null; boardAvailable: boolean; loading: boolean; error?: string; now: number }): LiveBoarding {
-  if (!input.leg || !input.boardAvailable) return { state: 'unavailable', live: false, provenance: 'Partenze dal vivo non disponibili per questa fermata', tone: 'neutral' };
-  const checkAt = boardingCheckAt(input.leg);
-  if (checkAt !== undefined && checkAt > input.now) {
-    return { state: 'unavailable', live: false, provenance: 'È presto per la verifica alla fermata. Controlla le partenze più tardi.', tone: 'neutral' };
+export function liveBoarding(input: { leg: RouteLeg | null; board: StopBoard | null; boardAvailable: boolean; loading: boolean; error?: string; now: number }): LiveBoarding {
+  const { leg, board, now } = input;
+  if (!leg || !input.boardAvailable) return { state: 'unavailable', provenance: 'Partenze della fermata non disponibili per questa tratta', tone: 'neutral' };
+  const checkAt = boardingCheckAt(leg);
+  if (checkAt !== undefined && checkAt > now) {
+    return { state: 'unavailable', provenance: 'È presto per la verifica alla fermata. Controlla le partenze più tardi.', tone: 'neutral' };
   }
-  if (!input.rows) return input.loading
-    ? { state: 'loading', live: false, provenance: 'Cerco la partenza alla fermata…', tone: 'neutral' }
-    : { state: 'unavailable', live: false, provenance: input.error || 'Partenze della fermata non disponibili', tone: 'caution' };
-  const rows = visibleRows(input.rows, input.now);
-  const match = matchBoardingRow(rows, input.leg);
-  if (!match) {
-    const line = input.leg.line?.trim().toUpperCase();
-    const leg = input.leg;
-    const sameLine = line ? rows.filter(row => row.line?.trim().toUpperCase() === line && compatibleService(row, leg)).slice(0, 2).map(row => {
-      const view = rowPresentation(row, input.now);
-      return { id: row.id, headsign: row.headsign ?? row.destination, time: view.timeText, provenance: view.statusText === view.provenance ? view.provenance : `${view.statusText} · ${view.provenance}`, live: view.live };
-    }) : [];
-    // The latest board still lists the trip, but its time and grace have passed. GTT did
-    // not drop it: say that the time passed rather than that the trip is missing.
-    const passed = matchBoardingRow(input.rows, input.leg);
-    const missing = passed && departedRow(passed.row, input.now)
-      ? { status: 'Orario superato', provenance: 'L’orario GTT di questa corsa è passato. Verifica alla fermata.' }
-      : { status: 'Corsa non confermata', provenance: 'La corsa scelta non risulta tra le partenze GTT della fermata' };
-    return { state: 'unconfirmed', live: false, ...missing, tone: 'caution', ...(sameLine.length ? { sameLine } : {}) };
+  if (!board) return input.loading
+    ? { state: 'loading', provenance: 'Cerco la partenza alla fermata…', tone: 'neutral' }
+    : { state: 'unavailable', provenance: input.error || 'Partenze della fermata non disponibili', tone: 'caution' };
+  const stale = boardStale(board, now);
+  const match = matchBoardingDeparture(board.departures, leg);
+  if (match && !departedRow(match, now)) {
+    const view = departureView(match, now, stale);
+    return {
+      state: 'matched', timeText: view.time, day: departureDay(view.at, now), status: view.label,
+      ...(view.countdown !== undefined ? { countdown: view.countdown } : {}),
+      provenance: [view.detail, `MATO · aggiornato alle ${journeyTime(board.fetchedAt)}`].filter(Boolean).join(' · '),
+      tone: view.tone === 'cancelled' ? 'disruption' : view.tone === 'stale' ? 'caution' : view.tone,
+    };
   }
-  const view = rowPresentation(match.row, input.now);
-  const cancelled = view.row.realtimeState === 'cancelled';
-  // As on the board, an old estimate leaves the timetable time in front and states its own age.
-  const stale = view.row.gtt.realtime === 'stale' && !view.scheduledHeadline;
+  if (match) return { state: 'unconfirmed', status: 'Orario superato', provenance: 'L’orario di questa corsa è passato. Verifica alla fermata.', tone: 'caution' };
+  // Past the last listed departure of this line, the board says nothing about the trip yet.
+  const line = leg.line?.trim();
+  const listed = line ? boardDepartures(board, line) : [];
+  const planned = leg.scheduledDepartureAt ?? leg.departureAt;
+  if (line && planned !== undefined && !listed.some(item => item.scheduledAt >= planned) && board.patterns.some(item => item.line === line && item.full)) {
+    return { state: 'unavailable', provenance: 'La corsa non è ancora tra le prossime partenze della fermata.', tone: 'neutral' };
+  }
+  const sameLine = line ? visibleDepartures(board, now, line).slice(0, 2).map(item => {
+    const view = departureView(item, now, stale);
+    return { id: item.id, time: view.time, label: view.label, ...(item.headsign ? { headsign: item.headsign } : {}) };
+  }) : [];
   return {
-    state: 'matched', timeText: view.timeText, live: view.live, ...rowStatusLines(view),
-    day: departureDay(view.at, input.now), event: view.row.event,
-    sourceUpdatedAt: view.scheduledHeadline ? undefined : view.row.sourceUpdatedAt,
-    note: [match.method === 'schedule' ? 'Corsa abbinata per linea e orario programmato' : undefined, view.note].filter(Boolean).join(' · ') || undefined,
-    tone: cancelled ? 'disruption' : view.live ? 'live' : stale ? 'caution' : 'scheduled',
+    state: 'unconfirmed', status: 'Corsa non confermata', provenance: 'La corsa scelta non risulta tra le partenze MATO della fermata',
+    tone: 'caution', ...(sameLine.length ? { sameLine } : {}),
   };
 }
 

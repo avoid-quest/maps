@@ -6,37 +6,29 @@ import { createEmptyRoot } from '../../app/test-support/empty-root.mjs';
 import { topTask } from '../../app/task-model';
 import { TaskStateProvider, useTaskModel } from '../../app/useTaskModel';
 import { savedTravel, STOPS_STORAGE_KEY } from '../../../services/saved-travel';
-import { adoptCatalog, catalogStop } from '../../../transit-data/stop-catalog';
-import { INITIAL_REFRESH_STATE } from '../../../transit-data/refresh-policy';
-import { fixturePackage, fixtureReader, rome } from '../../../transit-data/test-support/fixture';
+import { boardAnswer, installMato, settle } from './mato-fake.mjs';
 
 const root = createEmptyRoot();
 const noop = () => null;
-const requests = [];
-globalThis.fetch = (_, options) => new Promise(resolve => requests.push({ signal: options.signal, resolve }));
-Date.now = () => rome('20261109', '08:00');
-const original = fixtureReader();
-const rerouted = fixturePackage();
-rerouted.routes[0][3] = '10N';
-const moved = fixturePackage();
-moved.stops[0][3] += 0.00001;
-const listeners = new Set();
-let reader = original;
-let status = { meta: reader.meta, refresh: INITIAL_REFRESH_STATE, updateSupported: true, phase: 'ready' };
-const current = async () => ({ meta: reader.meta, reader });
-mock.module('../../../transit-data/runtime', () => ({
-  timetableService: {
-    subscribe(callback) { listeners.add(callback); return () => listeners.delete(callback); },
-    status: () => status, current, forScheduledBoard: current, check: noop,
-  },
-  remapService: {},
-}));
+Date.now = () => Date.parse('2026-11-09T06:55:00Z');
+const at = (hour, minute) => Date.parse(`2026-11-09T${String(hour - 1).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00Z`);
+const stop = { id: 'gtt:101', code: '101', name: 'ALFA', coordinate: { latitude: 45.07, longitude: 7.68 }, lines: [] };
+const destination = { id: 'gtt:104', code: '104', name: 'DELTA', coordinate: { latitude: 45.08, longitude: 7.69 }, lines: [] };
+const departures = [
+  { line: '4', headsign: 'DELTA', at: at(8, 0) }, { line: '10', headsign: 'EPSILON', at: at(8, 5) },
+  { line: '4', headsign: 'DELTA', at: at(8, 10), realtime: true, scheduled: at(8, 8) }, { line: '10', headsign: 'EPSILON', at: at(8, 20) },
+];
+let boardAlerts = { alerts: [], routeAlerts: {} };
+let unreadable = false;
+const requests = installMato((name, variables) => name !== 'Board' ? undefined : variables.id === 'gtt:101'
+  ? boardAnswer({ ...stop, lat: 45.07, lon: 7.68, routes: { 4: 'TRAM', 10: 'BUS' }, departures, unreadable, ...boardAlerts })
+  : boardAnswer({ ...destination, lat: 45.08, lon: 7.69, routes: { 4: 'TRAM' }, departures: [{ line: '4', headsign: 'ALFA', at: at(8, 30) }] }));
 const navigation = { back: () => false, visible: false, snapshot: { status: 'idle' }, transitPlan: null };
 const camera = { center: { latitude: 45.07, longitude: 7.68 }, focus: noop, bookmark: noop, restoreView: noop };
 const location = { cancel: noop };
 const recovery = [];
 const search = { hasSearch: false, result: { places: [], coverage: {} }, openLocalQuery: (...args) => recovery.push(args) };
-let tasks, transit, map, frame, sheet, androidBack, alerts, route;
+let tasks, transit, map, frame, sheet, androidBack, route;
 function control(props) {
   frame.controls.set(props.accessibilityLabel ?? props.label ?? props.subtitle ?? props.children, props);
   return null;
@@ -91,10 +83,9 @@ function Harness() {
   sheet = useSheetState(tasks, camera);
   transit = useTransit({ tasks, camera, location, navigation, appActive: true });
   useAndroidBack({ tasks, sheet, navigation, search, location });
-  if (alerts) transit = { ...transit, board: { ...transit.board, alerts } };
   frame = { controls: new Map(), rows: [], notices: [], headings: [] };
   const top = topTask(tasks.state);
-  const content = top.kind === 'stop' || top.kind === 'journeyStop' ? createElement(StopSheet, { stop: top.stop, now: Date.now() })
+  const content = top.kind === 'stop' || top.kind === 'journeyStop' ? createElement(StopSheet, { now: Date.now() })
     : top.kind === 'planner' ? createElement(JourneyTimeline, { plan: route, now: Date.now(), scroll: sheet.scroll, onOpenStop: transit.openJourneyStop })
     : top.kind === 'saved' ? createElement(SavedTravelPanel, { section: 'stops', snapshot: transit.savedTravel, onOpenStop: transit.openStop }) : null;
   return createElement(TaskStateProvider, { value: tasks.state },
@@ -107,18 +98,23 @@ const press = async label => {
   await act(async () => { await button.onPress(); });
 };
 const back = () => act(async () => tasks.dispatch({ type: 'back' }));
-const publish = next => act(async () => {
-  reader = next;
-  status = { ...status, meta: reader.meta };
-  for (const listener of listeners) listener();
-  await adoptCatalog(reader);
-});
+const load = () => act(async () => { await settle(450); });
+const withAlerts = async value => { boardAlerts = value; await act(async () => transit.board.refresh()); await load(); };
 const disk = new Map();
 await savedTravel.initialize({ getItem: async key => disk.get(key) ?? null, setItem: async (key, value) => disk.set(key, value) });
-await adoptCatalog(reader);
-const stop = catalogStop('A');
 await act(async () => root.render(createElement(Harness)));
 await act(async () => transit.openStop(stop));
+await load();
+assert.equal(requests.at(-1).variables.id, 'gtt:101');
+assert.ok(!frame.notices.some(text => /Dati incompleti/.test(text)));
+unreadable = true;
+await act(async () => transit.board.refresh());
+await load();
+assert.ok(frame.notices.some(text => /Dati incompleti/.test(text)), 'an unreadable line is reported, not hidden');
+assert.ok(frame.rows.some(row => row.startsWith('Linea 4,')) && frame.rows.some(row => row.startsWith('Linea 10,')), 'the readable lines stay listed');
+unreadable = false;
+await act(async () => transit.board.refresh());
+await load();
 for (const snap of [null, 'peek', 'half', 'full']) {
   if (snap) await act(async () => sheet.request(snap));
   await press('Filtra per linea');
@@ -139,8 +135,7 @@ assert.equal(sheet.requested, 'full', 'a previously expanded board stays expande
 assert.equal(sheet.scroll.current, 0, 'return to the refresh and chosen-line controls');
 await press('Linea 4, mostra tutte le linee');
 await act(async () => sheet.request('half'));
-alerts = { alerts: [{ id: 'notice', title: 'Deviazione', description: 'Cambio di fermata' }], fetchedAt: Date.now(), sourceUpdatedAt: Date.now(), warnings: [], source: 'GTT' };
-await act(async () => root.render(createElement(Harness)));
+await withAlerts({ alerts: [{ id: 'notice', alertHeaderText: 'Deviazione', alertDescriptionText: 'Cambio di fermata' }], routeAlerts: {} });
 await press('Avvisi (1)');
 assert.equal(sheet.requested, 'full');
 assert.equal(sheet.boardSection, 'alerts');
@@ -149,7 +144,7 @@ assert.equal(sheet.boardSection, 'lines');
 assert.equal(frame.controls.has('Nascondi avvisi'), false, 'do not stack notices on the line selector');
 await press('Chiudi filtro');
 assert.equal(sheet.requested, 'half', 'switching sections does not replace the original height');
-alerts = undefined;
+await withAlerts({ alerts: [], routeAlerts: {} });
 await press('Filtra per linea');
 sheet.scroll.current = 370;
 const restored = sheet.pages().at(-1);
@@ -167,58 +162,41 @@ await act(async () => sheet.request('half'));
 assert.equal(frame.controls.has('Solo linea 10'), false, 'a drag cancels the temporary section');
 await press('Filtra per linea');
 await press('Solo linea 10');
-assert.ok(frame.rows.some(row => row.startsWith('Linea 10, EPSILON')));
+assert.deepEqual(frame.rows.map(row => row.split(', ').slice(0, 3).join(', ')), ['Linea 10, EPSILON, Orari programmati'], 'two timetable times share one row');
 assert.equal(sheet.requested, 'half');
 assert.equal(sheet.boardSection, undefined);
 await act(async () => sheet.request('full'));
 await press('Salva la fermata 101, linea 10');
 assert.equal(sheet.requested, 'full', 'a later height change is not undone by a rerender');
 const bytes = disk.get(STOPS_STORAGE_KEY);
-assert.equal(JSON.parse(bytes).stops[0].line, '10');
+assert.deepEqual(JSON.parse(bytes).stops.map(item => [item.id, item.line]), [['gtt:101', '10']]);
 const staleFilter = sheet.inspectBoard;
 await act(async () => { tasks.dispatch({ type: 'openTab', tab: 'saved' }); staleFilter('lines'); });
 assert.equal(sheet.requested, null, 'a late press does not expand the replacement task');
 assert.equal(sheet.boardSection, undefined);
-const shortcut = [...frame.controls.keys()].find(label => label.startsWith('Linea 10, ALFA, Fermata 101 · verso EPSILON'));
-assert.ok(shortcut);
-assert.ok(requests.every(request => request.signal.aborted), 'the saved list loads no provider data');
+const shortcut = [...frame.controls.keys()].find(label => label.startsWith('Linea 10, ALFA, Fermata 101 · linea 10'));
+assert.ok(shortcut, [...frame.controls.keys()].join(' / '));
+const fetched = requests.length;
 await press(shortcut);
+await load();
+assert.equal(requests.length, fetched + 1, 'opening the saved stop asks MATO for fresh departures');
 assert.equal(transit.boardLine, '10');
 assert.ok(frame.rows.length && frame.rows.every(row => row.startsWith('Linea 10, EPSILON')));
 await press('Linea 10, mostra tutte le linee');
-assert.ok(frame.rows.some(row => row.startsWith('Linea 4, DELTA')));
+assert.ok(frame.rows.some(row => row.startsWith('Linea 4, DELTA, Previsione MATO')), 'a prediction is labelled as MATO’s, not as confirmed live data');
 assert.equal(disk.get(STOPS_STORAGE_KEY), bytes, 'temporarily inspecting every departure does not rewrite a save');
 await back();
 await act(async () => map.onPressMarker(stop.id));
 assert.equal(transit.boardLine, '10', 'the saved marker agrees with its row');
-await publish(fixtureReader(rerouted));
-assert.equal(transit.boardLine, undefined);
-assert.ok(frame.notices.some(text => text.includes('linea 10 non risulta')));
-assert.ok(frame.rows.some(row => row.startsWith('Linea 4,')));
-await back();
-const changed = 'Fermata 101 · linea 10 non indicata nei nuovi orari. Vedi tutte le linee.';
-await press(changed);
-assert.equal(transit.boardLine, undefined);
+await press('Linea 10, mostra tutte le linee');
 await press('Salva tutte le linee');
-assert.equal(frame.notices.some(text => text.includes('linea 10 non risulta')), false);
-await publish(original);
+assert.equal(JSON.parse(disk.get(STOPS_STORAGE_KEY)).stops[0].line, undefined);
 await press('Filtra per linea');
 await press('Solo linea 10');
 await press('Salva linea 10');
 assert.equal(transit.savedTravel.stops.length, 1);
 assert.equal(transit.savedTravel.stops[0].line, '10');
-await publish(fixtureReader(moved));
-assert.ok(frame.notices.some(text => text.includes('fermata 101 è cambiata')));
-assert.equal(frame.rows.length, 0);
-assert.equal(map.markers.length, 0, 'the obsolete platform has no active pin');
-assert.equal(frame.controls.size, 0, 'a reused stop ID cannot offer the wrong directions or board');
 await back();
-assert.equal(map.markers.length, 0);
-assert.equal(transit.savedTravel.stops[0].current, null);
-await press('Fermata 101 non riconosciuta. Cerca per nome.');
-assert.deepEqual(recovery, [['fermata ALFA', stop.coordinate]], 'offer a local lookup without choosing another platform');
-await publish(original);
-assert.ok(frame.controls.has(shortcut), 'a rollback recovers the original platform and line');
 search.hasSearch = true;
 search.transit = { code: null, named: [], explicit: true, line: { name: '4', stops: [stop] } };
 await act(async () => tasks.dispatch({ type: 'focusSearch' }));
@@ -228,56 +206,37 @@ assert.equal(frame.upcoming, undefined, 'a stop outside the planner has no trip 
 await back();
 
 // Inspect the chosen trip at a saved stop, change the filter and return to the expanded itinerary.
-const endpoint = value => ({ ...value, id: 'mato:gtt:' + value.code });
-const destination = catalogStop('D');
+const endpoint = value => ({ ...value, id: 'mato:' + value.id });
 route = { id: 'chosen', mode: 'transit', fetchedAt: Date.now(), legs: [{
   id: 'outbound', line: '4', mode: 'tram', headsign: 'DELTA', transitLeg: true, geometry: [],
   fromStop: endpoint(stop), toStop: endpoint(destination), durationSeconds: 540,
-  departureAt: rome('20261109', '14:00'), arrivalAt: rome('20261109', '14:09'), timingStatus: 'scheduled',
+  departureAt: at(14, 0), arrivalAt: at(14, 9), timingStatus: 'scheduled',
   intermediateStops: ['Uno', 'Due', 'Tre', 'Quattro'].map(name => ({ name, id: name })),
 }] };
-await act(async () => tasks.dispatch({ type: 'restoreJourney', destination, origin: { coordinate: stop.coordinate, label: stop.name },
-  travel: { mode: 'transit', transitTime: { kind: 'now' } } }));
+await act(async () => tasks.dispatch({ type: 'restoreJourney', destination: { ...destination, source: 'MATO', attributions: [] },
+  origin: { coordinate: stop.coordinate, label: stop.name }, travel: { mode: 'transit', transitTime: { kind: 'now' } } }));
 await act(async () => sheet.request('full'));
 sheet.scroll.current = 470;
 await press('Mostra fermate');
+boardAlerts = { alerts: [{ id: 'stop', alertHeaderText: 'Spostamento', alertDescriptionText: 'Vedi avviso.' }], routeAlerts: {
+  4: [{ id: 'local', alertHeaderText: 'Deviazione', alertDescriptionText: 'Fermate temporanee. '.repeat(15), alertUrl: 'https://www.gtt.to.it' }],
+  10: [{ id: 'local', alertHeaderText: 'Deviazione', alertDescriptionText: 'Fermate temporanee. '.repeat(15), alertUrl: 'https://www.gtt.to.it' }],
+} };
 await press('Partenze della fermata 101, ALFA, linea 4');
+await load();
 assert.equal(transit.boardLine, '4');
 assert.equal(frame.visit, 'Viaggio · Salita 14:00 · Linea 4, Verso DELTA, Orario programmato');
 assert.ok(frame.upcoming && frame.rows.some(row => row.includes('08:00')));
-alerts = { alerts: [
-  { id: 'broad', title: 'Evento', description: 'Possibili ritardi.', target: { scope: 'general', lines: [] } },
-  { id: 'stop', title: 'Spostamento', description: 'Vedi avviso.', target: { scope: 'stop', lines: [] } },
-  { id: 'local', title: 'Deviazione', description: 'Fermate temporanee. '.repeat(15), url: 'https://www.gtt.to.it',
-    target: { scope: 'route', lines: ['4', '10'] } },
-], fetchedAt: Date.now(), sourceUpdatedAt: Date.now(), warnings: [], source: 'GTT' };
-await act(async () => root.render(createElement(Harness)));
-const targeted = 'Avvisi per la linea 4 (1), 3 in totale';
+const targeted = 'Avvisi per la linea 4 (1), 2 in totale';
 assert.equal(frame.controls.get(targeted).children, 'Avvisi (1)');
 await press(targeted);
-assert.deepEqual(frame.headings, ['Linea 4', 'Fermata 101', 'Altri avvisi GTT']);
+assert.deepEqual(frame.headings, ['Linea 4', 'Fermata 101']);
 assert.ok(frame.controls.has('Apri la fonte · Deviazione'));
 await press('Leggi tutto · Deviazione');
 assert.equal(sheet.boardSection, 'alerts');
 await press('Riduci testo · Deviazione');
 assert.equal(sheet.boardSection, 'alerts');
 await act(async () => { assert.equal(androidBack(), true); });
-alerts = { ...alerts, sourceUpdatedAt: Date.now() - 301_000 };
-await act(async () => root.render(createElement(Harness)));
-assert.equal(frame.controls.get(targeted + ' · da verificare').children, 'Avvisi (1) · da verificare');
-alerts = { ...alerts, sourceUpdatedAt: Date.now(), alerts: [
-  ...Array.from({ length: 31 }, (_, index) => ({ id: 'agency' + index, title: 'Avviso ' + index, description: '' })),
-  alerts.alerts[2],
-  { id: 'last', title: 'Ultimo', description: 'Avviso con fonte', url: 'https://www.gtt.to.it' },
-] };
-await act(async () => root.render(createElement(Harness)));
-await press('Avvisi per la linea 4 (1), 33 in totale');
-assert.ok(frame.controls.has('Leggi tutto · Deviazione'));
-assert.equal(frame.controls.has('Apri la fonte · Ultimo'), false);
-await press('Altri avvisi (3)');
-assert.ok(frame.controls.has('Apri la fonte · Ultimo'));
-await act(async () => { assert.equal(androidBack(), true); });
-alerts = undefined;
 await press('Linea 4, mostra tutte le linee');
 assert.ok(frame.rows.some(row => row.startsWith('Linea 10,')));
 assert.match(frame.visit, /Salita 14:00 · Linea 4/);

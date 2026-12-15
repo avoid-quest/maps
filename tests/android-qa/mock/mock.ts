@@ -36,8 +36,8 @@ export interface MockServer {
 
 type Reply = { status: number; body: unknown; type?: string; headers?: Record<string, string> };
 const json = (status: number, body: unknown): Reply => ({ status, body });
-type Upstream = 'photon' | 'osrm' | 'mato' | 'transitous' | 'gtt';
-const PROVIDER_PREFIX: Record<string, Upstream> = { photon: 'photon', fossgis: 'osrm', mato: 'mato', transitous: 'transitous', gtt: 'gtt' };
+type Upstream = 'photon' | 'osrm' | 'mato' | 'transitous';
+const PROVIDER_PREFIX: Record<string, Upstream> = { photon: 'photon', fossgis: 'osrm', mato: 'mato', transitous: 'transitous' };
 
 export async function startMockServer(options: MockOptions = {}): Promise<MockServer> {
   const now = options.now ?? Date.now;
@@ -115,8 +115,6 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
         const result = transitous(path, url.searchParams, now(), modes.transitous);
         return { reply: json(result.status, result.body), mode: modes.transitous };
       }
-      case 'gtt':
-        return { reply: { status: 503, body: 'GTT realtime is not served by the QA mock; boards fall back to their timetable.' }, mode: modes.gtt };
       case 'mato': {
         if (path !== MATO_PATH) return { reply: json(404, { message: 'Not found' }), mode: 'normal' };
         if (request.method !== 'POST') return { reply: json(405, { errors: [{ message: 'POST a GraphQL query' }] }), mode: 'normal' };

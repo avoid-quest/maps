@@ -53,7 +53,9 @@ function stopSnapshot(value: unknown): Stop | undefined {
   const { latitude, longitude } = value.coordinate;
   if (typeof latitude !== 'number' || typeof longitude !== 'number' || !validCoordinate({ latitude, longitude })) return;
   const lines = Array.isArray(value.lines) ? value.lines.filter(line => label(line, 16)).slice(0, 64) : [];
-  return { id: value.id, code: value.code, name: value.name, coordinate: { latitude, longitude }, lines };
+  // Entries from builds with a bundled GTT timetable hold its stop_id; MATO knows the stop by its public code.
+  const id = value.id.includes(':') ? value.id : /^\d{1,8}$/.test(value.code) ? `gtt:${value.code}` : undefined;
+  return id ? { id, code: value.code, name: value.name, coordinate: { latitude, longitude }, lines } : undefined;
 }
 
 function entry(value: unknown): HistoryEntry | undefined {

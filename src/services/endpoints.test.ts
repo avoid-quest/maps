@@ -22,14 +22,12 @@ test('release builds keep the providers they used before the endpoint seam', asy
     fossgis: 'https://routing.openstreetmap.de',
     mato: 'https://mapi.5t.torino.it',
     transitous: 'https://api.transitous.org',
-    gtt: 'https://percorsieorari.gtt.to.it',
   });
   assert.equal(matoGraphqlUrl(), 'https://mapi.5t.torino.it/routing/v1/routers/mat/index/graphql');
   assert.equal(roadRouteURL(FROM, TO, 'bicycle'),
     'https://routing.openstreetmap.de/routed-bike/route/v1/driving/7.6782,45.0621;7.6857,45.0712?steps=true&overview=full&geometries=geojson&alternatives=false');
 
   assert.equal(providerUrl('photon', '/api/?q=x'), 'https://photon.komoot.io/api/?q=x');
-  assert.equal(providerUrl('gtt', '/das_gtfsrt/trip_update.aspx'), 'https://percorsieorari.gtt.to.it/das_gtfsrt/trip_update.aspx');
   // Clients with module-level request queues are checked through the mock's request log
   // (tests/android-qa/mock/contract.test.ts): same path and query under the provider prefix.
   const transitous = createTransitousClient({ userAgent: 'test', queue: request => request() });

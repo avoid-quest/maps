@@ -1,13 +1,12 @@
 import { delayMinutes, realtimeStateLabel } from '../../domain/transit-board';
 import type { TransitBoardMode, TransitBoardRow } from '../../domain/types';
-import { agedRow, type StopBoard } from '../../transit-data/board-model';
 import type { TransitMode } from '../../ui/transit-line';
 import { journeyTime } from '../planner/journey-presentation';
-import { departureDay, visibleRows } from './departure-status';
+import { departureDay } from './departure-status';
 
 /**
- * Rows from an online provider other than the GTT feed (Transitous). They are rendered on their own
- * board and never merged with GTT rows. Transitous publishes no source timestamp, so a realtime row
+ * Rows from Transitous (rail station boards). They are rendered on their own board and never merged
+ * with MATO departures. Transitous publishes no source timestamp, so a realtime row
  * is "declared" and never shown in the live colour.
  */
 export type ProviderTone = 'declared' | 'scheduled' | 'caution' | 'disruption';
@@ -97,16 +96,4 @@ export function providerRowView(row: TransitBoardRow, now?: number): ProviderRow
     ...(platform ? { platform } : {}), ...(row.upstream.operator ? { operator: row.upstream.operator } : {}),
     accessibilityLabel: `${spokenLine}, ${headsign}, ${day ? `${day}, ` : ''}${row.realtimeState === 'cancelled' ? 'cancellato' : `alle ${time}`}${scheduled ? `, programmato ${scheduled}` : ''}, ${status}${platform ? `, ${platform}` : ''}`,
   };
-}
-
-/** A successful citywide download can still lack predictions for this particular stop. */
-export function transitousFallbackOffered(board: StopBoard | null, arrivalsError: string, now?: number): boolean {
-  if (!board) return !!arrivalsError;
-  if (board.realtime.state === 'ok' && now !== undefined) {
-    return !visibleRows(board.rows, now).some(row => {
-      const { gtt, realtimeState } = agedRow(row, now);
-      return gtt.realtime === 'fresh' || gtt.realtime === 'stop-live' || realtimeState === 'cancelled';
-    });
-  }
-  return board.realtime.state === 'unavailable' || board.realtime.state === 'unmatched' || (!!arrivalsError && board.realtime.state !== 'ok');
 }

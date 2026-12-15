@@ -3,11 +3,11 @@ import { disputedPin } from "../../services/branch-review";
 import { pointAsPlace } from "../../services/coordinate-query";
 import { validCoordinate } from "../../services/geo";
 import { enrichMapPlace } from "../../services/search";
-import { getNearbyStops } from "../../services/transit";
+import { roundedArea } from "../../services/mato-transit";
+import { transitCache } from "../../services/transit-cache";
 import { stopAsPlace } from "../../services/transit-search";
 import { matchJourneyStop } from "../../services/transit-stop-matching";
-import { catalogVersion, subscribeCatalog } from "../../transit-data/stop-catalog";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
 import { View } from "react-native";
 import { toCoordinate, toMapCoordinate } from "../map/coordinates";
 import MapCanvas from "../map/MapCanvas";
@@ -32,8 +32,6 @@ import { boardStop, detailKey, mapEndpoint, plannerInFront, rootTab, selectedPla
 import { useTaskState } from "./useTaskModel";
 import { useSheet } from "./sheet";
 import { useTheme } from "../../theme";
-
-const catalogHash = () => catalogVersion().packageHash;
 
 /** The one mounted map: task pins, planning or guidance route, and camera intent. */
 export function AppMap({ height, compass, covered, padding, originAbove, attributionLeft, attributionTop, guidanceViewport }: {
@@ -79,12 +77,8 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     : searchStops.pinned, [saved, transit.savedTravel, searchStops.pinned]);
   const origin = planner.task?.origin;
   const route = planner.routes.route;
-  const catalog = useSyncExternalStore(subscribeCatalog, catalogHash, catalogHash);
   const preview = !navigating && plannerInFront(tasks) && planner.mode === "transit" && route?.mode === "transit" ? route : null;
-  const boardings = useMemo(() => {
-    void catalog;
-    return preview ? boardingMarkers(preview, matchJourneyStop) : [];
-  }, [preview, catalog]);
+  const boardings = useMemo(() => preview ? boardingMarkers(preview, matchJourneyStop) : [], [preview]);
   const step = top.kind === "roadSteps" && top.index !== undefined ? planner.steps[top.index] : undefined;
   const markers = useMemo(() => {
     if (station) return [{ id: `rail:${station.key}`, coordinate: toMapCoordinate(station.coordinate), label: station.name, kind: "stop" } satisfies MapMarker];
@@ -99,7 +93,7 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     }
     if (origin?.ready) pins.unshift({
       id: "route:origin", coordinate: toMapCoordinate(origin.coordinate), kind: "origin", labelAbove: originAbove,
-      label: origin.place?.category === "Fermata GTT" ? `Da ${origin.label}` : "Partenza",
+      label: (origin.place?.category === "Fermata" || origin.place?.category === "Fermata GTT") ? `Da ${origin.label}` : "Partenza",
     });
     if (step?.coordinate) pins.push({ id: "route:step", kind: "place", coordinate: toMapCoordinate(step.coordinate) });
     pins.push(...boardings);
@@ -146,7 +140,10 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     else if (selectable) places.openPlace(pointAsPlace(coordinate, "Punto scelto sulla mappa"));
   }
   function selectPoi(place: Place, point: MapScreenPoint) {
-    const stop = stopLabel(place) ? matchingStop(place, getNearbyStops(place.coordinate, { radiusMeters: 16 })) : null;
+    // A stop label opens its board only when stops around it are already known; otherwise its
+    // place sheet lists the nearby departures.
+    const known = stopLabel(place) ? [...transit.nearbyStops, ...transitCache.area(roundedArea(place.coordinate))?.stops ?? []] : [];
+    const stop = known.length ? matchingStop(place, known.filter((item, index) => known.findIndex(other => other.id === item.id) === index)) : null;
     if (picking) {
       const endpoint = stop ? stopAsPlace(stop) : place;
       choosePoint(point, endpoint.coordinate, endpoint);
@@ -204,8 +201,7 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
           }
           const boarding = boardings.find(pin => pin.id === id);
           if (boarding) {
-            if (boarding.stop) transit.openJourneyStop(boarding.stop, boarding.line);
-            else sheet.revealItem("timeline", "boarding:" + boarding.legIndex);
+            transit.openJourneyStop(boarding.stop, boarding.line);
             return;
           }
           if (!selectable || selected?.id === id || board?.id === id) return;

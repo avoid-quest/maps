@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Place } from '../domain/types';
 import { deduplicatePlaces, searchLocalPlaces, searchPlaces } from './search';
-import { getNearbyStops } from './transit';
 import { parseRoadRoute, parseTransitRoute, roadRouteURL, romeDateTime } from './routing';
 import { decodePolyline, TURIN_CENTER } from './geo';
 import { fetchJSON, requestQueue, ServiceError } from './network';
@@ -11,7 +10,6 @@ test('Italian search finds real independent local shops and food', () => {
   assert.ok(searchLocalPlaces('hamburger', TURIN_CENTER).length > 0);
   assert.ok(searchLocalPlaces('supermercato', TURIN_CENTER).some(p => /lidl/i.test(p.name)));
   assert.ok(searchLocalPlaces('Hangar 107', TURIN_CENTER).some(p => /hangar/i.test(p.name)));
-  assert.ok(getNearbyStops(TURIN_CENTER).length > 0);
 });
 test('duplicate names nearby merge; independent businesses at same address survive', () => {
   const place: Place = { id: 'a', name: 'Amen Bar', coordinate: TURIN_CENTER, source: 'Overture', attributions: ['a'] };
