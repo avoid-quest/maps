@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
 import { Keyboard } from 'react-native';
+import { LEGACY_CLEANUP_DELAY_MS } from '../../services/legacy-timetable-files';
+import { removeLegacyTimetable } from '../../services/legacy-timetable';
 import { transitous } from '../../services/transitous-runtime';
 import { transitousConsent, type TransitousConsentSnapshot } from '../../services/transitous-consent';
 import { nearestRailPilotStations, type RailPilotStation } from '../../services/transitous-stations';
@@ -82,6 +84,10 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
   tasks: TaskModel; camera: Pick<MapCamera, 'viewCenter' | 'focus'>; location: Pick<DeviceLocation, 'cancel'>; appActive: boolean; navigation: NavigationModel;
 }): Transit {
   const navigationVisible = navigation.visible;
+  useEffect(() => {
+    const timer = setTimeout(() => void removeLegacyTimetable(), LEGACY_CLEANUP_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const showingNearby = tasks.state.root.kind === 'transit' && appActive;
   // The settled map centre: a pan refreshes the list once the map stops, never per frame.
   const area = useAreaStops(showingNearby ? camera.viewCenter : null);
