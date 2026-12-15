@@ -16,7 +16,7 @@ Android documents 16 KB page-size support and testing configurations. Inspect th
 
 ## Local state and network disclosure
 
-The selected architecture uses online map/search/route services and local favourites, optional recent places, caches and regional data. Download regional packages where supported to reduce per-query disclosure. Store favourites in app-private storage; optional history should be easy to erase. Use Android's file picker for exports instead of requesting broad storage access.
+The selected architecture uses online map/search/route services and local favourites, an on-device search history (on by default, erasable and switchable off), caches and regional data. Download regional packages where supported to reduce per-query disclosure. Store favourites in app-private storage; optional history should be easy to erase. Use Android's file picker for exports instead of requesting broad storage access.
 
 Direct HTTPS transit APIs expose request information to providers. A stop-specific request reveals that stop and the client's IP address to the operator; a remote itinerary request reveals its origin, destination and departure time. A city-wide realtime feed avoids sending the exact journey, at the cost of more data transfer. Providers still see download times and IP addresses. A relay changes which operator receives the client IP and adds hosting responsibilities; it does not eliminate network disclosure.
 

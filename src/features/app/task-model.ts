@@ -5,7 +5,7 @@ import type { RailPilotStation } from '../../services/transitous-stations';
 
 /**
  * Which screen the user is in, as a small stack: one root, the detail tasks opened
- * from it, and Privacy e fonti as an overlay on top. The model owns task choices only.
+ * from it, and settings as an overlay on top. The model owns task choices only.
  * Fetched payloads, GPS samples and per-keystroke search text stay in feature hooks.
  */
 export type RootTask =
@@ -49,7 +49,9 @@ export interface StationTask { kind: 'station'; station: RailPilotStation }
 /** Directions list and step inspection share the same planning session. */
 export interface RoadStepsTask { kind: 'roadSteps'; index?: number }
 export type DetailTask = RoadStepsTask | PlaceTask | StopTask | PlannerTask | JourneyStopTask | StationTask;
-export interface SettingsTask { kind: 'settings' }
+/** Settings show their groups; privacy, sources and diagnostics open as pages above them. */
+export type SettingsPage = 'privacy' | 'sources' | 'diagnostics';
+export interface SettingsTask { kind: 'settings'; page?: SettingsPage }
 export type Task = RootTask | DetailTask | SettingsTask;
 
 export interface TravelChoice { mode: TravelMode; transitTime: TransitTime }
@@ -66,6 +68,8 @@ export interface TaskState {
   /** Detail tasks in Back order. A journey board may open its own directions. */
   details: readonly DetailTask[];
   settings: boolean;
+  /** A page opened from settings; Back returns to the settings list. */
+  settingsPage?: SettingsPage;
   /** Independent plans keep the mode. Date and time belong to one planning session. */
   travel: TravelChoice;
   sessions: number;
@@ -121,6 +125,7 @@ export type TaskAction =
   | { type: 'openSteps' }
   | { type: 'showStep'; index: number }
   | { type: 'toggleSettings' }
+  | { type: 'openSettingsPage'; page: SettingsPage }
   /** Closes place, stop and planner tasks, keeping the root and settings. */
   | { type: 'closeDetails' }
   /** The sheet's back arrow: closes the top task, or returns an idle root to the map. */
@@ -129,6 +134,14 @@ export type TaskAction =
   | { type: 'back' };
 
 const settingsTask: SettingsTask = { kind: 'settings' };
+const settingsPages: Record<SettingsPage, SettingsTask> = {
+  privacy: { kind: 'settings', page: 'privacy' }, sources: { kind: 'settings', page: 'sources' }, diagnostics: { kind: 'settings', page: 'diagnostics' },
+};
+function withoutSettingsPage(state: TaskState): TaskState {
+  if (!state.settingsPage) return state;
+  const { settingsPage: _page, ...rest } = state;
+  return rest;
+}
 const browse: RootTask = { kind: 'browse' };
 function tabRoot(tab: RootTab): RootTask { return tab === 'browse' ? browse : { kind: tab }; }
 function last<T>(items: readonly T[]): T | undefined { return items[items.length - 1]; }
@@ -170,6 +183,7 @@ function sameCoordinate(a: Coordinate, b: Coordinate) {
   return a.latitude === b.latitude && a.longitude === b.longitude;
 }
 function closeTop(state: TaskState): TaskState {
+  if (state.settings && state.settingsPage) return withoutSettingsPage(state);
   if (state.settings) return { ...state, settings: false };
   // An open endpoint editor is the top step: closing it returns to the plan, for Back and the sheet arrow alike.
   const top = last(state.details);
@@ -251,7 +265,7 @@ function originAsPlace(origin: PlannerOrigin): Place {
 export function taskReducer(state: TaskState, action: TaskAction): TaskState {
   switch (action.type) {
     case 'openTab':
-      return { ...withoutSearchParents(details(state, [])), root: tabRoot(action.tab), settings: false };
+      return { ...withoutSettingsPage(withoutSearchParents(details(state, []))), root: tabRoot(action.tab), settings: false };
     case 'savedSection':
       return topTask(state).kind === 'saved' ? { ...state, root: { kind: 'saved', section: action.section } } : state;
     case 'focusSearch': {
@@ -385,7 +399,9 @@ export function taskReducer(state: TaskState, action: TaskAction): TaskState {
       return last(state.details)?.kind === 'planner' && !state.settings
         ? { ...state, details: [...state.details, { kind: 'journeyStop', stop: action.stop }] } : state;
     case 'toggleSettings':
-      return { ...state, settings: !state.settings };
+      return withoutSettingsPage({ ...state, settings: !state.settings });
+    case 'openSettingsPage':
+      return state.settings ? { ...state, settingsPage: action.page } : state;
     case 'closeDetails':
       return details(state, []);
     case 'closeTopTask':
@@ -399,7 +415,8 @@ export function taskReducer(state: TaskState, action: TaskAction): TaskState {
 }
 
 export function topTask(state: TaskState): Task {
-  return state.settings ? settingsTask : last(state.details) ?? state.root;
+  if (state.settings) return state.settingsPage ? settingsPages[state.settingsPage] : settingsTask;
+  return last(state.details) ?? state.root;
 }
 function plannerIndex(state: TaskState): number {
   for (let i = state.details.length - 1; i >= 0; i--) if (state.details[i]?.kind === 'planner') return i;
@@ -461,7 +478,7 @@ export function sheetVisible(state: TaskState): boolean {
 export function detailKey(state: TaskState): string {
   const top = topTask(state);
   switch (top.kind) {
-    case 'settings': return 'privacy';
+    case 'settings': return top.page ? `settings:${top.page}` : 'settings';
     case 'roadSteps': return top.index === undefined ? 'road:steps' : 'road:inspect';
     case 'journeyStop': return `journey-stop:${top.stop.id}`;
     // The endpoint editor is its own content: it opens raised for typing and returns to the plan.

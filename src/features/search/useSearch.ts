@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import { Keyboard, type TextInput } from 'react-native';
 import type { Coordinate, Place, SearchPolicy, SearchResult } from '../../domain/types';
+import { searchHistory } from '../../services/search-history';
 import type { TransitSearch } from '../../services/transit-search';
 import type { PinNames } from '../../services/pin-names';
 import { createFeatureContext } from '../app/feature-context';
@@ -51,6 +52,8 @@ export interface Search {
   changeQuery(value: string): void;
   chooseCategory(category: string): void;
   submit(): void;
+  /** Search again for a text from the history, as if typed and submitted. */
+  runQuery(text: string): void;
   retry(): void;
   /** Cancels pending network work when the app is backgrounded, preserving finished rows. */
   suspend(): void;
@@ -197,7 +200,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     location.cancel();
     dispatchFrame({ type: 'request' });
   }, [camera, location, sheet, dispatch]);
-  const submit = useCallback(() => {
+  const submitText = useCallback((text: string, fresh = false) => {
     if (!ownsField()) return;
     Keyboard.dismiss();
     sheet.collapse();
@@ -205,9 +208,12 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     location.cancel();
     setResumed(false);
     if (camera.areaChanged) camera.searchHere();
-    else if (error) retry();
+    else if (error && !fresh) retry();
     dispatchFrame({ type: 'request' });
+    // Stays on the device; a no-op when the history is off.
+    void searchHistory.record({ kind: 'query', text });
   }, [camera, location, sheet, error, retry, ownsField]);
+  const submit = useCallback(() => submitText(query), [submitText, query]);
   const clearQuery = useCallback(() => {
     if (!ownsField()) return;
     changeQuery('');
@@ -215,6 +221,10 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     if (field?.isFocused() && !Keyboard.isVisible()) field.blur();
     refocus();
   }, [changeQuery, refocus, ownsField]);
+  const runQuery = useCallback((text: string) => {
+    changeQuery(text);
+    submitText(text, true);
+  }, [changeQuery, submitText]);
   const clear = useCallback(() => { suspend(); setQuery(''); dispatchFrame({ type: 'cancel' }); }, [suspend]);
   const searchArea = useCallback(() => {
     if (areaQuery) setQuery(areaQuery);
@@ -231,7 +241,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     dispatchFrame({ type: 'showCurrent' });
   }, [ownsField, getState, location, camera, sheet]);
   const frame = useMemo(() => frameState.pending ? { key: `results:${frameState.pending.revision}`, settled: frameState.pending.settled } : null, [frameState.pending]);
-  return { inputRef, inputLaidOut, query, category, term, center, searchArea, showOnMap, hasSearch, result, transit, policy, searching, typing, onlinePaused, error, frame, focus, openLocalQuery, findHouseNumber, changeQuery, chooseCategory, submit, retry, suspend, clearQuery, clear };
+  return { inputRef, inputLaidOut, query, category, term, center, searchArea, showOnMap, hasSearch, result, transit, policy, searching, typing, onlinePaused, error, frame, focus, openLocalQuery, findHouseNumber, changeQuery, chooseCategory, submit, runQuery, retry, suspend, clearQuery, clear };
 }
 
 export const [SearchProvider, useSearchContext] = createFeatureContext<Search>('Search');

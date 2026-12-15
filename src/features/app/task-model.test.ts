@@ -212,7 +212,14 @@ test('settings overlay the current task and Back closes it before anything benea
   let state = run({ type: 'openPlace', place: cafe }, { type: 'beginRoute', viewport, locating: false }, { type: 'toggleSettings' });
   assert.equal(topTask(state).kind, 'settings');
   assert.equal(plannerInFront(state), false);
-  assert.equal(detailKey(state), 'privacy');
+  assert.equal(detailKey(state), 'settings');
+  const page = taskReducer(state, { type: 'openSettingsPage', page: 'sources' });
+  assert.deepEqual(topTask(page), { kind: 'settings', page: 'sources' });
+  assert.equal(detailKey(page), 'settings:sources');
+  assert.deepEqual(sheetHeaderNavigation(page), { back: true, close: true });
+  assert.deepEqual(taskReducer(page, { type: 'back' }), state, 'Back from a page returns to the settings list');
+  assert.deepEqual(taskReducer(page, { type: 'toggleSettings' }), taskReducer(state, { type: 'toggleSettings' }));
+  assert.equal(taskReducer(initialTaskState, { type: 'openSettingsPage', page: 'privacy' }), initialTaskState, 'A page needs open settings');
   state = taskReducer(state, { type: 'back' });
   assert.deepEqual(kinds(state), ['browse', 'place', 'planner'], 'Picking resumes under closed settings');
   assert.equal(plannerTask(state)!.originStep, 'picking');

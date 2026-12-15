@@ -12,10 +12,10 @@ import { PlannerSheet } from "../planner/PlannerSheet";
 import { RoadSteps } from "../planner/RoadSteps";
 import { RouteActions } from "../planner/RouteActions";
 import { categoryTitle } from "../search/categories";
-import { CategoryShortcuts } from "../search/CategoryShortcuts";
+import { SearchHome } from "../search/SearchHome";
 import { SearchResults } from "../search/SearchResults";
 import { useSearchContext, type Search } from "../search/useSearch";
-import { SettingsSheet } from "../settings/SettingsSheet";
+import { SETTINGS_TITLES, SettingsSheet } from "../settings/SettingsSheet";
 import { NearbyStops } from "../transit/NearbyStops";
 import { RailStationSheet } from "../transit/RailStationSheet";
 import { StopSheet } from "../transit/StopSheet";
@@ -28,7 +28,7 @@ import { useTaskState } from "./useTaskModel";
 
 function taskTitle(task: Task, search: Search): string {
   switch (task.kind) {
-    case "settings": return "Privacy e fonti";
+    case "settings": return task.page ? SETTINGS_TITLES[task.page] : "Impostazioni";
     case "roadSteps": return task.index === undefined ? "Passaggi" : "Manovra";
     case "journeyStop": case "stop": return stopTitle(task.stop);
     case "station": return task.station.name;
@@ -43,11 +43,11 @@ function taskTitle(task: Task, search: Search): string {
 /** Lists own a virtualized scroller; other tasks scroll as one document. */
 function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }: { headerBookmark: boolean; task: Task; search: Search; now: number; fullName: boolean; bodyHeight: number }) {
   switch (task.kind) {
-    case "search": return search.hasSearch ? <SearchResults /> : <SheetScrollView><CategoryShortcuts /></SheetScrollView>;
+    case "search": return search.hasSearch ? <SearchResults /> : <SheetScrollView><SearchHome /></SheetScrollView>;
     case "transit": return <NearbyStops />;
     case "roadSteps": return <RoadSteps index={task.index} />;
     case "saved": return <SavedSheet section={task.section} />;
-    case "settings": return <SheetScrollView><SettingsSheet /></SheetScrollView>;
+    case "settings": return <SheetScrollView><SettingsSheet page={task.page} /></SheetScrollView>;
     case "planner": {
       const planner = <PlannerSheet headerBookmark={headerBookmark} task={task} now={now} bodyHeight={bodyHeight} />;
       return task.editing ? planner : <SheetScrollView>{planner}</SheetScrollView>;

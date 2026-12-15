@@ -8,7 +8,7 @@ import { disputedPin } from './branch-review';
 import { distanceMeters } from './geo';
 import { osmAddressMatches } from './osm-addresses';
 import { placeCatalog } from './place-catalog';
-import { createRecentPlaces } from './recent-places';
+import { createSearchHistory } from './search-history';
 import { reviewSavedContacts } from './saved-contacts';
 import { disputedEndpoint } from './saved-journey-check';
 import { savedPlace } from './saved-place';
@@ -22,9 +22,8 @@ const address = 'Corso Savona 69 Moncalieri';
 test('a different town cannot contribute a false nearby result, contact, recent or legacy destination', async () => {
   const rows = placeCatalog.entries.filter(place => townConflict(place));
   assert.equal(rows.length, 52);
-  const recent = createRecentPlaces();
-  await recent.initialize({ getItem: async () => null, setItem: async () => {}, removeItem: async () => {} });
-  await recent.setEnabled(true);
+  const history = createSearchHistory();
+  await history.initialize({ getItem: async () => null, setItem: async () => {}, removeItem: async () => {} });
   for (const row of rows) {
     const saved = savedPlace(placeCatalog.materialize(row.id))!;
     assert.ok(disputedPin(saved), saved.name);
@@ -33,8 +32,9 @@ test('a different town cannot contribute a false nearby result, contact, recent 
     const original = disputedEndpoint(saved.name, saved.coordinate);
     assert.equal(original?.id, saved.id);
     assert.ok(reviewSavedContacts(original!, true).unavailable);
-    await recent.remember(saved);
-    assert.deepEqual(recent.getSnapshot().places, []);
+    await history.record({ kind: 'place', place: saved });
+    await history.record({ kind: 'route', place: saved });
+    assert.deepEqual(history.getSnapshot().entries, []);
     const mapped = { name: saved.name, coordinate: saved.coordinate, id: 'map:1', attributions: [], source: 'Map' };
     assert.notEqual(enrichMapPlace(mapped).id, saved.id);
     for (const query of [saved.name, saved.address!]) {

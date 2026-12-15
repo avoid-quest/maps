@@ -5,7 +5,7 @@ import type { MapCamera } from '../map/useMapCamera';
 import type { Search } from '../search/useSearch';
 import { createFeatureContext } from './feature-context';
 import type { SheetState } from './sheet';
-import { hasTaskAboveRoot, searchParent, topTask, type RootTab, type SavedSection } from './task-model';
+import { hasTaskAboveRoot, searchParent, topTask, type RootTab, type SavedSection, type SettingsPage } from './task-model';
 import type { TaskModel } from './useTaskModel';
 
 export interface ShellActions {
@@ -17,6 +17,7 @@ export interface ShellActions {
   /** The sheet's back arrow. */
   closeTopTask(): void;
   toggleSettings(): void;
+  openSettingsPage(page: SettingsPage): void;
 }
 
 export function useShellController({ tasks, camera, location, sheet, search }: {
@@ -53,7 +54,8 @@ export function useShellController({ tasks, camera, location, sheet, search }: {
     dispatch({ type: 'toggleSettings' });
   }, [dispatch]);
   const showSaved = useCallback((section: SavedSection) => dispatch({ type: 'savedSection', section }), [dispatch]);
-  return { openTab, showSaved, closeTask, closeTopTask, toggleSettings };
+  const openSettingsPage = useCallback((page: SettingsPage) => dispatch({ type: 'openSettingsPage', page }), [dispatch]);
+  return { openTab, showSaved, closeTask, closeTopTask, toggleSettings, openSettingsPage };
 }
 
 export const [ShellActionsProvider, useShellActions] = createFeatureContext<ShellActions>('ShellActions');

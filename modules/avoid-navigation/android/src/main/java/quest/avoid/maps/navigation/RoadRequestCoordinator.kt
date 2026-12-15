@@ -48,8 +48,11 @@ internal class RoadRequestCoordinator(context: Context) {
   private val preferences = context.getSharedPreferences("navigation-provider-budget", Context.MODE_PRIVATE)
   private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
   private val jobs = ConcurrentHashMap<String, Job>()
+  // A pooled keep-alive socket the server has already closed fails before the request reaches it.
+  // Let OkHttp reconnect once in that case: without it, a mode change after a short idle reported
+  // "no connection" although the network was fine. A failure after the request was sent still fails.
   private val client = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true).build()
   private val gate = RoadRequestGate(
     now = { SystemClock.elapsedRealtime() }, wait = { delay(it) },
     initialSpacingMs = (preferences.getLong("last-start-wall", 0L) + 1_100L - System.currentTimeMillis()).coerceIn(0, 1_100),

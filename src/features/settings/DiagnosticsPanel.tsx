@@ -2,7 +2,7 @@ import React, { useState, useSyncExternalStore } from 'react';
 import { ScrollView, View } from 'react-native';
 import { Text } from '../../ui/Text';
 import { copyText } from '../../platform/clipboard';
-import { Button, Notice, useHairlines } from '../../ui';
+import { Button, Notice } from '../../ui';
 import { PreferenceSwitch } from './PreferenceSwitch';
 import { copyDiagnosticReport, diagnostics, MAX_DIAGNOSTIC_EVENTS } from '../../services/diagnostics';
 import { diagnosticReport } from '../../services/diagnostics-runtime';
@@ -11,7 +11,6 @@ export function DiagnosticsPanel() {
   const snapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot, diagnostics.getSnapshot);
   const [report, setReport] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
-  const hairlines = useHairlines();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -41,8 +40,7 @@ export function DiagnosticsPanel() {
     setBusy(false);
   }
 
-  return <View style={[hairlines.top, hairlines.bottom]} className="gap-3 py-5">
-    <Text className="text-base font-semibold text-primary">Diagnostica locale</Text>
+  return <View className="gap-3 px-4 py-2">
     <Text className="text-sm leading-6 text-secondary">
       Stati tecnici, tempi delle richieste e versione dell’app restano su questo dispositivo.
       Nessuna posizione, ricerca, nome di luogo o testo degli errori. Nessun invio automatico.

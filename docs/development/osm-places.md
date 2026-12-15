@@ -12,7 +12,7 @@ The application source retains its own licence. The [Overture and transit databa
 
 The derived [venue](../../src/data/osm-pois.index.json), [street](../../src/data/osm-streets.index.json) and [civic check](../../src/data/osm-civic-checks.index.json) lookup tables also carry the ODbL licence. The [index build and byte comparisons](data.md#local-search-indexes) follow extraction. Each table refers only to the OSM database at the same revision.
 
-In a published Android build, open **Privacy e fonti → Fonti e licenze → Dati OpenStreetMap** for this guide at the build's source revision. Keep that revision publicly accessible for each distributed build. Development builds without a recorded revision link to the guide on `main`, whose data can differ from local changes.
+In a published Android build, open **Impostazioni → Fonti e licenze → Dati OpenStreetMap** for this guide at the build's source revision. Keep that revision publicly accessible for each distributed build. Development builds without a recorded revision link to the guide on `main`, whose data can differ from local changes.
 
 ## Source and coverage
 

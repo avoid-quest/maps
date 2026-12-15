@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { ActivityIndicator, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import type { Place } from '../../domain/types';
-import { recentPlaces } from '../../services/recent-places';
 import { useThemeColors } from '../../theme';
 import { Icon, IconButton, ListRow, useHairlines } from '../../ui';
 import { Text, useInputSpacing } from '../../ui/Text';
@@ -87,7 +86,7 @@ export function EndpointEditor({ endpoint, task }: { endpoint: PlannerEndpoint; 
               searching={lookup.searching} submit={submit} retry={lookup.retry} /> : null}
           {lookup.warning ? <Text accessibilityLiveRegion="polite" className="px-4 pb-2 text-sm text-caution">{lookup.warning}</Text> : null}
           {lookup.places.map(place => <PlaceRow compact key={place.id} place={place} saved={isSaved(place.id)} reference={reference}
-            onPress={() => { if (choose(place)) void recentPlaces.remember(place); }} />)}
+            onPress={() => { choose(place); }} />)}
           {!lookup.places.length && !lookup.searching && !lookup.onlinePaused && !lookup.error && !lookup.warning ? (
             <View className="flex-row items-center gap-3 px-4 py-4">
               <Icon name="search-outline" size={20} color={colors.textSecondary} />

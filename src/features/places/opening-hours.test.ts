@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openingHours } from './opening-hours';
+import { openingHours, openStatus } from './opening-hours';
 
 test('absent hours convey no schedule or current status', () => {
   for (const value of [undefined, null, '', ' \t ']) assert.equal(openingHours(value), null);
@@ -43,4 +43,24 @@ test('malformed clocks, selectors and overlapping intervals are never silently r
     'Mo 24:00-07:00', 'Mo 02:20-24:01', '00:00-00:00', 'Sa 12:60-17:00', 'Fr 20:00-20:00', 'constructor off',
     'Mo-Sa 08:00-15:00,14:30-17:00', 'Mo 21:00-02:00,01:30-04:00', 'Mo-Fr 10:00-13:00,',
   ]) assert.deepEqual(openingHours(text), { lines: [text], raw: true }, text);
+});
+
+test('the current status comes only from a simple schedule, in Turin time, never on a holiday', () => {
+  // Tuesday 15 December 2026, 10:30 and 13:30 in Rome (UTC+1).
+  const morning = new Date('2026-12-15T09:30:00Z'), lunch = new Date('2026-12-15T12:30:00Z');
+  const shop = 'Mo-Fr 09:00-12:30,15:30-19:30; Sa 09:00-12:30';
+  assert.equal(openStatus(shop, morning), 'Aperto · chiude alle 12:30');
+  assert.equal(openStatus(shop, lunch), 'Chiuso · apre alle 15:30');
+  assert.equal(openStatus('Tu off; We-Mo 10:00-18:00', morning), 'Chiuso oggi');
+  assert.equal(openStatus('Mo-Su 07:00-09:00', morning), 'Chiuso ora');
+  assert.equal(openStatus('Mo-Su 18:00-02:00', new Date('2026-12-16T00:30:00Z')), 'Aperto · chiude alle 02:00', 'after midnight');
+  assert.equal(openStatus('24/7', morning), 'Aperto 24 ore su 24');
+  for (const value of [undefined, '', 'Mo-Fr 09:00-18:00; PH off', 'Mo-Fr 09:00-18:00 "su appuntamento"']) {
+    assert.equal(openStatus(value, morning), null, String(value));
+  }
+  // Christmas, Easter Monday 2027 (29 March) and San Giovanni in Turin.
+  for (const day of ['2026-12-25T10:00:00Z', '2027-03-29T10:00:00Z', '2027-06-24T10:00:00Z']) {
+    assert.equal(openStatus('Mo-Su 08:00-20:00', new Date(day)), null, day);
+  }
+  assert.equal(openStatus('Mo-Su 08:00-20:00', new Date('2027-03-30T10:00:00Z')), 'Aperto · chiude alle 20:00');
 });

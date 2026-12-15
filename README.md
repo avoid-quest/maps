@@ -11,7 +11,7 @@ The interface is Italian. Local discovery uses a limited bundled place dataset; 
 - Place details, available contact links, provenance, and locally saved favourites.
 - Walking, cycling and driving route previews with directions through FOSSGIS; experimental MATO transit journeys when choosing Mezzi.
 - Nearby GTT stops with offline scheduled departures from a bundled timetable, refined by direct GTT realtime predictions, plus service alerts with freshness and missing-data states. An opt-in setting adds GTT's per-stop live passages (GTT then learns which stop is viewed).
-- Local favourites, persisted **Solo ricerca locale** search policy and bundled regional lookup data. Network outages retain local discovery and show honest unavailable states for online functions.
+- Local favourites, an on-device search history, a persisted **Ricerca online** switch and bundled regional lookup data. Network outages retain local discovery and show honest unavailable states for online functions.
 
 Development version 0.1.8 adds **Avvia navigazione** for walking, cycling, driving and the selected transit journey, with native road progress, platform GPS, offline Italian speech when installed, and manual transit boarding/alighting/transfer confirmations. The integrated Android engine, GPS, speech and screen-off service still require runtime acceptance; see [the implementation and checks](docs/development/navigation.md). Route previews remain planning until explicitly started.
 
@@ -35,7 +35,7 @@ Prepare changes through feature branches and PRs following the [review workflow]
 
 ## Data refresh and privacy
 
-Public providers receive the requests sent to them and the user's IP address. Online map requests can reveal the area in view. With online search enabled, Photon receives typed names and addresses with a map-centre bias rounded to two decimal degrees, or a public neighbourhood point for a retry. Route providers receive precise route coordinates. Favourites remain on the device. Provider attribution and data terms are available in **Privacy e fonti** and the [bundled licences and notices](src/data/licenses.json).
+Public providers receive the requests sent to them and the user's IP address. Online map requests can reveal the area in view. With online search enabled, Photon receives typed names and addresses with a map-centre bias rounded to two decimal degrees, or a public neighbourhood point for a retry. Route providers receive precise route coordinates. Favourites and the search history remain on the device; the history is on by default and can be turned off or cleared in **Impostazioni**. Provider attribution and data terms are available in **Impostazioni › Fonti e licenze** and the [bundled licences and notices](src/data/licenses.json).
 
 The APK includes GTT schedules for offline stop boards. Scheduled service varies by line and date. To match live updates after GTT changes trip identifiers, the app can read trip lists, calendars and feed metadata directly from GTT's static export with small ranged requests. The citywide live feeds and these requests omit the selected stop and device position. The optional GTT per-stop service receives the selected stop code. Transitous receives the selected station or stop identifier after disclosure and an explicit action.
 

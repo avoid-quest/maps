@@ -44,7 +44,7 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
         return;
       } catch { /* The native view can become unavailable between the tap and the command. */ }
     }
-    Alert.alert('Fonti della mappa', 'OpenFreeMap · © OpenMapTiles · Dati © OpenStreetMap contributors (ODbL).\n\nLicenze in Privacy e fonti.', [{ text: 'Chiudi' }], { cancelable: true });
+    Alert.alert('Fonti della mappa', 'OpenFreeMap · © OpenMapTiles · Dati © OpenStreetMap contributors (ODbL).\n\nLicenze in Impostazioni › Fonti e licenze.', [{ text: 'Chiudi' }], { cancelable: true });
   }
   /** Counts commanded camera moves, so an asynchronous re-centre never overrides a newer move. */
   const commands = useRef(0);

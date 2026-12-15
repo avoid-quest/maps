@@ -2,11 +2,12 @@ import { View } from "react-native";
 import type { Place } from "../../domain/types";
 import { disputedPin } from "../../services/branch-review";
 import { useThemeColors } from "../../theme";
-import { Icon, ListRow, type IconName } from "../../ui";
+import { Icon, IconButton, ListRow, useHairlines, type IconName } from "../../ui";
 import { distanceFrom, type DistanceReference } from "../map/distance-reference";
 import { placeCategoryLabel } from "./category-label";
 import { coordinateText } from "./place-sharing";
 import { facilityDirection, facilityFee } from "./amenities";
+import { openStatus } from "./opening-hours";
 import { usePlacesContext } from "./usePlaces";
 
 export function placeIcon(place: Place): IconName {
@@ -31,41 +32,54 @@ export function placeIcon(place: Place): IconName {
 }
 
 /** A place in a list, with its distance from the device or, labelled, from the map centre. */
-export function PlaceRow({ place, saved, reference, onPress, compact = false, actionLabel, hideBookmark = false }: {
+export function PlaceRow({ place, saved, reference, onPress, compact = false, actionLabel, hideBookmark = false, onDirections }: {
   place: Place; saved: boolean; reference: DistanceReference; onPress: () => void;
   /** The containing list already says every row is saved. */
   hideBookmark?: boolean;
   actionLabel?: string;
-  /** Show the address beneath the name while typing, retaining all fields in the spoken label. */
+  /** Show the category and address beneath the name, retaining all fields in the spoken label. */
   compact?: boolean;
+  /** A directions action beside the row, offered only for a place with a reliable position. */
+  onDirections?: () => void;
 }) {
   const colors = useThemeColors();
+  const hairlines = useHairlines();
   const { pinNames } = usePlacesContext();
   const title = pinNames?.get(place.id) ?? place.name;
   const pin = place.id.startsWith("point:");
   const category = pin ? "Segnaposto" : placeCategoryLabel(place.category);
   const address = pin ? coordinateText(place) : place.address;
-  const label = compact && !pin && address && (!place.kind || place.kind === "place") && !/\d/.test(address)
-    ? `${category} · ${address}` : address;
+  const label = compact && !pin && address && address !== title ? `${category} · ${address}` : address;
+  const hours = !place.kind || place.kind === "place" ? openStatus(place.openingHours) : null;
   const conflict = saved && disputedPin(place);
   const distance = conflict ? null : distanceFrom(reference, place.coordinate);
   const direction = distance && facilityDirection(place, reference, distance.meters);
   const fee = facilityFee(place);
   const facility = place.amenity?.unnamed || fee
     ? [place.amenity?.unnamed ? direction : category, fee, compact && address].filter(Boolean).join(" · ") : null;
-  return (
+  const directions = onDirections && !disputedPin(place);
+  const row = (
     <ListRow
       title={title}
       titleLines={0}
       subtitle={conflict ? "Posizione incerta · verifica l’indirizzo" : actionLabel || facility || (compact ? label || category : category)}
+      subtitleLines={compact ? 1 : 2}
       meta={distance?.value}
       metaNote={distance?.note ?? undefined}
-      detail={compact && !conflict ? undefined : address ?? undefined}
-      kind={compact ? "none" : "navigate"}
+      detail={compact && !conflict ? hours ?? undefined : address ?? undefined}
+      kind={compact || directions ? "none" : "navigate"}
       icon={placeIcon(place)}
+      divider={!directions}
       trailing={saved && !hideBookmark ? <View accessibilityLabel="Salvato"><Icon name="bookmark" size={16} color={colors.textPrimary} /></View> : undefined}
-      accessibilityLabel={[title, actionLabel, title !== category && category, fee, direction, distance?.spoken ?? "Posizione incerta, verifica l’indirizzo", address, saved ? "salvato" : ""].filter(Boolean).join(", ")}
+      accessibilityLabel={[title, actionLabel, title !== category && category, fee, direction, distance?.spoken ?? "Posizione incerta, verifica l’indirizzo", address, compact && hours, saved ? "salvato" : ""].filter(Boolean).join(", ")}
       onPress={onPress}
     />
+  );
+  if (!directions) return row;
+  return (
+    <View style={hairlines.bottom} className="flex-row items-center pr-1">
+      <View className="min-w-0 flex-1">{row}</View>
+      <IconButton icon="navigate-outline" label={`Indicazioni per ${title}`} onPress={onDirections} />
+    </View>
   );
 }

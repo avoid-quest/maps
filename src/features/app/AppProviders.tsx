@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, type ReactNode } from 'react';
-import { recentPlaces } from '../../services/recent-places';
+import { searchHistory } from '../../services/search-history';
 import { savedTravel } from '../../services/saved-travel';
 import { searchPreferences } from '../../services/search-preferences';
 import { transitousConsent } from '../../services/transitous-consent';
@@ -10,6 +10,7 @@ import { MapProvider, useMapModel } from '../map/useMapModel';
 import { NavigationProvider, useNavigation } from '../navigation/useNavigation';
 import { PlacesProvider, usePlaces } from '../places/usePlaces';
 import { PlannerProvider, usePlanner } from '../planner/usePlanner';
+import { useHistoryRecorder } from '../search/useHistoryRecorder';
 import { SearchProvider, useSearch } from '../search/useSearch';
 import { TransitProvider, useTransit } from '../transit/useTransit';
 import { FeedbackProvider, useAppFeedback } from './feedback';
@@ -45,10 +46,11 @@ export function AppProviders({ children }: { children: ReactNode }) {
   const stage = useTaskRecovery({ tasks, camera, sheet, search, planner, transit, navigating: navigation.visible });
   suspendActiveWork.current = () => { stage.current(); search.suspend(); planner.suspend(); transit.suspend(); };
   useAndroidBack({ tasks, navigation, sheet, search, location });
+  useHistoryRecorder(tasks);
   useGeoLinks({ appActive, tasks, navigation, search, places });
   useEffect(() => {
     void searchPreferences.initialize(AsyncStorage);
-    void recentPlaces.initialize(AsyncStorage);
+    void searchHistory.initialize(AsyncStorage);
     void savedTravel.initialize(AsyncStorage);
     void transitousConsent.initialize(AsyncStorage);
   }, []);

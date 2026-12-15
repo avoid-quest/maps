@@ -181,7 +181,7 @@ export function AppShell() {
           {searchBar ? <View className="absolute left-0 right-0 top-0 px-3 py-2">
             <View className="flex-row items-center gap-2">
               <SearchField begin={keyboard.begin} end={keyboard.end} />
-              <IconButton floating icon="options-outline" label="Privacy e fonti" active={tasks.settings} onPress={shell.toggleSettings} />
+              <IconButton floating icon="settings-outline" label="Impostazioni" active={tasks.settings} onPress={shell.toggleSettings} />
             </View>
           </View> : null}
           {mapPick ? (

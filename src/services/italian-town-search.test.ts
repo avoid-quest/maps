@@ -4,7 +4,7 @@ import { placeResultFrame, selectionZoom } from '../features/map/map-presentatio
 import { positionNote, sourceLines } from '../features/places/place-detail-model';
 import { canFrameLocalResult } from '../features/search/search-frame';
 import { distanceMeters } from './geo';
-import { createRecentPlaces } from './recent-places';
+import { createSearchHistory } from './search-history';
 import { savedPlace } from './saved-place';
 import { preparePlaceSearch, searchLocalPlaces, searchPlaces } from './search';
 
@@ -39,11 +39,11 @@ test('a complete town leads with a bounded, attributed point before any name loo
   assert.equal(selectionZoom(places[0]!, 18), 11.5);
   assert.equal(placeResultFrame(places, center).maxZoom, 11.5);
   assert.ok(places.slice(1).some(place => place.name === 'Milano' && place.category === 'alcohol'), 'keep the actual shop');
-  const recent = createRecentPlaces();
-  await recent.initialize({ getItem: async () => null, setItem: async () => {}, removeItem: async () => {} });
-  await recent.setEnabled(true);
-  await recent.remember(places[0]!);
-  assert.equal(recent.getSnapshot().places[0]?.id, places[0]!.id);
+  const history = createSearchHistory();
+  await history.initialize({ getItem: async () => null, setItem: async () => {}, removeItem: async () => {} });
+  await history.record({ kind: 'place', place: places[0]! });
+  const [recent] = history.getSnapshot().entries;
+  assert.equal(recent?.kind === 'place' && recent.place.id, places[0]!.id);
 });
 
 test('cities, streets, neighbourhoods, landmarks and literal names remain distinct', () => {
