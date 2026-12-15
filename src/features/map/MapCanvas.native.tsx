@@ -85,7 +85,7 @@ export default function MapCanvas({ center, zoom = 14.5, cameraRevision, routeFi
     rotation: frame.puck.heading === null ? 0 : frame.puck.heading - frame.bearing, tilt: Math.round(frame.pitch * 0.55),
   } : null;
   return <View style={[styles.container, { backgroundColor: theme.map.background }]} onLayout={event => { size.current = event.nativeEvent.layout; }}>
-    <Map ref={map} style={styles.container} mapStyle={theme.mapStyleJson} logo={false} attribution attributionPosition={{ top: attributionTop, left: attributionLeft }}
+    <Map ref={map} androidView="texture" style={styles.container} mapStyle={theme.mapStyleJson} logo={false} attribution attributionPosition={{ top: attributionTop, left: attributionLeft }}
       onPress={event => onMapPress?.(event.nativeEvent.lngLat)}
       // A user gesture outranks a pending padding re-centre (see `commands`).
       onRegionWillChange={event => { if (event.nativeEvent.userInteraction) { commands.current += 1; if (!guiding) orientation.current.userMoved(); gesture(); } }}
