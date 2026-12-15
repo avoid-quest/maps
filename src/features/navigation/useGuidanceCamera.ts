@@ -75,7 +75,7 @@ export function useGuidanceCamera({ snapshot, camera, viewport, active, transitP
       progress: liveRoad ? snapshot.routeProgress : undefined, alignment: liveRoad ? snapshot.alignment : undefined,
       snapped: liveRoad ? snapshot.snappedLocation : undefined, upcoming,
       following: liveRoad ? snapshot.followingManeuver : undefined,
-      distanceToManeuverMeters: liveRoad ? snapshot.distanceToManeuverMeters : undefined, viewport,
+      distanceToManeuverMeters: liveRoad ? snapshot.distanceToManeuverMeters : undefined, viewport, northUp: camera.guidanceNorthUp,
     });
     if (camera.guidanceRecenter !== state.recenter) { state.recenter = camera.guidanceRecenter; frame = state.camera.recenter() ?? frame; }
   }

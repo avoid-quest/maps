@@ -22,6 +22,7 @@ import { useNavigationContext } from "../navigation/useNavigation";
 import { sessionPlan } from "../navigation/transit-follow";
 import { boardingMarkers, transitMapGeometry, transitTarget } from "../navigation/transit-map";
 import { useGuidanceCamera } from "../navigation/useGuidanceCamera";
+import { useGuidanceTrace } from "../navigation/guidance-trace";
 import type { GuidanceViewport } from "../navigation/guidance-camera";
 import { usePlacesContext } from "../places/usePlaces";
 import { usePlannerContext } from "../planner/usePlanner";
@@ -152,6 +153,7 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
   }
   // Road guidance: the app-controlled first-person camera; the map never follows on its own.
   const guidance = useGuidanceCamera({ snapshot: navigation.snapshot, camera, viewport: guidanceViewport, active: navigating, transitPlan: navigation.transitPlan });
+  useGuidanceTrace(navigation.snapshot, guidance);
   return (
     <View testID="map-viewport" collapsable={false} accessibilityElementsHidden={covered}
       importantForAccessibility={covered ? "no-hide-descendants" : "auto"}

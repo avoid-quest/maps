@@ -122,6 +122,7 @@ export function AppShell() {
   const onGuidanceChrome = (top: number, bottom: number, right = 0) => setGuidanceChrome(current =>
     Math.abs(current.top - top) < 1 && Math.abs(current.bottom - bottom) < 1 && Math.abs(current.right - right) < 1 ? current : { top, bottom, right });
   const [compass] = useState(createMapCompass);
+  const roadGuidance = navigation.visible && !(navigation.snapshot.mode === "transit" || (navigation.busy === "start" && navigation.startKind === "transit"));
   const controlsTop = searchBar ? 76 : 12;
   const freeHeight = availableHeight - (panelVisible && !wide ? currentSheetHeight + 8 : 0) - controlsTop;
   const mapControls = !keyboard.visible && freeHeight >= 64;
@@ -138,7 +139,8 @@ export function AppShell() {
           covered={!navigation.visible && !wide && freeHeight < 48}
           padding={mapPadding}
           originAbove={originAbove}
-          attributionLeft={wide && panelVisible && !navigation.visible ? SIDE_SHEET_WIDTH - 4 : 8}
+          // Road guidance keeps the map's left edge for the tab joined to the banner: credits go top right.
+          attributionLeft={roadGuidance ? guidanceViewport.right - 56 : wide && panelVisible && !navigation.visible ? SIDE_SHEET_WIDTH - 4 : 8}
           attributionTop={navigation.visible ? guidanceViewport.top + 8 : controlsTop}
           guidanceViewport={guidanceViewport}
         />
@@ -151,6 +153,7 @@ export function AppShell() {
         ) : navigation.visible ? (
           <NavigationPanel {...navigation} destination={destinationName(navigation.snapshot, planner.task?.destination)}
             following={camera.following} intent={camera.guidanceIntent} onRecenter={camera.recenterGuidance}
+            northUp={camera.guidanceNorthUp} onToggleNorthUp={camera.toggleGuidanceNorthUp}
             onOverview={camera.overviewGuidance} onChromeLayout={onGuidanceChrome}
             onStop={() => { void navigation.stop(); }} onRetry={() => { void navigation.retry(); }} onMute={() => { void navigation.toggleMuted(); }}
             />

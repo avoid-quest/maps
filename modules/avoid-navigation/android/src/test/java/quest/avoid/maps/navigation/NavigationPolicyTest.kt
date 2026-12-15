@@ -25,11 +25,13 @@ class NavigationPolicyTest {
     val progress = RoadProgressPolicy()
     val results = listOf(9.0 to 62.0, 45.0 to 75.0, 6.0 to 80.0, 45.0 to 82.0, 7.0 to 84.0)
       .map { (accuracy, offset) -> progress.update(car, accuracy, offset, complete = false) }
-    assertTrue(results.all { it.offRoute })
+    // The second tight fix outside the corridor confirms the detour; coarse fixes neither count nor clear.
+    assertEquals(listOf(false, false, true, true, true), results.map { it.offRoute })
     assertEquals(listOf(false, false, false, false, true), results.map { it.rerouteDue })
     assertTrue(progress.update(car, 40.0, 0.0, false).offRoute)
     assertFalse(progress.update(car, 5.0, 0.0, false).offRoute)
     assertFalse(progress.update(walk, 5.0, 49.0, false).offRoute)
+    assertFalse(progress.update(car, 5.0, 49.0, false).offRoute)
     assertTrue(progress.update(car, 5.0, 49.0, false).offRoute)
   }
 
@@ -38,8 +40,10 @@ class NavigationPolicyTest {
     assertFalse(progress.update(car, 5.0, 15.0, complete = false).arrived)
     assertFalse(progress.update(car, 5.0, 2.0, complete = true).arrived)
     assertFalse(progress.update(car, 5.0, 30.0, true).arrived)
-    assertTrue(progress.update(car, 5.0, 50.0, true).offRoute)
-    assertFalse(progress.update(car, 5.0, 65.0, true).rerouteDue)
+    assertFalse(progress.update(car, 5.0, 50.0, true).offRoute)
+    val confirmed = progress.update(car, 5.0, 65.0, true)
+    assertTrue(confirmed.offRoute)
+    assertFalse(confirmed.rerouteDue)
     assertTrue(progress.update(car, 5.0, 80.0, true).rerouteDue)
     // An uncertain position near the finish cannot clear an established deviation.
     assertFalse(progress.update(car, 45.0, 1.0, true).arrived)
@@ -58,6 +62,10 @@ class NavigationPolicyTest {
       fun approach(offset: Double, meters: Double = 0.0) = progress.update(policy, 5.0, offset, false, meters)
       assertFalse(approach(8.0).projectionUncertain)
       assertFalse(approach(20.0).projectionUncertain)
+      // One stray position does not blank the turn; the second in a row does.
+      assertFalse(approach(22.0).projectionUncertain)
+      assertFalse(approach(10.0).projectionUncertain)
+      assertFalse(approach(22.0).projectionUncertain)
       assertTrue(approach(22.0).projectionUncertain)
       assertTrue(approach(19.0).projectionUncertain)
       val held = approach(42.0)
@@ -77,9 +85,9 @@ class NavigationPolicyTest {
   @Test fun aCoarseFixCannotAuthorizeAManeuverFromAnUnsupportedSnapOrFireAReroute() {
     for (policy in listOf(car, bike, walk)) {
       val progress = RoadProgressPolicy()
-      repeat(12) {
+      repeat(12) { attempt ->
         val result = progress.update(policy, 30.0, 81.0, false, 150.0)
-        assertTrue(result.projectionUncertain)
+        assertEquals(attempt > 0, result.projectionUncertain)
         assertFalse(progress.canRecalculate)
         assertFalse(result.judged || result.offRoute || result.rerouteDue)
       }
@@ -92,11 +100,13 @@ class NavigationPolicyTest {
 
   @Test fun aPersistentMismatchOffersAnExplicitRecalculationAndLosesItOnRecovery() {
     val progress = RoadProgressPolicy()
-    fun hold() {
+    fun hold(held: Boolean = true) {
       val result = progress.update(walk, 4.0, 30.0, false, 0.0)
-      assertTrue(result.projectionUncertain)
+      assertEquals(held, result.projectionUncertain)
       assertFalse(result.offRoute || result.rerouteDue)
     }
+    // The first mismatch is not yet a hold.
+    hold(held = false)
     repeat(2) { hold(); assertFalse(progress.canRecalculate) }
     hold()
     assertTrue(progress.canRecalculate)
@@ -110,6 +120,7 @@ class NavigationPolicyTest {
     assertTrue(progress.canRecalculate)
     progress.update(walk, 4.0, 5.0, false, 20.0)
     assertFalse(progress.canRecalculate)
+    hold(held = false)
     repeat(3) { hold() }
     progress.reset()
     assertFalse(progress.canRecalculate)
@@ -368,10 +379,14 @@ class NavigationPolicyTest {
 
   @Test fun offRouteIsLatchedByTightFixesOnly() {
     val latch = DeviationLatch()
-    assertFalse(latch.update(judged = true, deviation = true)); assertTrue(latch.offRoute)
+    // One stray tight fix is not a detour; a second consecutive one confirms it.
+    assertFalse(latch.update(judged = true, deviation = true)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = false)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = true)); assertFalse(latch.offRoute)
     // Coarse fixes neither clear nor advance the count.
+    assertFalse(latch.update(judged = false, deviation = false)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = true)); assertTrue(latch.offRoute)
     assertFalse(latch.update(judged = false, deviation = false)); assertTrue(latch.offRoute)
-    assertFalse(latch.update(judged = true, deviation = true))
     // Location loss, then a coarse recovery fix: still off route, and the count restarts.
     latch.pause()
     assertFalse(latch.update(judged = false, deviation = false)); assertTrue(latch.offRoute)

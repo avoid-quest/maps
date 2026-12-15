@@ -10,8 +10,8 @@ if [[ "$QA" == 1 ]]; then
   export AVOID_MAPS_QA_ENDPOINT="${AVOID_MAPS_QA_ENDPOINT:-http://10.0.2.2:8787}"
   export AVOID_MAPS_ARCH="${AVOID_MAPS_ARCH:-x86_64}"
 else
-  # A release never inherits a QA endpoint from the calling shell.
-  unset AVOID_MAPS_QA_ENDPOINT
+  # A release never inherits a QA endpoint or the guidance trace from the calling shell.
+  unset AVOID_MAPS_QA_ENDPOINT AVOID_MAPS_GUIDANCE_TRACE
 fi
 export AVOID_MAPS_VARIANT=production
 export AVOID_MAPS_SIGNING_PROPERTIES="${AVOID_MAPS_SIGNING_PROPERTIES:-$HOME/.local/share/avoid-maps/signing/release.properties}"

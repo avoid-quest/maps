@@ -58,13 +58,15 @@ Control routes, on the same port:
 
 | Route | Effect |
 |---|---|
-| `POST /__scenario` `{"name": "stops-delayed", "modes": {"alerts": "active"}, "slowMs": 8000, "hangMs": 30000}` | Selects a preset and optionally changes individual providers. Unknown names or modes return 400; nothing is ignored silently. |
+| `POST /__scenario` `{"name": "stops-delayed", "modes": {"alerts": "active"}, "slowMs": 8000, "hangMs": 30000, "keepAliveMs": 0}` | Selects a preset and optionally changes individual providers. Unknown names or modes return 400; nothing is ignored silently. |
 | `POST /__reset` | Selects `normal` and clears the request log |
 | `GET /__state` | Current scenario, modes, mock clock, request log and any GraphQL fields the mock does not serve (`unknownFields`) |
 | `GET /__requests?provider=mato` | Request log, optionally for one provider (`photon`, `osrm`, `mato`, `transitous`) |
 | `GET /__scenarios` | Every provider mode and preset |
 
-Each log entry records the provider, path, query, MATO root fields (`operations`, for example `["plan"]`), the mode applied, the status (0 for a dropped connection) and the duration. The log stays in memory, capped at 500 entries. Its queries contain the coordinates the app sent. Use public test points only.
+Each log entry records the provider, path, query, MATO root fields (`operations`, for example `["plan"]`) and GraphQL `variables` (a board's stop ID, the rounded area centre), the mode applied, the status (0 for a dropped connection) and the duration. The log stays in memory, capped at 500 entries. Its queries and variables contain the coordinates the app sent. Use public test points only.
+
+**Connections.** By default every answer carries `Connection: close` and the socket closes after it, so no test depends on when a client reuses an idle connection. `keepAliveMs` above 0 keeps connections open and closes them from the server after that many idle milliseconds, as production servers do; the `stale-keepalive` preset sets 5000. A client must treat such a dropped idle socket as a reason to reconnect, not as an outage.
 
 ### Scenarios
 
@@ -84,6 +86,7 @@ Combined presets:
 - `transit-disrupted`: cancelled plan, cancelled departures and active alerts.
 - `slow-network`: every provider slow.
 - `providers-down`: every provider returns 500.
+- `stale-keepalive`: normal answers over kept-alive connections that the server closes after 5 seconds idle.
 
 Test the device being offline with the emulator's network controls, not with the mock.
 
@@ -135,14 +138,82 @@ Other in-trip times and all headways are fixture choices. Service runs all day, 
 3. Drive the UI. Assert the labels for the state the scenario selects, not absolute clock times, because fixtures move with the current time. Also assert the requests the app made: `GET /__requests?provider=mato` shows one `plan` per search, a `stopsByRadius` per newly settled Trasporti area and a `stop` board query per open board and 30-second refresh.
 4. To change behaviour mid-journey, for example to make a retry succeed after an error, post a new scenario and act on the UI.
 
-Simulated GPS positions, permissions and network state remain emulator controls (see `tests/android-journeys`). A passing QA run shows how the app handles these provider answers. It says nothing about the live providers' current behaviour or on-device GPS reception.
+Simulated GPS positions, permissions and network state remain emulator controls; the device suite below sets them for each scenario. A passing QA run shows how the app handles these provider answers. It says nothing about the live providers' current behaviour or on-device GPS reception.
+
+## Simulated GPS journeys
+
+`tests/android-qa/gps` replays synthetic urban GNSS traces during road guidance on an emulator and measures what the traveller would see.
+
+- `trace.ts` / `generate.ts`: reproducible 1 Hz traces along the public route fixtures in `routes/` (recorded FOSSGIS answers between public Turin points, ODbL) for driving (30–50 km/h with stops), cycling and walking. The error model is a 5–15 m random-walk bias, 3–8 m white noise, 30–60 m multipath jumps lasting one to three fixes, urban-canyon windows, short dropouts and one ten-second tunnel gap with a coarse reacquisition. Each fix keeps its ground truth. `bun tests/android-qa/gps/generate.ts car 1 > /tmp/car-1.json`.
+- `play.py`: feeds a trace in real time. `nmea` (default) writes `$GPGGA`/`$GPRMC` to the emulator console, which gives speed and course but always 5 m accuracy (the goldfish GNSS HAL), so multipath arrives looking precise. `provider` uses a test provider with the trace accuracy and no speed or course. Start the emulator with `-no-passive-gps`, or its own one-second repeat of an old position competes with the trace.
+- `guidance_replay.py`: holds the start fix, opens the destination as a `geo:` link, plans with the trace mode, presses **Avvia**, plays the trace and records logcat, sparse accessibility dumps, screenshots and (`--film`) a three-minute screen recording. `--network` adds coarse fixes from a `network` test provider between GPS fixes. With the QA build installed it resets the mock first; the mock answers a request between a trace's endpoints with its recorded route (`recorded-routes.ts`), so no public router is contacted. A reroute from elsewhere gets the synthetic route.
+- `analyze.py`: per-minute puck jumps (side steps, backward steps, leaps against the true motion), camera rotations without a turn, camera shake, zoom reversals, lateral offset, off-route entries, reroutes, pauses, suspended turns, maneuver reverts, instruction blinks and countdown rises.
+
+The per-snapshot `[guidance-trace]` rows the analyzer reads contain coordinates. They exist only in a QA build made with the variable set; a build without `--qa` unsets it:
+
+```sh
+AVOID_MAPS_GUIDANCE_TRACE=1 AVOID_MAPS_ARCH=x86_64 bun run build:android:qa
+bun run qa:mock &
+python3 -B tests/android-qa/gps/guidance_replay.py /tmp/car-1.json --out /tmp/run-car-1 --film
+python3 -B tests/android-qa/gps/analyze.py /tmp/run-car-1
+```
+
+The mock port is fixed in the QA build. When another checkout's mock already holds 8787, build with `AVOID_MAPS_QA_ENDPOINT=http://10.0.2.2:<port>`, start `bun run qa:mock --port <port>` and pass `--mock http://127.0.0.1:<port>`. The driver refuses a mock that does not answer the trace's recorded route before it resets anything.
+
+The native JVM tests replay compact copies of the seed-1 traces through the road position filter (`export-jvm-fixtures.ts` regenerates them), and `src/features/navigation/guidance-replay.test.ts` replays them through the camera planner. Synthetic traces on an emulator are not physical-device evidence: real receivers, their reported accuracy and Doppler, and frame pacing need an outdoor journey.
 
 ## Host tests
 
 `bun run verify` runs:
 
-- `tests/android-qa/mock/contract.test.ts`: the app's real Photon search, road and MATO planners and Transitous client against the mock, covering the places, route plans, warnings, board rows and errors for each scenario;
-- `tests/android-qa/mock/mock.test.ts`: the control endpoint and the MATO stop, departure, search and alert query shapes for the on-demand transit client;
+- `tests/android-qa/mock/contract.test.ts`: the app's real Photon search, road and MATO planners and Transitous client against the mock, covering the places, route plans, warnings, board rows and errors for each scenario, and every field path of the recorded live MATO answers in `tests/fixtures/mato` against the mock's answers to the same app queries;
+- `tests/android-qa/mock/mock.test.ts`: the control endpoint, connection handling and the MATO stop, departure, search and alert query shapes for the on-demand transit client;
 - `src/services/endpoints.test.ts` and `plugins/withQaEndpoint.test.js`: production URLs, QA config and the manifest changes.
 
 These tests finish in about two seconds. The app's provider queues space requests with `performance.now()`. To start each scenario without waiting, the contract tests move that clock forward and never rewind it (`test-clock.ts`). JVM tests for the native road URL are in `modules/avoid-navigation/android/src/test/.../RoadEndpointTest.kt` and run through Gradle.
+
+## Device scenarios
+
+`tests/android-qa/device` drives the QA build on an emulator through `adb`, UI Automator and the emulator console. It needs Python 3.9 or later (standard library only), the Android SDK's `adb`, Bun for the mock and, for the film checks, `ffmpeg`. Run it from the repository root on a disposable AVD that nothing else drives:
+
+```sh
+source scripts/toolchain-env.sh
+AVOID_MAPS_ARCH=x86_64 bun run build:android:qa         # once per app change
+python3 -B tests/android-qa/device/run.py --serial emulator-5554
+python3 -B tests/android-qa/device/run.py --serial emulator-5554 --only search,transit --repeat 3
+python3 -B tests/android-qa/device/run.py --serial emulator-5554 --list
+```
+
+The runner installs `artifacts/avoid-maps-qa-x86_64.apk` (`--apk`, or `--no-install`), starts the mock on port 8787 (`--port` must match the build's endpoint) and refuses a port that is already taken. For each scenario it:
+
+1. stops the simulated GPS feed, puts the emulator in its neutral state (airplane mode off, location on, text size 1.0, default display, light theme, soft keyboard shown even with a hardware keyboard), resets the mock and selects the scenario's preset;
+2. force-stops the app, clears its data and sets the location permission: `precise`, `approximate`, `denied` (refused, so Android answers without a dialog) or `unasked`;
+3. applies the scenario's own preconditions: compact display (720×1440 at 320 dpi, 360×720 dp), 2.0× text, dark theme, device location off, airplane mode, a held GPS position, or `silent` location providers (test providers that never report, because the emulator's GNSS otherwise repeats its last position forever);
+4. cold-launches the app, waits for the map, runs the steps and restores the device.
+
+Settings the runner changes are journalled under `.local/android-qa/` before the first change, so an interrupted run is undone by the next run. Each run writes `report.json` and `report.md` to `.local/android-qa/<timestamp>/` (`--out` to choose; never commit it): pass, fail, flaky (passed and failed across `--repeat` runs), skip or pending per scenario, durations, metrics, and on failure a screenshot, the UI Automator dump, filtered logcat and the mock's state and request log. `--stop-on-failure` leaves the failing screen in place.
+
+Waits poll the accessibility tree until a deadline and never assert elapsed time. A UI Automator dump takes about one to three seconds on a loaded host, so the suite is slow but not timing-sensitive. Assertions use Italian accessibility labels, mock request logs (for example that a category search never calls Photon, or that the Trasporti area centre is rounded to three decimals) and on-screen bounds: a control counts as reachable only when it lies inside the window, below the status bar and above the navigation bar and the soft keyboard.
+
+The map is drawn by MapLibre outside the accessibility tree, so a few checks read pixels: rendered map texture, the position dot's live green, a result pin's filled disc, and dark frames in a `screenrecord` film of a warm resume. The search latency scenario films typing and reports the time from the first visible character to the first result row; it fails only past 10 seconds.
+
+| Area | Scenarios |
+|---|---|
+| `launch` | neutral cold launch with the Turin overview and no provider calls; authorized launch centred on a fresh fix |
+| `map` | pan and double-tap zoom with a category search open (explicit **Cerca in quest’area**, no Photon); a result pin opens the same place as its row |
+| `search` | typing, editing a query, clearing, Back with the keyboard open, category search on the device, Enter right after the last letter, first-result latency film |
+| `places` | detail, save, Salvati, unsave |
+| `directions` | walk, bike and car profiles; swap; destination change; a mode change after a server-closed idle connection |
+| `location` | planner origin with precise, approximate, denied, location off and no fix; Android's permission dialog followed by a fix; permission revoked while running |
+| `reliability` | slow route, routing 500 then Riprova, 429 respected for its cooldown, every provider down, airplane-mode cold start and reconnection |
+| `transit` | MATO direct and transfer journeys, cancelled leg, missed connection, boarding stop board and Back; nearby GTT stops, board rows, alerts, line filter, a board going stale offline, a cached board in an offline cold start; Transitous rail board and arrivals |
+| `lifecycle` | warm resume film without black frames; process death restores the open place |
+| `layout` | compact screen with 2.0× text for search, place, planner and transit |
+| `appearance` | Android dark theme under Sistema; Scuro stored across a restart |
+| `links` | `geo:` point, labelled point (the sender's label is not trusted) and address query |
+| `history` | record, reopen, remove one, switch off, clear; history across a restart; Impostazioni pages and Back; 2.0× text |
+| `guidance` | car guidance on the recorded car route: countdown, north-up toggle, Interrompi releasing the service and location requests; background and resume; every fix lost (silent providers) and recovered; Back asking before stopping |
+
+The guidance scenarios use the GPS replay tools in `tests/android-qa/gps`: the seed-1 car trace from `generate.ts` (cached under `.local/android-qa/traces/`), played in real time as NMEA by `play.py`. They feed the trace's ground truth rather than its error model, because they check guidance states, not filter quality (`analyze.py` measures that). For GPS loss the providers go silent while the car drives on, as through a tunnel, and fixes resume further along the route. Following a transit trip is listed as `pending` and runs only with `--run-pending`.
+
+Emulator results are not physical-device validation. They cover what the app does with these provider answers, permissions and simulated positions; they cannot show GPS reception, real network transitions, battery use, TalkBack behaviour or another Android build.

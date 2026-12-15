@@ -49,8 +49,14 @@ internal class NavigationRuntime private constructor(private val context: Contex
   private val recovery = NavigationRecovery()
   private var admission: FixAdmission<Location>? = null
   private var fixPolicy: ModeFixPolicy = RoadGuidancePolicy.fix("walk")
-  /** Latest fix accepted by the session policy; rejected fixes never replace it. */
+  /** Latest accepted position (the road filter's estimate in road modes); rejected fixes never replace it. */
   private var latestFix: Location? = null
+  /** Road modes: where the traveller most probably is, between admitted fixes and the core. */
+  private var positionFilter: PositionFilter? = null
+  /** GPS preference: a network or other non-satellite fix is ignored while satellite fixes flow. */
+  private val providers = ProviderPreference()
+  /** Implausible jumps between raw fixes; never judged against the filter's estimate. */
+  private var jumps = JumpGuard(fixPolicy.maximumPlausibleSpeed.toDouble())
   private var autoRouteRequested = false
   private var target: Point? = null
   private var mode = "walk"
@@ -117,6 +123,8 @@ internal class NavigationRuntime private constructor(private val context: Contex
     val id = UUID.randomUUID().toString()
     target = destination; mode = travelMode; transitPlan = plan; transitOrigin = origin
     fixPolicy = RoadGuidancePolicy.fix(travelMode)
+    positionFilter = if (travelMode == "transit") null else PositionFilter.forMode(travelMode)
+    jumps = JumpGuard(fixPolicy.maximumPlausibleSpeed.toDouble())
     Log.i(TAG, "session start mode=$travelMode notifications=${notificationsGranted()}")
     fields = mutableMapOf("sessionId" to id, "status" to "waiting-for-fix", "destination" to destination.bridge(),
       "mode" to mode, "voice" to "initializing", "canRetry" to false,
@@ -319,6 +327,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
         @Suppress("UNCHECKED_CAST")
         val fix = (result as FixAdmission.Tick.ReducedStart<Location>).fix
         Log.i(TAG, "start reduced-accuracy acc=${result.accuracyMeters.roundToInt()} source=retained")
+        jumps.admitted(fix.elapsedRealtimeNanos, fix.latitude, fix.longitude, fix.accuracy.toDouble())
         acceptFix(fix, reducedStart = true, reducedPrecision = result.accuracyMeters > fixPolicy.normalGuidanceAccuracyMeters)
       }
       is FixAdmission.Tick.StartTimeout -> {
@@ -364,19 +373,22 @@ internal class NavigationRuntime private constructor(private val context: Contex
 
   private fun onFix(fix: Location) {
     val gate = admission ?: return
+    if (!providers.admit(providerCode(fix.provider), fix.elapsedRealtimeNanos, fix.accuracy.toDouble())) {
+      Log.i(TAG, "fix skipped provider=${providerCode(fix.provider)} reason=gps-preferred total=${providers.skipped}")
+      return
+    }
     val now = SystemClock.elapsedRealtime()
     val validCoordinate = NavigationGeometry.valid(fix.latitude, fix.longitude)
-    val previous = latestFix
-    var implausible = false
-    if (previous != null && validCoordinate) {
-      val seconds = (fix.elapsedRealtimeNanos - previous.elapsedRealtimeNanos) / 1_000_000_000.0
-      implausible = seconds > 0 && seconds < 30 && previous.distanceTo(fix) > fixPolicy.maximumPlausibleSpeed * seconds + previous.accuracy + fix.accuracy
-    }
+    // Judged against the last admitted measurement, never the filter's (possibly coasting) estimate.
+    val implausible = validCoordinate && jumps.implausible(fix.elapsedRealtimeNanos, fix.latitude, fix.longitude, fix.accuracy.toDouble())
     val age = fixAge(fix)
     val startPhase = !gate.started
     // Admission drops re-delivered samples (GPS + fused) before counting anything.
     val result = gate.onFix(now, fix.elapsedRealtimeNanos, age, fix.accuracy.toDouble(), fix.hasAccuracy() && validCoordinate, fix, implausible)
     if (result.outcome == FixAdmission.Outcome.DUPLICATE) return
+    if (result.outcome == FixAdmission.Outcome.ACCEPTED || result.outcome == FixAdmission.Outcome.RECOVERING) {
+      jumps.admitted(fix.elapsedRealtimeNanos, fix.latitude, fix.longitude, fix.accuracy.toDouble())
+    }
     logFix(fix, age, result, now, startPhase)
     // Rejected fixes expose only accuracy and provider, never coordinates. Stale cached seeds
     // are not current signal and leave the readout unchanged.
@@ -424,8 +436,9 @@ internal class NavigationRuntime private constructor(private val context: Contex
     LocationManager.GPS_PROVIDER -> "gps"; LocationManager.NETWORK_PROVIDER -> "network"; "fused" -> "fused"; else -> "other"
   }
 
-  private fun acceptFix(fix: Location, reducedStart: Boolean, reducedPrecision: Boolean) {
+  private fun acceptFix(raw: Location, reducedStart: Boolean, reducedPrecision: Boolean) {
     deferredLocationProblem = null
+    val (fix, outlier) = filtered(raw)
     latestFix = Location(fix)
     fields["location"] = fixMap(fix)
     if (reducedStart) fields["reducedAccuracyStartMeters"] = fix.accuracy.roundToInt()
@@ -445,15 +458,46 @@ internal class NavigationRuntime private constructor(private val context: Contex
       else publish()
       return
     }
-    try { handleProgress(activeEngine.update(fix), fix, initial = false) } catch (error: Throwable) { engineFailed("update", error) }
+    try { handleProgress(activeEngine.update(fix), fix, initial = false, judgeable = !outlier) } catch (error: Throwable) { engineFailed("update", error) }
   }
 
-  private fun handleProgress(state: TripState, fix: Location, initial: Boolean) {
+  /**
+   * Road modes feed the core and the interface with the filter's estimate. A rejected outlier is
+   * replaced by the prediction: guidance keeps moving, but the sample cannot judge deviation.
+   * Speed and course are reported only when the platform supplied them, so the interface keeps
+   * its own estimate otherwise. Accuracy, times and provider remain the platform's.
+   */
+  private fun filtered(raw: Location): Pair<Location, Boolean> {
+    val filter = positionFilter ?: return raw to false
+    val modern = Build.VERSION.SDK_INT >= 26
+    val estimate = try {
+      filter.update(PositionFilter.Sample(raw.elapsedRealtimeNanos, raw.latitude, raw.longitude, raw.accuracy.toDouble(),
+        speedMps = if (raw.hasSpeed()) raw.speed.toDouble() else null,
+        speedAccuracyMps = if (modern && raw.hasSpeedAccuracy()) raw.speedAccuracyMetersPerSecond.toDouble() else null,
+        courseDegrees = if (raw.hasBearing()) raw.bearing.toDouble() else null,
+        courseAccuracyDegrees = if (modern && raw.hasBearingAccuracy()) raw.bearingAccuracyDegrees.toDouble() else null))
+    } catch (_: IllegalArgumentException) { return raw to false }
+    if (estimate.outlier || estimate.reset) Log.i(TAG, "filter ${if (estimate.outlier) "outlier" else "reset"} acc=${raw.accuracy.roundToInt()} total=${filter.outlierCount}")
+    val result = Location(raw)
+    result.latitude = estimate.latitude; result.longitude = estimate.longitude
+    if (raw.hasSpeed()) result.speed = estimate.speedMps.toFloat()
+    @Suppress("DEPRECATION")
+    if (raw.hasBearing()) {
+      val course = estimate.courseDegrees
+      if (course != null) {
+        result.bearing = course.toFloat()
+        if (modern) estimate.courseSigmaDegrees?.let { result.bearingAccuracyDegrees = it.toFloat().coerceAtLeast(1f) }
+      } else result.removeBearing()
+    }
+    return result to estimate.outlier
+  }
+
+  private fun handleProgress(state: TripState, fix: Location, initial: Boolean, judgeable: Boolean = true) {
     when (state) {
       is TripState.Navigating -> {
         val snapped = state.snappedUserLocation.coordinates
         val offset = NavigationGeometry.distance(fix.latitude, fix.longitude, snapped.lat, snapped.lng)
-        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), offset, complete = false, toManeuver = state.progress.distanceToNextManeuver)
+        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), offset, complete = false, toManeuver = state.progress.distanceToNextManeuver, judgeable = judgeable)
         if (result.offRoute) { handleOffRoute(fix, result.rerouteDue); return }
         // The arrival step has zero route length. A parallel street can also project onto the
         // endpoint from tens of metres away. Never show a zero countdown in either case.
@@ -472,7 +516,8 @@ internal class NavigationRuntime private constructor(private val context: Contex
         val (upcoming, following) = ItalianManeuvers.upcoming(state.remainingSteps)
         if (upcoming != null) fields["instruction"] = upcoming else fields.remove("instruction")
         if (following != null) fields["nextInstruction"] = following else fields.remove("nextInstruction")
-        publishGuidance(state.remainingSteps.size, snapped, Alignment.of(result.judged, false, false))
+        publishGuidance(state.remainingSteps.size, snapped, Alignment.of(false, offset > RoadGuidancePolicy.maximumDeviationMeters(mode)),
+          uniffi.ferrostar.GeographicCoordinate(fix.latitude, fix.longitude))
         fields["status"] = "navigating"
         fields.remove("problem"); fields["canRetry"] = false
         val active = engine
@@ -497,7 +542,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
         // Confirm against two distinct current fixes, and keep watching for a deviation meanwhile.
         val destination = requireNotNull(engine?.route?.geometry?.lastOrNull())
         val distance = NavigationGeometry.distance(fix.latitude, fix.longitude, destination.lat, destination.lng)
-        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), distance, complete = true)
+        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), distance, complete = true, judgeable = judgeable)
         if (result.offRoute) { handleOffRoute(fix, result.rerouteDue); return }
         if (result.arrived) { arrive("Arrivo al termine del percorso", Point(destination.lat, destination.lng)); return }
         showEndpointDistance(distance)
@@ -552,11 +597,12 @@ internal class NavigationRuntime private constructor(private val context: Contex
   }
 
   /** Structured maneuvers and progress for the interface; ids belong to the installed route revision. */
-  private fun publishGuidance(remainingSteps: Int, snapped: uniffi.ferrostar.GeographicCoordinate?, alignment: String) {
+  private fun publishGuidance(remainingSteps: Int, snapped: uniffi.ferrostar.GeographicCoordinate?, alignment: String,
+    position: uniffi.ferrostar.GeographicCoordinate? = null) {
     val active = engine ?: return
     clearGuidance()
     try {
-      fields.putAll(GuidanceFields.build(routeSequence, active.index, active.route.steps, active.facts, remainingSteps, snapped, alignment))
+      fields.putAll(GuidanceFields.build(routeSequence, active.index, active.route.steps, active.facts, remainingSteps, snapped, alignment, position))
     } catch (error: RuntimeException) {
       // Presentation data must never stop guidance; the text instructions remain.
       Log.w(TAG, "guidance fields failed ${error.javaClass.name}")
@@ -747,6 +793,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
     runCatching { speech?.close() }; speech = null
     runCatching { engine?.close() }; engine = null
     admission = null; latestFix = null; progress.reset(); deferredLocationProblem = null
+    positionFilter?.reset(); providers.reset(); jumps.reset()
     val old = service; service = null; old?.finish()
   }
   private fun fixAge(fix: Location) = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000L

@@ -67,6 +67,11 @@ test('only a QA build environment changes the label, package, extra and plugins'
   assert.deepEqual(sharedQa, sharedRelease);
   assert.deepEqual({ ...qa.android, package: release.android?.package }, release.android);
 
+  // Guidance trace rows (coordinates in logcat) exist only in a QA build that asks for them.
+  assert.equal(qa.extra?.guidanceTrace, undefined);
+  assert.deepEqual(createConfig({ AVOID_MAPS_VARIANT: 'production', AVOID_MAPS_GUIDANCE_TRACE: '1' }), release);
+  assert.equal(createConfig({ AVOID_MAPS_VARIANT: 'production', AVOID_MAPS_QA_ENDPOINT: 'http://10.0.2.2:8787', AVOID_MAPS_GUIDANCE_TRACE: '1' }).extra?.guidanceTrace, true);
+
   assert.throws(() => createConfig({ AVOID_MAPS_VARIANT: 'development', AVOID_MAPS_QA_ENDPOINT: 'http://10.0.2.2:8787' }), /development variant/);
   assert.equal(qaEndpoint('https://qa.example.org'), 'https://qa.example.org');
   for (const invalid of ['http://192.168.1.10:8787', 'http://10.0.2.2:8787/path', '10.0.2.2']) assert.throws(() => qaEndpoint(invalid));

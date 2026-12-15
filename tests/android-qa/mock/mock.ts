@@ -3,6 +3,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import { GraphQLError, type Field } from './graphql';
 import { matoArea, parseMatoRequest, resolveMato } from './mato';
 import { parseRoutePath, osrmRoute } from './osrm';
+import { recordedRoute } from '../gps/recorded-routes';
 import { photonSearch } from './photon';
 import { NORMAL, PRESETS, PROVIDER_MODES, resolveScenario, type Modes, type Scenario, type ScenarioRequest } from './scenarios';
 import { transitous } from './transitous';
@@ -23,6 +24,8 @@ export interface RequestLogEntry {
   seq: number; at: string; method: string; provider: string; path: string; query: string;
   /** GraphQL root fields for MATO requests, e.g. ["plan"] or ["stop"]. */
   operations?: string[];
+  /** GraphQL variables of a MATO request (stop IDs, the rounded area centre), for request assertions. */
+  variables?: Record<string, unknown>;
   mode: string; status: number; durationMs: number;
 }
 export interface MockServer {
@@ -49,7 +52,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
   const sleep = (ms: number) => new Promise<void>(resolve => { const timer = setTimeout(() => { timers.delete(timer); resolve(); }, ms); timers.add(timer); });
 
   function state() {
-    return { scenario: scenario.name, modes: scenario.modes, slowMs: scenario.slowMs, hangMs: scenario.hangMs, now: new Date(now()).toISOString(), requestCount: log.length, requests: log, unknownFields: [...unknownFields].sort() };
+    return { scenario: scenario.name, modes: scenario.modes, slowMs: scenario.slowMs, hangMs: scenario.hangMs, keepAliveMs: scenario.keepAliveMs, now: new Date(now()).toISOString(), requestCount: log.length, requests: log, unknownFields: [...unknownFields].sort() };
   }
   function record(entry: Omit<RequestLogEntry, 'seq' | 'at'>) {
     log.push({ seq: ++sequence, at: new Date(now()).toISOString(), ...entry });
@@ -64,13 +67,32 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
     }
     return Buffer.concat(chunks).toString('utf8');
   }
+  /** Server-side idle close for kept-alive connections (`keepAliveMs`), restarted by each request. */
+  const idle = new Map<Socket, ReturnType<typeof setTimeout>>();
+  function holdIdle(socket: Socket) {
+    clearTimeout(idle.get(socket));
+    idle.delete(socket);
+  }
+  function closeWhenIdle(socket: Socket, ms: number) {
+    holdIdle(socket);
+    const timer = setTimeout(() => { idle.delete(socket); socket.destroy(); }, ms);
+    idle.set(socket, timer);
+  }
   function send(response: ServerResponse, reply: Reply) {
     const text = typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body);
+    const keepAliveMs = scenario.keepAliveMs;
     response.writeHead(reply.status, {
       'Content-Type': reply.type ?? (typeof reply.body === 'string' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8'),
-      'Cache-Control': 'no-store', 'X-Avoid-QA-Scenario': scenario.name, ...reply.headers,
+      'Cache-Control': 'no-store', 'X-Avoid-QA-Scenario': scenario.name,
+      // Closing after each answer means no client ever reuses a socket the server has dropped.
+      Connection: keepAliveMs > 0 ? 'keep-alive' : 'close', ...reply.headers,
     });
-    response.end(text);
+    const socket = response.socket;
+    response.end(text, () => {
+      if (!socket) return;
+      if (keepAliveMs > 0) closeWhenIdle(socket, keepAliveMs);
+      else socket.end();
+    });
   }
 
   async function control(request: IncomingMessage, url: URL): Promise<Reply> {
@@ -94,7 +116,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
   }
 
   /** The provider's answer before transport modes; `operations` names MATO root fields. */
-  async function answer(provider: Upstream, path: string, url: URL, request: IncomingMessage): Promise<{ reply: Reply; mode: string; operations?: string[] }> {
+  async function answer(provider: Upstream, path: string, url: URL, request: IncomingMessage): Promise<{ reply: Reply; mode: string; operations?: string[]; variables?: Record<string, unknown> }> {
     const modes: Modes = scenario.modes;
     switch (provider) {
       case 'photon': {
@@ -109,7 +131,9 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
         // OSRM's HTTP server answers error codes such as NoRoute with 400.
         if (modes.osrm === 'no-route') return { reply: json(400, { code: 'NoRoute', message: 'Impossible route between points', routes: [] }), mode: modes.osrm };
         const geometry = url.searchParams.get('geometries');
-        return { reply: json(200, osrmRoute(route.profile, route.from, route.to, geometry === 'polyline6' || geometry === 'polyline' ? geometry : 'geojson')), mode: modes.osrm };
+        const format = geometry === 'polyline6' || geometry === 'polyline' ? geometry : 'geojson';
+        // GPS replays (tests/android-qa/gps) get the recorded public route their trace follows.
+        return { reply: json(200, recordedRoute(route.profile, route.from, route.to, format) ?? osrmRoute(route.profile, route.from, route.to, format)), mode: modes.osrm };
       }
       case 'transitous': {
         const result = transitous(path, url.searchParams, now(), modes.transitous);
@@ -118,16 +142,20 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
       case 'mato': {
         if (path !== MATO_PATH) return { reply: json(404, { message: 'Not found' }), mode: 'normal' };
         if (request.method !== 'POST') return { reply: json(405, { errors: [{ message: 'POST a GraphQL query' }] }), mode: 'normal' };
-        let fields: Field[];
-        try { fields = parseMatoRequest(JSON.parse(await readBody(request))); } catch (error) {
+        let fields: Field[]; let variables: Record<string, unknown> | undefined;
+        try {
+          const body = JSON.parse(await readBody(request)) as { variables?: unknown };
+          if (body && typeof body.variables === 'object' && body.variables !== null) variables = body.variables as Record<string, unknown>;
+          fields = parseMatoRequest(body);
+        } catch (error) {
           return { reply: json(400, { errors: [{ message: error instanceof Error ? error.message : 'Invalid request' }] }), mode: 'normal' };
         }
         const area = matoArea(fields); const mode = modes[area];
         const operations = fields.map(field => field.name);
-        if (mode === 'graphql-error') return { reply: json(200, { errors: [{ message: 'Simulated MATO failure (mock scenario)', locations: [{ line: 1, column: 9 }] }], data: null }), mode, operations };
-        try { return { reply: json(200, resolveMato(fields, { modes, now: now(), unknownFields })), mode, operations }; } catch (error) {
+        if (mode === 'graphql-error') return { reply: json(200, { errors: [{ message: 'Simulated MATO failure (mock scenario)', locations: [{ line: 1, column: 9 }] }], data: null }), mode, operations, variables };
+        try { return { reply: json(200, resolveMato(fields, { modes, now: now(), unknownFields })), mode, operations, variables }; } catch (error) {
           if (!(error instanceof GraphQLError)) throw error;
-          return { reply: json(200, { errors: [{ message: error.message }], data: null }), mode, operations };
+          return { reply: json(200, { errors: [{ message: error.message }], data: null }), mode, operations, variables };
         }
       }
     }
@@ -135,6 +163,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const started = Date.now();
+    holdIdle(request.socket);
     const url = new URL(request.url ?? '/', `http://${HOST}`);
     if (url.pathname.startsWith('/__')) { send(response, await control(request, url)); return; }
     const [, prefix = '', ...rest] = url.pathname.split('/');
@@ -142,8 +171,8 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
     const path = `/${rest.join('/')}`;
     const entry = { method: request.method ?? 'GET', provider: provider ?? 'unknown', path, query: url.search };
     if (!provider) { send(response, json(404, { error: `Unknown provider prefix /${prefix}` })); record({ ...entry, mode: 'none', status: 404, durationMs: Date.now() - started }); return; }
-    const { reply, mode, operations } = await answer(provider, path, url, request);
-    const finish = (status: number) => record({ ...entry, ...(operations ? { operations } : {}), mode, status, durationMs: Date.now() - started });
+    const { reply, mode, operations, variables } = await answer(provider, path, url, request);
+    const finish = (status: number) => record({ ...entry, ...(operations ? { operations } : {}), ...(variables ? { variables } : {}), mode, status, durationMs: Date.now() - started });
     switch (mode) {
       case 'hang':
         // Hold the connection past the app's request deadline, then drop it without an answer.
@@ -179,6 +208,8 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
     close: () => new Promise<void>(resolve => {
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
+      for (const timer of idle.values()) clearTimeout(timer);
+      idle.clear();
       for (const socket of sockets) socket.destroy();
       server.close(() => resolve());
     }),

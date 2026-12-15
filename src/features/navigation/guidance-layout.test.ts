@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bannerMetrics, MAX_FONT_SCALE, roadGuidanceLayout, stripLayout, transitFollowLayout } from './guidance-layout';
+import { bannerMetrics, MAX_FONT_SCALE, roadGuidanceLayout, STRIP_ROW, STRIP_STACKED, stripLayout, transitFollowLayout } from './guidance-layout';
 
 test('banner reserves cover the tallest text state at every font scale up to the cap', () => {
   for (const scale of [1, 1.15, 1.3, 1.5, 1.8, 2, 2.5]) {
@@ -41,7 +41,8 @@ test('road guidance keeps a visible map below the current turn and beside compac
       const effective = Math.min(layout.maxScale, scale);
       const rows = bannerMetrics(effective);
       const top = 20 + rows.firstRow + rows.lines + (layout.compact ? 0 : rows.thenRow);
-      const reserve = layout.side ? 0 : (layout.stacked ? 128 : 82) * effective;
+      // The Poi tab floats over the map below the banner: count it as covered map.
+      const reserve = layout.side ? 0 : (layout.stacked ? STRIP_STACKED : STRIP_ROW) * effective;
       assert.ok(height - top - reserve >= 120);
       assert.ok(width - layout.side >= 300);
       if (width <= 360 && scale > 1.3) assert.equal(layout.compactActions, true);

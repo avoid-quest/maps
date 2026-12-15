@@ -372,3 +372,45 @@ test('suspended guidance holds the camera and explicit recenter uses the accepte
   assert.equal(camera.update(inputs[4]!)!.leadMeters, 0);
   assert.ok(camera.update(inputs[5]!)!.leadMeters > 0);
 });
+
+test('a coarse fix inside the corridor keeps the cycling and driving puck on the road', () => {
+  const fixture = routeFixture([{ bearing: 30, meters: 600 }]);
+  for (const mode of ['bicycle', 'car'] as const) {
+    // Native reports the filtered estimate inside the corridor as aligned, whatever its accuracy.
+    const samples = trajectory(fixture, { mode, speed: mode === 'car' ? 11 : 5, seconds: 12, accuracy: 35,
+      lateralMeters: 0 }).map((input, t) => ({ ...input, fix: { ...input.fix!, ...offsetCoordinate(input.fix!, 120, t % 2 ? 22 : 4) } }));
+    const frames = run(samples);
+    for (const [t, frame] of frames.entries()) {
+      assert.ok(distanceMeters(frame.puck.coordinate, samples[t]!.snapped!) < 0.1, `${mode} ${t}: on the road, not at the fix`);
+    }
+  }
+});
+
+test('one noisy course across the route cannot turn the map; a persistent one can', () => {
+  const fixture = routeFixture([{ bearing: 0, meters: 800 }]);
+  const flips = new Set([4, 7, 10]);
+  const noisy = trajectory(fixture, { mode: 'car', speed: 10, seconds: 14, course: (t, route) => flips.has(t) ? route + 70 : route });
+  const frames = run(noisy);
+  for (const frame of frames) assert.ok(Math.abs(angleDelta(frame.bearing, 0)) < 3, `bearing ${frame.bearing}`);
+  const sustained = trajectory(fixture, { mode: 'car', speed: 10, seconds: 8, course: (t, route) => t >= 3 ? route + 70 : route });
+  const turned = run(sustained);
+  assert.ok(Math.abs(angleDelta(turned[4]!.bearing, 0)) < 3, 'two contradicting fixes still follow the road');
+  assert.ok(Math.abs(angleDelta(turned[7]!.bearing, 70)) < 10, 'a sustained course takes over');
+});
+
+test('north-up keeps north at the top, flat, while the puck shows the direction of travel', () => {
+  const fixture = routeFixture([{ bearing: 120, meters: 400 }, { bearing: 30, meters: 200, modifier: 'left' }]);
+  const inputs = trajectory(fixture, { mode: 'car', speed: 10, seconds: 30 }).map(input => ({ ...input, northUp: true }));
+  const camera = new GuidanceCamera();
+  const frames = inputs.map(input => camera.update(input)!);
+  for (const frame of frames) {
+    assert.equal(frame.bearing, 0);
+    assert.equal(frame.pitch, 0);
+    if (frame.framing) assert.ok(frame.framing.points.every(point => inside(project(frame, size, point), rect)), 'turn framing still fits');
+  }
+  assert.ok(Math.abs(angleDelta(frames[5]!.puck.heading!, 120)) < 5);
+  // Switching orientation eases to the new pose once instead of gliding.
+  const switched = camera.update({ ...inputs[29]!, northUp: false, fix: { ...inputs[29]!.fix!, elapsedMs: inputs[29]!.fix!.elapsedMs! + 1000 } })!;
+  assert.equal(switched.easing, 'ease');
+  assert.ok(switched.pitch > 40);
+});

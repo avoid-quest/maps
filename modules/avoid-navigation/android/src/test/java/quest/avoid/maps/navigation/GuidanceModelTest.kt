@@ -146,6 +146,34 @@ class GuidanceModelTest {
     assertEquals("continue" to "uturn", upcoming["type"] to upcoming["modifier"])
   }
 
+  @Test fun theDrawnSnapFollowsThePositionPastAJunctionBeforeTheStepAdvances() {
+    // North 100 m, then left (west) 80 m.
+    val f = fixture(listOf(0.0 to 100.0, 270.0 to 80.0)) { k, at -> when (k) {
+      0 -> rawStep("depart", at); 1 -> rawStep("turn", at, "left"); else -> rawStep("arrive", at)
+    } }
+    val corner = move(origin, 0.0, 100.0)
+    // Ferrostar still on step 0 holds its snap at the corner; the drawn position is already 12 m down the new street.
+    assertEquals(100.0, f.index.progress(0, move(corner, 270.0, 12.0)).traveledMeters, 0.6)
+    val (past, point) = f.index.display(0, move(corner, 270.0, 12.0))
+    assertEquals(112.0, past.traveledMeters, 0.8)
+    assertEquals(12.0, NavigationGeometry.distance(corner.lat, corner.lng, point.lat, point.lng), 0.8)
+    // Approaching the corner, and level with it, it stays on the current step.
+    assertEquals(90.0, f.index.display(0, move(origin, 0.0, 90.0)).first.traveledMeters, 0.6)
+    assertEquals(100.0, f.index.display(0, move(corner, 270.0, 2.0)).first.traveledMeters, 2.5)
+    @Suppress("UNCHECKED_CAST")
+    val fields = GuidanceFields.build(7, f.index, f.route.steps, f.facts, 3, corner, Alignment.ALIGNED, move(corner, 270.0, 12.0))
+    @Suppress("UNCHECKED_CAST") assertEquals(112.0, (fields["routeProgress"] as Map<String, Any>)["traveledMeters"] as Double, 0.8)
+  }
+
+  @Test fun aUTurnReturnLegNeverCapturesTheDrawnSnap() {
+    val f = fixture(listOf(0.0 to 100.0, 180.0 to 100.0, 90.0 to 80.0)) { k, at -> when (k) {
+      0 -> rawStep("depart", at); 1 -> rawStep("continue", at, "uturn"); 2 -> rawStep("turn", at, "left"); else -> rawStep("arrive", at)
+    } }
+    for (meters in listOf(20.0, 50.0, 70.0, 95.0)) {
+      assertEquals(meters, f.index.display(0, move(move(origin, 0.0, meters), 90.0, 1.5)).first.traveledMeters, 0.6)
+    }
+  }
+
   @Test fun arrivalHasNoFollowingManeuverAndUnknownTypesStayUnguessed() {
     val f = fixture(listOf(0.0 to 80.0)) { k, at -> if (k == 0) rawStep("depart", at) else rawStep("future-type", at, "sideways") }
     val fields = f.fields(remaining = 2, snapped = move(origin, 0.0, 79.0))
@@ -159,12 +187,13 @@ class GuidanceModelTest {
     assertTrue(last.containsKey("routeProgress"))
   }
 
-  @Test fun alignmentFollowsDeviationOnlyForJudgedFixes() {
-    assertEquals(Alignment.ALIGNED, Alignment.of(judged = true, offRoute = false, deviation = false))
-    assertEquals(Alignment.DEVIATING, Alignment.of(judged = true, offRoute = false, deviation = true))
-    assertEquals(Alignment.DEVIATING, Alignment.of(judged = false, offRoute = true, deviation = false))
-    // A coarse fix neither declares nor clears deviation: the snapped position is not credible.
-    assertEquals(Alignment.UNKNOWN, Alignment.of(judged = false, offRoute = false, deviation = true))
+  @Test fun alignmentStaysOnTheRoadInsideTheCorridorUntilADeviationIsConfirmed() {
+    // Inside the corridor the filtered estimate is drawn on the road, coarse fix or not.
+    assertEquals(Alignment.ALIGNED, Alignment.of(offRoute = false, outsideCorridor = false))
+    // One estimate outside the corridor is not yet a detour: the snap is not credible either.
+    assertEquals(Alignment.UNKNOWN, Alignment.of(offRoute = false, outsideCorridor = true))
+    assertEquals(Alignment.DEVIATING, Alignment.of(offRoute = true, outsideCorridor = false))
+    assertEquals(Alignment.DEVIATING, Alignment.of(offRoute = true, outsideCorridor = true))
     val f = fixture(listOf(0.0 to 80.0)) { k, at -> rawStep(if (k == 0) "depart" else "arrive", at) }
     assertEquals(Alignment.UNKNOWN, f.fields(2, null, Alignment.UNKNOWN)["alignment"])
     assertFalse(f.fields(2, null).containsKey("snappedLocation"))

@@ -32,9 +32,11 @@ async function openLocationSettings(device: boolean) {
  * remaining time/distance, voice, overview, Interrompi). Status lives in a reserved row, so position
  * quality, rerouting and pauses never move the banner, the strip or the camera's anchor.
  */
-export function NavigationPanel({ snapshot, destination, busy, error, intent, onRecenter, onOverview, onChromeLayout, onStop, onRetry, onMute }: NavigationState & {
+export function NavigationPanel({ snapshot, destination, busy, error, intent, northUp, onToggleNorthUp, onRecenter, onOverview, onChromeLayout, onStop, onRetry, onMute }: NavigationState & {
   destination?: string;
   following: boolean; intent: CameraIntent; onRecenter: () => void; onOverview: () => void;
+  /** Map orientation while following: north at the top, or the direction of travel. */
+  northUp: boolean; onToggleNorthUp: () => void;
   /** Heights of the banner and the bottom strip, so the camera anchors the puck between them. */
   onChromeLayout: (top: number, bottom: number, right?: number) => void;
   onStop: () => void; onRetry: () => void; onMute: () => void;
@@ -120,21 +122,23 @@ export function NavigationPanel({ snapshot, destination, busy, error, intent, on
     accessibilityRole="button" accessibilityHint="Apre i dettagli della navigazione"
     accessibilityLabel={`${arrival ? `Arrivo stimato alle ${arrival}, senza traffico` : paused ? 'Stima sospesa senza una posizione aggiornata' : 'Dettagli della guida'}${remainingDistance != null ? `, mancano ${remainingSeconds != null ? journeyDuration(remainingSeconds) + ' e ' : ''}${distance(remainingDistance)}` : ''}`}
     onPress={() => setDetailsOpen(true)}>
-    {arrival ? <View className="flex-row items-center gap-2">
-      <Num testID="navigation-arrival" maxFontSizeMultiplier={maxScale} className="text-xl font-semibold text-primary">{arrival}</Num>
-      <View className="shrink">
-        {stacked ? <Text maxFontSizeMultiplier={maxScale} className="text-sm text-secondary">arrivo stimato · senza traffico</Text> : <>
-          <Text numberOfLines={1} className="text-xs leading-4 text-secondary">arrivo stimato</Text>
-          <Text numberOfLines={1} className="text-xs leading-4 text-secondary">senza traffico</Text>
-        </>}
+    {/* Remaining time leads (it changes least and answers "how long"), then distance and the
+        clock time of arrival; the estimate is always labelled as one without traffic. */}
+    {arrival && remainingSeconds != null ? <>
+      <Display testID="navigation-remaining" maxFontSizeMultiplier={maxScale} size={26} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} className="text-primary">{journeyDuration(remainingSeconds)}</Display>
+      <Num maxFontSizeMultiplier={maxScale} numberOfLines={stacked ? undefined : 1} adjustsFontSizeToFit={!stacked} minimumFontScale={0.85} className="text-sm text-secondary">
+        {remainingDistance != null ? `${distance(remainingDistance)} · ` : ''}<Num testID="navigation-arrival" maxFontSizeMultiplier={maxScale} className="text-sm font-semibold text-primary">{arrival}</Num> arrivo
+      </Num>
+      <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} className="text-xs leading-4 text-secondary">stima senza traffico</Text>
+    </> : <>
+      <View className="flex-row items-center gap-1">
+        <Icon name="information-circle-outline" color={colors.textPrimary} size={20} />
+        <Text maxFontSizeMultiplier={maxScale} className="shrink text-base font-semibold leading-7 text-primary">{paused ? 'Stima sospesa' : snapshot.status === 'arrived' ? 'Guida terminata' : 'Dettagli'}</Text>
       </View>
-    </View> : <View className="flex-row items-center gap-1">
-      <Icon name="information-circle-outline" color={colors.textPrimary} size={20} />
-      <Text maxFontSizeMultiplier={maxScale} className="shrink text-base font-semibold leading-7 text-primary">{paused ? 'Stima sospesa' : 'Dettagli'}</Text>
-    </View>}
-    {remainingDistance != null
-      ? <Num maxFontSizeMultiplier={maxScale} numberOfLines={stacked ? undefined : 1} adjustsFontSizeToFit={!stacked} minimumFontScale={0.85} className="text-sm text-secondary">{remainingSeconds != null ? `${journeyDuration(remainingSeconds)} · ` : ''}{distance(remainingDistance)}</Num>
-      : null}
+      {remainingDistance != null
+        ? <Num maxFontSizeMultiplier={maxScale} numberOfLines={stacked ? undefined : 1} className="text-sm text-secondary">{remainingSeconds != null ? `${journeyDuration(remainingSeconds)} · ` : ''}{distance(remainingDistance)}</Num>
+        : null}
+    </>}
   </PressableSurface>
   );
   const controls = <>
@@ -180,26 +184,32 @@ export function NavigationPanel({ snapshot, destination, busy, error, intent, on
           </>}
         </View>
       </View>
-      {/* A close following turn takes priority over the optional departure direction. */}
-      <View style={{ height: compact ? 0 : metrics.thenRow }} className="flex-row items-center gap-2 overflow-hidden">
-        {then && !compact ? <>
-          <Text maxFontSizeMultiplier={maxScale} className="text-sm font-semibold text-secondary">Poi</Text>
-          <ManeuverGlyphImage glyph={maneuverGlyph(then)} size={22} color={colors.textSecondary} />
-          <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} className="min-w-0 flex-1 text-sm text-secondary">{thenText}</Text>
-        </> : departure && !compact ? (
-          <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}
-            className="min-w-0 flex-1 text-sm font-semibold text-secondary">{departure}</Text>
-        ) : null}
-      </View>
     </View>
 
-    {/* Status (reduced precision, rerouting, off route, paused, search signal) floats just below the
-        banner, clear of the attribution control, so it never competes with "Poi" for space and never
-        changes the layout. */}
-    {status ? <View pointerEvents="none" style={{ position: 'absolute', top: bannerHeight + 8, left: 60, right: side + 12 }} className="items-start">
-      <View style={[hairlines.floating, { borderRadius: 16 }]} className="px-3 py-1.5">
+    {/* Below the banner, over the map: a tab joined to the banner with the close following turn (or
+        the walking departure direction), then the status pill (reduced precision, rerouting, paused,
+        search signal). Neither reserves banner space, so the banner has no empty band and its height,
+        the camera anchor and the puck never move when they appear. The right edge stays free for the
+        map attribution and the orientation control. */}
+    {(then || departure) && !compact || status ? <View pointerEvents="none" style={{ position: 'absolute', top: bannerHeight, left: 0, right: side + 64 }} className="items-start gap-2">
+      {then && !compact ? <View testID="navigation-then" style={{ backgroundColor: colors.chrome, borderBottomRightRadius: 16, ...hairlines.bottom }}
+        className="max-w-full flex-row items-center gap-2 py-1.5 pl-4 pr-4">
+        <Text maxFontSizeMultiplier={maxScale} className="text-sm font-semibold text-secondary">Poi</Text>
+        <ManeuverGlyphImage glyph={maneuverGlyph(then)} size={24} color={colors.textPrimary} />
+        <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} className="shrink text-base font-semibold text-primary">{thenText}</Text>
+      </View> : departure && !compact ? <View style={{ backgroundColor: colors.chrome, borderBottomRightRadius: 16, ...hairlines.bottom }} className="max-w-full py-1.5 pl-4 pr-4">
+        <Text maxFontSizeMultiplier={maxScale} numberOfLines={1} className="text-sm font-semibold text-secondary">{departure}</Text>
+      </View> : null}
+      {status ? <View style={[hairlines.floating, { borderRadius: 16 }]} className="ml-3 px-3 py-1.5">
         <Num testID="navigation-status" accessibilityLiveRegion={searching ? 'none' : 'polite'} maxFontSizeMultiplier={maxScale} numberOfLines={2} className={`text-sm font-semibold ${statusTone}`}>{status}</Num>
-      </View>
+      </View> : null}
+    </View> : null}
+
+    {/* Orientation below the map attribution (top right of the map): direction of travel or north up. */}
+    {!terminal && snapshot.route ? <View pointerEvents="box-none" style={{ position: 'absolute', top: bannerHeight + 64, right: side + 8 }}>
+      <IconButton floating icon={northUp ? 'compass-outline' : 'navigate-circle-outline'}
+        label={northUp ? 'Mappa con il nord in alto. Orienta nella direzione di marcia' : 'Mappa orientata nella direzione di marcia. Metti il nord in alto'}
+        onPress={onToggleNorthUp} />
     </View> : null}
 
     <View pointerEvents="box-none" className="flex-1" />

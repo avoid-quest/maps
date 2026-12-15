@@ -30,7 +30,11 @@ export function createConfig(env: BuildEnv): ExpoConfig {
     // Android night mode follows the system; ThemeProvider applies an in-app Chiaro/Scuro override at runtime.
     userInterfaceStyle: 'automatic',
     newArchEnabled: true,
-    extra: { diagnosticsRevision: buildRevision && /^[a-f0-9]{40}$/.test(buildRevision) ? buildRevision : 'development', ...(qa ? { qaEndpoint: qa } : {}) },
+    extra: {
+      diagnosticsRevision: buildRevision && /^[a-f0-9]{40}$/.test(buildRevision) ? buildRevision : 'development', ...(qa ? { qaEndpoint: qa } : {}),
+      // Emulator GPS replays (tests/android-qa/gps) log guidance coordinates: QA builds that ask for it only.
+      ...(qa && env.AVOID_MAPS_GUIDANCE_TRACE === '1' ? { guidanceTrace: true } : {}),
+    },
     android: {
       // A QA APK can never replace an installed release: its own package, data and mock endpoints.
       package: isDevelopment ? 'quest.avoid.maps.dev' : qa ? 'quest.avoid.maps.qa' : 'quest.avoid.maps',

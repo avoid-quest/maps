@@ -27,15 +27,22 @@ const COMBINED: Record<string, Partial<Modes>> = {
   'transit-disrupted': { plan: 'cancelled', stops: 'cancelled', alerts: 'active' },
   'slow-network': { photon: 'slow', osrm: 'slow', plan: 'slow', stops: 'slow', transitous: 'slow' },
   'providers-down': { photon: 'error', osrm: 'error', plan: 'error', stops: 'error', transitous: 'error' },
+  // Normal answers, but connections stay open and the server closes them after keepAliveMs idle,
+  // as many production servers do. A client must not report a dropped idle socket as an outage.
+  'stale-keepalive': {},
 };
+/** Presets that keep connections alive by default; every other preset closes each connection after its answer. */
+const KEEP_ALIVE_PRESETS: Record<string, number> = { 'stale-keepalive': 5_000 };
 export const PRESETS: Record<string, Partial<Modes>> = {
   ...Object.fromEntries((Object.keys(PROVIDER_MODES) as Provider[]).flatMap(provider =>
     PROVIDER_MODES[provider].filter(mode => mode !== NORMAL[provider]).map(mode => [`${provider}-${mode}`, { [provider]: mode }]))),
   ...COMBINED,
 };
 
-export interface Scenario { name: string; modes: Modes; slowMs: number; hangMs: number }
-export interface ScenarioRequest { name?: unknown; modes?: unknown; slowMs?: unknown; hangMs?: unknown }
+/** `keepAliveMs` 0 closes every connection after its answer (deterministic for device tests); a positive
+ * value keeps it open and closes it from the server after that many idle milliseconds. */
+export interface Scenario { name: string; modes: Modes; slowMs: number; hangMs: number; keepAliveMs: number }
+export interface ScenarioRequest { name?: unknown; modes?: unknown; slowMs?: unknown; hangMs?: unknown; keepAliveMs?: unknown }
 
 /** A preset by name, optionally refined per provider. Unknown names or modes are rejected, never ignored. */
 export function resolveScenario(request: ScenarioRequest, defaults: { slowMs: number; hangMs: number }): Scenario {
@@ -54,8 +61,9 @@ export function resolveScenario(request: ScenarioRequest, defaults: { slowMs: nu
   }
   const duration = (value: unknown, fallback: number) => {
     if (value === undefined) return fallback;
-    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 120_000) throw new Error('slowMs and hangMs must be integers from 0 to 120000.');
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 120_000) throw new Error('slowMs, hangMs and keepAliveMs must be integers from 0 to 120000.');
     return value;
   };
-  return { name, modes, slowMs: duration(request.slowMs, defaults.slowMs), hangMs: duration(request.hangMs, defaults.hangMs) };
+  return { name, modes, slowMs: duration(request.slowMs, defaults.slowMs), hangMs: duration(request.hangMs, defaults.hangMs),
+    keepAliveMs: duration(request.keepAliveMs, KEEP_ALIVE_PRESETS[name] ?? 0) };
 }

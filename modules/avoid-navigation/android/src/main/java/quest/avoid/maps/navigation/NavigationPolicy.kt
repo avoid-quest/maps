@@ -208,17 +208,82 @@ class FixAdmission<T>(private val policy: ModeFixPolicy, nowMs: Long, startedImm
 }
 
 /**
+ * Refuses a fix farther from the last admitted raw fix than the mode's top speed allows (beyond
+ * 30 s nothing is judged). It compares measurements only: a filter estimate that coasted on a stale
+ * velocity must never decide whether a new measurement is believable, or after an outage it would
+ * reject the very fixes that could correct it.
+ */
+class JumpGuard(private val maximumSpeed: Double) {
+  private class Fix(val nanos: Long, val latitude: Double, val longitude: Double, val accuracy: Double)
+  private var last: Fix? = null
+
+  fun implausible(nanos: Long, latitude: Double, longitude: Double, accuracyMeters: Double): Boolean {
+    val previous = last ?: return false
+    if (!NavigationGeometry.valid(latitude, longitude)) return false
+    val seconds = (nanos - previous.nanos) / 1e9
+    val accuracy = if (accuracyMeters.isFinite() && accuracyMeters > 0) accuracyMeters else 0.0
+    return seconds > 0 && seconds < 30 && NavigationGeometry.distance(previous.latitude, previous.longitude, latitude, longitude) >
+      maximumSpeed * seconds + previous.accuracy + accuracy
+  }
+
+  /** A fix admission accepted (including one counting towards recovery). */
+  fun admitted(nanos: Long, latitude: Double, longitude: Double, accuracyMeters: Double) {
+    if (!NavigationGeometry.valid(latitude, longitude)) return
+    if (last?.let { nanos <= it.nanos } == true) return
+    last = Fix(nanos, latitude, longitude, if (accuracyMeters.isFinite() && accuracyMeters > 0) accuracyMeters else 0.0)
+  }
+
+  fun reset() { last = null }
+}
+
+/**
+ * Prefers satellite fixes. A network (Wi-Fi or cell) fix arriving between GPS samples is often tens
+ * of metres away from them, and alternating the two makes the position jump every second. While a
+ * GPS sample arrived within [gpsHoldMillis], another provider's fix is used only when it is clearly
+ * more precise than that sample. A re-delivered copy of the GPS sample (the platform fused provider
+ * reports the same sample time) passes through for admission's duplicate check. Provider codes are
+ * those of the session log: gps, fused, network, other.
+ */
+class ProviderPreference(private val gpsHoldMillis: Long = 3_000) {
+  private var lastGpsNanos: Long? = null
+  private var lastGpsAccuracy = Double.NaN
+  /** Non-satellite fixes skipped while satellite fixes were flowing (diagnostics). */
+  var skipped = 0; private set
+
+  fun admit(provider: String, sampleNanos: Long, accuracyMeters: Double): Boolean {
+    val gps = lastGpsNanos
+    if (provider == "gps") {
+      if (gps == null || sampleNanos > gps) { lastGpsNanos = sampleNanos; lastGpsAccuracy = accuracyMeters }
+      return true
+    }
+    if (gps == null || kotlin.math.abs(sampleNanos - gps) < SAME_SAMPLE_NANOS) return true
+    val sinceGps = sampleNanos - gps
+    if (sinceGps > gpsHoldMillis * 1_000_000L) return true
+    val clearlyBetter = accuracyMeters.isFinite() && accuracyMeters > 0 && lastGpsAccuracy.isFinite() && accuracyMeters < 0.5 * lastGpsAccuracy
+    if (sinceGps > 0 && clearlyBetter) return true
+    skipped++
+    return false
+  }
+
+  fun reset() { lastGpsNanos = null; lastGpsAccuracy = Double.NaN; skipped = 0 }
+
+  private companion object { const val SAME_SAMPLE_NANOS = 200_000_000L }
+}
+
+/**
  * Off-route state judged only by tight fixes. Coarse fixes, and location loss followed by a coarse
  * recovery, can neither declare nor clear deviation; a new route or a tight on-route fix clears it.
+ * One stray fix is not a detour: off route needs [fixesBeforeOffRoute] consecutive tight fixes
+ * outside the corridor, and a reroute [fixesBeforeReroute].
  */
-class DeviationLatch(private val fixesBeforeReroute: Int = 3) {
+class DeviationLatch(private val fixesBeforeOffRoute: Int = 2, private val fixesBeforeReroute: Int = 3) {
   var offRoute = false; private set
   private var tightOffRouteFixes = 0
   /** Returns true when a reroute is due (the caller still applies the reroute budget). */
   fun update(judged: Boolean, deviation: Boolean): Boolean {
     if (!judged) return false
-    offRoute = deviation
     tightOffRouteFixes = if (deviation) tightOffRouteFixes + 1 else 0
+    offRoute = deviation && (offRoute || tightOffRouteFixes >= fixesBeforeOffRoute)
     return deviation && tightOffRouteFixes >= fixesBeforeReroute
   }
   /** Location loss pauses the count but keeps an established deviation. */
@@ -236,24 +301,34 @@ internal class RoadProgressPolicy {
   private var arrivalFixes = 0
   private var holding = false
   private var uncertainFixes = 0
+  private var mismatchFixes = 0
   val offRoute get() = deviation.offRoute
   /** An explicit escape from a persistent mismatch inside the automatic reroute limit. */
   val canRecalculate get() = uncertainFixes >= 3
 
   data class Result(val judged: Boolean, val offRoute: Boolean, val rerouteDue: Boolean, val arrived: Boolean, val projectionUncertain: Boolean)
 
-  fun update(policy: ModeFixPolicy, accuracy: Double, offset: Double, complete: Boolean, toManeuver: Double = Double.POSITIVE_INFINITY): Result {
-    val judged = offset.isFinite() && accuracy > 0 && accuracy <= policy.deviationAccuracyMeters
+  /**
+   * [judgeable] is false for a position the filter rejected as an outlier and replaced by its
+   * prediction: it keeps progress moving but is evidence of neither deviation, a missed junction nor arrival.
+   */
+  fun update(policy: ModeFixPolicy, accuracy: Double, offset: Double, complete: Boolean, toManeuver: Double = Double.POSITIVE_INFINITY,
+    judgeable: Boolean = true): Result {
+    val judged = judgeable && offset.isFinite() && accuracy > 0 && accuracy <= policy.deviationAccuracyMeters
     val deviationLimit = RoadGuidancePolicy.maximumDeviationMeters(policy.mode)
     val rerouteDue = deviation.update(judged, offset > deviationLimit)
+    if (!judgeable) { arrivalFixes = 0; return Result(false, offRoute, false, false, holding) }
     // A missed junction can pin the countdown at zero for another 45–50 m.
     // Withhold the turn when the route itself is farther away than the countdown.
     // Allow ordinary sidewalk offsets and 5 m of hysteresis before resuming.
     // Even a coarse fix outside the corridor makes the snap unsafe for prompts,
     // but only the separate tight-fix latch above may trigger a reroute.
+    // One stray position at a junction must not blank the turn: withhold it from the second in a row.
     val margin = if (holding) 5.0 else 0.0
-    holding = !complete && !offRoute && (!offset.isFinite() || offset + margin > deviationLimit ||
+    val mismatch = !complete && !offRoute && (!offset.isFinite() || offset + margin > deviationLimit ||
       (offset + margin > maxOf(20.0, accuracy) && offset + margin > toManeuver))
+    mismatchFixes = if (mismatch) mismatchFixes + 1 else 0
+    holding = mismatch && (holding || !offset.isFinite() || mismatchFixes >= HOLD_AFTER_FIXES)
     uncertainFixes = if (holding && judged) uncertainFixes + 1 else 0
     val near = complete && !offRoute && accuracy > 0 && accuracy <= policy.maximumGuidanceAccuracyMeters &&
       offset <= RoadGuidancePolicy.arrivalRadiusMeters.toDouble()
@@ -262,7 +337,9 @@ internal class RoadProgressPolicy {
   }
 
   fun pause() { arrivalFixes = 0; uncertainFixes = 0; deviation.pause() }
-  fun reset() { pause(); deviation.reset(); holding = false }
+  fun reset() { pause(); deviation.reset(); holding = false; mismatchFixes = 0 }
+
+  private companion object { const val HOLD_AFTER_FIXES = 2 }
 }
 
 /** Fences a Start/Resume command across its foreground wait: a Stop issued meanwhile wins. */

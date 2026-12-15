@@ -27,6 +27,9 @@ export interface MapCamera {
   guidanceRecenter: number;
   /** Changes on every explicit overview request; the remaining route is framed once per value. */
   guidanceOverview: number;
+  /** Road guidance keeps north at the top instead of the direction of travel (stored on the device). */
+  guidanceNorthUp: boolean;
+  toggleGuidanceNorthUp(): void;
   /** Changes when the user asks to frame the planning route again. */
   frameRevision: number;
   /** The launch overview, a restored view, a fix, or a view the user chose. */
@@ -63,6 +66,7 @@ export interface MapCamera {
 }
 
 const viewportStore = createViewportStore(AsyncStorage);
+const NORTH_UP_KEY = 'avoid-maps:guidance-north-up';
 
 /** Whether a settled view differs from the launch overview (about 50 m or a quarter zoom level). */
 export function movedFromOverview(center: Coordinate, zoom: number): boolean {
@@ -85,6 +89,16 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
   const [guidanceIntent, setGuidanceIntent] = useState<CameraIntent>('follow');
   const [guidanceRecenter, setGuidanceRecenter] = useState(0);
   const [guidanceOverview, setGuidanceOverview] = useState(0);
+  const [guidanceNorthUp, setGuidanceNorthUp] = useState(false);
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(NORTH_UP_KEY).then(value => { if (active && value === '1') setGuidanceNorthUp(true); }, () => undefined);
+    return () => { active = false; };
+  }, []);
+  const toggleGuidanceNorthUp = useCallback(() => setGuidanceNorthUp(current => {
+    void AsyncStorage.setItem(NORTH_UP_KEY, current ? '0' : '1').catch(() => undefined);
+    return !current;
+  }), []);
   const intentEvent = useCallback((event: CameraIntentEvent) => setGuidanceIntent(current => nextIntent(current, event)), []);
   const [frameRevision, setFrameRevision] = useState(0);
   const [view, setView] = useState<CameraView>(resume ? 'restored' : 'overview');
@@ -182,5 +196,5 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
   }), [setCenter, setCameraZoom, setSearchCenter, scheduleSave, intentEvent]);
   const following = guidanceIntent === 'follow';
   const bookmark = () => ({ center: viewportRef.current, zoom: zoomRef.current, areaChanged, searchCenter: searchCenterRef.current, exploration: exploration.current });
-  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, frameRevision, view, viewCenter, bookmark, ...actions };
+  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, guidanceNorthUp, toggleGuidanceNorthUp, frameRevision, view, viewCenter, bookmark, ...actions };
 }

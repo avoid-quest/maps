@@ -95,6 +95,28 @@ test('OSRM fixtures give walk, bike and car previews with Italian maneuvers', as
   }
 });
 
+test('GPS replay routes: the recorded public route between a trace\'s endpoints, in both geometry formats', async () => {
+  scenario({ name: 'normal' });
+  const origin = { latitude: 45.05641, longitude: 7.683598 };
+  for (const [mode, destination, steps] of [['car', { latitude: 45.0757, longitude: 7.6697 }, 14], ['bicycle', { latitude: 45.0648, longitude: 7.695 }, 7]] as const) {
+    const [plan] = await planRoutes({ from: origin, to: destination, mode });
+    assert.equal(plan!.legs[0]!.steps.length, steps, mode);
+    assert.ok(plan!.distanceMeters > 1500, 'a real street route, not the synthetic L');
+    const path = `/${mode === 'car' ? 'routed-car' : 'routed-bike'}/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}`;
+    type Step = { geometry: unknown; intersections: unknown; maneuver: { bearing_before: unknown; bearing_after: unknown } };
+    const native = await fetchJSON<{ routes: { legs: { steps: Step[] }[] }[] }>(providerUrl('fossgis', `${path}?steps=true&overview=full&geometries=polyline6&alternatives=false`), {}, 'fossgis');
+    const decoded = parseRoadRoute(native as unknown as Parameters<typeof parseRoadRoute>[0], mode).geometry;
+    assert.equal(decoded.length, plan!.geometry.length);
+    for (const step of native.routes[0]!.legs[0]!.steps) {
+      assert.ok(typeof step.geometry === 'string' && Array.isArray(step.intersections));
+      assert.ok(Number.isInteger(step.maneuver.bearing_before) && Number.isInteger(step.maneuver.bearing_after));
+    }
+  }
+  // Elsewhere, such as a reroute, the synthetic route answers.
+  const [other] = await planRoutes({ from: FROM, to: TO, mode: 'car' });
+  assert.equal(other!.legs[0]!.steps.length, 3);
+});
+
 test('OSRM failures become the app’s retryable route errors', async () => {
   const cases = [['no-route', 'unavailable', /HTTP 400/], ['error', 'unavailable', /HTTP 500/], ['malformed', 'invalid', /non validi/],
     ['rate-limit', 'rate-limit', /limitato/], ['hang', 'network', /Connessione/]] as const;
@@ -195,4 +217,44 @@ test('Transitous fixtures give rail boards with tracks, a platform change and on
   await assert.rejects(client.getRailStationBoard(station), serviceError('unavailable', /Stazione non trovata su Transitous/));
   scenario({ name: 'transitous-error' }); client.clearCache();
   await assert.rejects(client.getRailStationBoard(station), serviceError('unavailable', /HTTP 500/));
+});
+
+/** JSON paths and value types, arrays merged across their items: `stop.routes[].mode: string`. */
+function shape(value: unknown, path = '', into = new Map<string, Set<string>>()): Map<string, Set<string>> {
+  const add = (type: string) => { if (!into.has(path)) into.set(path, new Set()); into.get(path)!.add(type); };
+  if (Array.isArray(value)) { add('array'); for (const item of value) shape(item, path + '[]', into); }
+  else if (value && typeof value === 'object') { add('object'); for (const [key, item] of Object.entries(value)) shape(item, path ? `${path}.${key}` : key, into); }
+  else add(value === null ? 'null' : typeof value);
+  return into;
+}
+
+// Every field path of a recorded live answer exists in the mock's answer to the same app query, with the same
+// JSON types (null aside). The app may ask for fields a recording predates, so extra mock paths are allowed.
+test('the mock answers the app’s MATO stop queries in the shapes recorded from the live server', async () => {
+  const { readFileSync } = await import('node:fs');
+  const recorded = (name: string) => JSON.parse(readFileSync(new URL(`../../fixtures/mato/${name}.json`, import.meta.url), 'utf8')) as { data: unknown };
+  const answers: { query: string; data: unknown }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await realFetch(input, init);
+    if (String(input).includes('/mato/')) answers.push({ query: String(init?.body ?? ''), data: (await response.clone().json() as { data: unknown }).data });
+    return response;
+  }) as typeof fetch;
+  try {
+    scenario({ name: 'normal' });
+    await fetchAreaStops(CASTELLO);
+    await fetchStopBoard('gtt:472');
+    await fetchLineStops('4');
+  } finally { globalThis.fetch = realFetch; }
+  const answer = (operation: string) => answers.find(item => item.query.includes(operation))!.data;
+  const cases: [string, unknown][] = [['area-castello', answer('stopsByRadius')], ['board-472', answer('stoptimesForPatterns')],
+    ['routes-4', answer('routes(name')], ['route-4U', answer('route(id')]];
+  for (const [file, served] of cases) {
+    const live = shape(recorded(file).data); const mocked = shape(served);
+    for (const [path, types] of live) {
+      assert.ok(mocked.has(path), `${file}: the mock omits ${path}`);
+      const liveTypes = [...types].filter(type => type !== 'null'); const mockTypes = [...mocked.get(path)!].filter(type => type !== 'null');
+      if (liveTypes.length && mockTypes.length) assert.deepEqual(mockTypes.sort(), liveTypes.sort(), `${file}: ${path} types`);
+    }
+  }
 });

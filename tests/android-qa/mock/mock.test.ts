@@ -147,3 +147,25 @@ test('Rome time helpers follow daylight saving changes and OTP service days', as
     } finally { await fixed.close(); }
   }
 });
+
+test('connections close after each answer unless a scenario keeps them alive', async () => {
+  const { request } = await import('node:http');
+  const get = (agent: import('node:http').Agent) => new Promise<{ connection?: string; socket: unknown }>((resolve, reject) => {
+    const call = request(`${mock.url}/photon/api/?q=museo`, { agent }, response => {
+      response.resume(); response.on('end', () => resolve({ connection: response.headers.connection, socket: call.socket }));
+    });
+    call.on('error', reject); call.end();
+  });
+  await fetch(`${mock.url}/__reset`, { method: 'POST' });
+  const { Agent } = await import('node:http');
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  assert.equal((await get(agent)).connection, 'close');
+  const state = await (await post('/__scenario', { name: 'stale-keepalive', keepAliveMs: 200 })).json() as { keepAliveMs: number };
+  assert.equal(state.keepAliveMs, 200);
+  const first = await get(agent);
+  assert.equal(first.connection, 'keep-alive');
+  const closed = new Promise<void>(resolve => (first.socket as import('node:net').Socket).once('close', () => resolve()));
+  await closed;
+  agent.destroy();
+  assert.equal(((await (await post('/__scenario', { name: 'normal' })).json()) as { keepAliveMs: number }).keepAliveMs, 0);
+});
