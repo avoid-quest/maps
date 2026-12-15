@@ -16,12 +16,14 @@ export interface ActiveRefreshOptions<T> {
   load(signal: AbortSignal): Promise<RefreshResult<T>>;
   onSuccess(value: T): void;
   onError(error: unknown): void;
+  /** A provider limit, unlike an offline failure, still applies to an explicit retry. */
+  onRetryDelayed?(seconds: number): void;
   onLoadingChange?(loading: boolean): void;
   timing?: RefreshTiming;
 }
 export interface ActiveRefresh {
   setActive(active: boolean): void;
-  refresh(): void;
+  refresh(intent?: 'manual' | 'automatic'): void;
   dispose(): void;
 }
 const defaultTiming: RefreshTiming = {
@@ -48,11 +50,14 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
   let armed = false;
   let disposed = false;
   let manualPending = false;
+  // A requested load remains unfinished if Home cancels it. Only a consumer
+  // that still needs a result can ask to resume it. A poll carries no intent.
+  let unfinishedRequest = false;
   let timer: unknown;
   let hasTimer = false;
   let generation = 0;
   let pollAt = 0;
-  let retryAt = 0;
+  let blockedUntil = 0;
   let failures = 0;
   let loading = false;
   let inFlight: { abort: AbortController; generation: number } | undefined;
@@ -77,8 +82,9 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
   function pump() {
     clearTimer();
     if (disposed || !active || !armed || inFlight || (!manualPending && interval === null)) return;
-    // Explicit refresh can bypass a successful poll's deadline, never retry cooldown.
-    const deadline = manualPending ? retryAt : Math.max(pollAt, retryAt);
+    // A person who just reconnected can try again now. The provider queue still
+    // enforces cross-query spacing. Automatic retries retain exponential backoff.
+    const deadline = manualPending ? blockedUntil : Math.max(pollAt, blockedUntil);
     const remaining = deadline - timing.monotonicNow();
     if (remaining > 0) {
       hasTimer = true;
@@ -106,6 +112,7 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
     if (disposed || !active || inFlight) return;
     const request = { abort: new AbortController(), generation };
     inFlight = request;
+    unfinishedRequest = manualPending;
     manualPending = false;
     // An interrupted request retains a bounded deadline across quick hide/resume.
     if (interval !== null) pollAt = timing.monotonicNow() + interval;
@@ -116,18 +123,20 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
         if (!valid(request)) return;
         const result = await options.load(request.abort.signal);
         if (!valid(request)) return;
+        unfinishedRequest = false;
         failures = 0;
-        retryAt = 0;
+        blockedUntil = 0;
         pollAt = nextSuccessDeadline(result, timing.monotonicNow());
         notify(() => options.onSuccess(result.value));
       } catch (error) {
         if (!valid(request)) return;
+        unfinishedRequest = false;
         failures = Math.min(failures + 1, 20);
         const base = interval ?? RATE_LIMIT_MS;
         const rateLimited = typeof error === 'object' && error !== null && 'kind' in error && error.kind === 'rate-limit';
         const delay = Math.max(rateLimited ? RATE_LIMIT_MS : 0, Math.min(MAX_BACKOFF_MS, base * 2 ** (failures - 1)));
-        retryAt = timing.monotonicNow() + delay;
-        pollAt = retryAt;
+        pollAt = timing.monotonicNow() + delay;
+        blockedUntil = rateLimited ? pollAt : 0;
         notify(() => options.onError(error));
       } finally {
         // Even an abort-ignoring promise occupies this slot until it settles.
@@ -143,19 +152,24 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
       active = next;
       if (!next) {
         generation++;
-        manualPending = false;
+        // A second app switch can precede settlement of the aborted transport.
+        // Do not lose the one continuation already queued behind it.
+        if (!unfinishedRequest) manualPending = false;
         clearTimer();
         inFlight?.abort.abort();
         setLoading(false);
       } else pump();
     },
-    refresh() {
+    refresh(intent = 'manual') {
       if (disposed) return;
       armed = true;
       // A valid pending request satisfies repeated taps. An aborted request still
       // holds the slot, but a new explicit intent can wait for its settlement.
       if (inFlight && !inFlight.abort.signal.aborted) return;
+      if (intent === 'automatic' && failures > 0 && !unfinishedRequest) { pump(); return; }
       manualPending = true;
+      const seconds = Math.ceil((blockedUntil - timing.monotonicNow()) / 1000);
+      if (active && seconds > 0 && intent === 'manual') notify(() => options.onRetryDelayed?.(seconds));
       pump();
     },
     dispose() {

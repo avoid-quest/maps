@@ -1,6 +1,6 @@
-import { useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { createFeatureContext } from './feature-context';
-import { initialTaskState, taskReducer, type TaskAction, type TaskState } from './task-model';
+import { initialTaskState, type TaskAction, type TaskState } from './task-model';
 import { createTaskStore, type TaskTransitionListener } from './task-store';
 
 export type { TaskTransitionListener } from './task-store';
@@ -17,9 +17,9 @@ export interface TaskModel {
  * them. Transition listeners give features that synchronous hook without letting
  * them own task state.
  */
-export function useTaskModel(): TaskModel {
-  const [state, apply] = useReducer(taskReducer, initialTaskState);
-  const [store] = useState(() => createTaskStore(apply));
+export function useTaskModel(initial = initialTaskState): TaskModel {
+  const [state, apply] = useState(initial);
+  const [store] = useState(() => createTaskStore(apply, initial));
   return { state, getState: store.getState, dispatch: store.dispatch, subscribeTransitions: store.subscribe };
 }
 

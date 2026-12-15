@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 import { parseTransitRoutes, type MatoResponse } from '../services/routing';
 import { createSavedTravel } from '../services/saved-travel';
 import { guidanceStart } from '../features/planner/transit-journey';
-import { BridgePayloadError, bridgeSafetyProblem, nativeRoadStart, nativeTransitPlan, nativeTransitStart } from './navigation-payload';
+import { BridgePayloadError, bridgeSafetyProblem, nativeRoadStart, nativeTransitPlan, nativeTransitStart, restoredTransitPlan } from './navigation-payload';
 
 const T = Date.parse('2026-11-02T11:00:00Z');
 const at = (minutes: number) => T + minutes * 60_000;
@@ -32,15 +33,15 @@ const endpoints = { origin: { latitude: 45.07, longitude: 7.68 }, destination: {
 
 test('root cause: the UI plan carries undefined fields, which the Expo bridge cannot convert', () => {
   const [plan] = parseTransitRoutes(mato, T);
-  const start = guidanceStart('transit', plan!, false, endpoints);
+  const start = guidanceStart('transit', plan!, false, endpoints, T);
   assert.equal(start?.kind, 'transit');
   // Exactly what startTransitNavigation used to send: walk legs have line/headsign/tripId === undefined.
   assert.match(bridgeSafetyProblem(start!.options) ?? '', /^payload\.plan\.legs\[0\]\.line: undefined$/);
 });
 
-test('the native transit payload is bridge-safe and carries exactly what TransitJourneyEngine reads', () => {
+test('the transit checkpoint is bridge-safe and keeps stop and trip identity for a resumed boarding', () => {
   const [plan] = parseTransitRoutes(mato, T);
-  const start = guidanceStart('transit', plan!, false, endpoints)!;
+  const start = guidanceStart('transit', plan!, false, endpoints, T)!;
   assert.equal(start.kind, 'transit');
   const payload = nativeTransitStart(start.kind === 'transit' ? start.options : (undefined as never));
   assert.equal(bridgeSafetyProblem(payload), null);
@@ -54,12 +55,35 @@ test('the native transit payload is bridge-safe and carries exactly what Transit
   const bus = payload.plan.legs[3]!;
   assert.equal(bus.line, '68');
   assert.equal(bus.headsign, 'CAPPUCCINI');
-  assert.deepEqual(bus.fromStop, { coordinate: { latitude: 45.064, longitude: 7.659 } });
+  assert.equal(bus.fromStop.id, plan!.legs[3]!.fromStop?.id);
+  assert.equal(bus.fromStop.code, '3');
+  assert.deepEqual(bus.fromStop.coordinate, { latitude: 45.064, longitude: 7.659 });
+  assert.equal(bus.tripId, plan!.legs[3]!.tripId);
   assert.equal('intermediateStops' in bus, false);
-  assert.equal('scheduledDepartureAt' in bus, false);
+  assert.equal(bus.scheduledDepartureAt, plan!.legs[3]!.scheduledDepartureAt);
   assert.equal(payload.plan.legs[1]!.headsign, undefined, 'an absent headsign is omitted, not sent');
   assert.equal('headsign' in payload.plan.legs[1]!, false);
   for (const leg of payload.plan.legs) assert.ok(leg.departureAt > 0 && leg.arrivalAt >= leg.departureAt);
+});
+
+test('a remounted transfer keeps leg shapes, stop identity and source times without inventing intermediate stops', () => {
+  const [plan] = parseTransitRoutes(mato, T);
+  const stored = nativeTransitPlan(plan!);
+  const snapshot = {
+    sessionId: 'session', revision: 1, mode: 'transit' as const, status: 'navigating' as const, canRetry: false,
+    voice: 'unavailable' as const, notificationGranted: false, manualTransit: true,
+    route: { source: stored.source, fetchedAt: stored.fetchedAt, geometry: stored.geometry, transitLegs: stored.legs },
+    transit: { phase: 'transfer' as const, legIndex: 2, legCount: stored.legs.length, timingStatus: 'unknown' as const,
+      fetchedAt: T, canConfirmWalking: true, canConfirmBoarding: false, canConfirmAlighting: false },
+  };
+  const restored = restoredTransitPlan(snapshot)!;
+  assert.equal(restored.transferCount, 1);
+  assert.equal(restored.legs[3]!.fromStop?.code, '3');
+  assert.equal(restored.legs[3]!.tripId, plan!.legs[3]!.tripId);
+  assert.equal(restored.legs[3]!.scheduledDepartureAt, plan!.legs[3]!.scheduledDepartureAt);
+  assert.equal(restored.legs[3]!.intermediateStops, undefined);
+  assert.deepEqual(restored.legs[3]!.geometry, plan!.legs[3]!.geometry);
+  assert.equal(restoredTransitPlan({ ...snapshot, transit: { ...snapshot.transit, fetchedAt: T + 1 } }), null);
 });
 
 test('a journey restored from saved travel is also sent bridge-safe', async () => {
@@ -71,7 +95,7 @@ test('a journey restored from saved travel is also sent bridge-safe', async () =
   assert.equal(await store.saveJourney({ query: { from: endpoints.origin, to: endpoints.destination, mode: 'transit', transitTime: { kind: 'now' } }, originLabel: 'A', destinationLabel: 'B', plan: plan! }), true);
   const reloaded = createSavedTravel();
   await reloaded.initialize(storage);
-  const restored = reloaded.getSnapshot().journey!.plan;
+  const restored = reloaded.getSnapshot().journeys[0]!.plan;
   assert.notEqual(bridgeSafetyProblem({ plan: restored }), null, 'the saved copy keeps undefined optional fields too');
   assert.equal(bridgeSafetyProblem(nativeTransitStart({ plan: restored, ...endpoints })), null);
   assert.deepEqual(nativeTransitPlan(restored), nativeTransitPlan(plan!));
@@ -91,9 +115,9 @@ test('road Start sends only the destination point and mode; unsafe values never 
 
 test('road and walking-only plans never produce a transit Start, and the platform sends the explicit payloads', () => {
   const [plan] = parseTransitRoutes(mato, T);
-  assert.equal(guidanceStart('walk', plan!, false, endpoints), null);
-  assert.equal(guidanceStart('transit', plan!, true, endpoints), null);
-  assert.equal(guidanceStart('transit', { ...plan!, legs: plan!.legs.filter(leg => !leg.transitLeg) }, false, endpoints), null);
+  assert.equal(guidanceStart('walk', plan!, false, endpoints, T), null);
+  assert.equal(guidanceStart('transit', plan!, true, endpoints, T), null);
+  assert.equal(guidanceStart('transit', { ...plan!, legs: plan!.legs.filter(leg => !leg.transitLeg) }, false, endpoints, T), null);
   const source = readFileSync(new URL('../platform/navigation.ts', import.meta.url), 'utf8');
   assert.match(source, /startNavigation\(nativeRoadStart\(options\)\)/);
   assert.match(source, /startTransitNavigation\(nativeTransitStart\(options\)\)/);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createNavigationController } from './navigation-controller';
 import { idleNavigation, navigationLocationForReplan, type NavigationPlatform, type NavigationSnapshot } from '../../domain/navigation';
 import type { RoutePlan } from '../../domain/types';
+import { prepareNavigation } from '../../domain/navigation-permissions';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -14,7 +15,8 @@ const options = { destination: { latitude: 45, longitude: 7 }, mode: 'walk' as c
 const snapshot = (revision: number, status: NavigationSnapshot['status'] = 'navigating'): NavigationSnapshot => ({
   ...idleNavigation, revision, status, sessionId: 'session', mode: 'walk', canRetry: status === 'interrupted',
 });
-function fixture(overrides: Partial<NavigationPlatform> = {}, record?: Parameters<typeof createNavigationController>[1]) {
+function fixture(overrides: Partial<NavigationPlatform> = {}, record?: Parameters<typeof createNavigationController>[1], now?: () => number,
+  wallClock?: () => number) {
   const calls: string[] = [];
   let listener: (value: NavigationSnapshot) => void = () => {};
   const platform: NavigationPlatform = {
@@ -30,7 +32,7 @@ function fixture(overrides: Partial<NavigationPlatform> = {}, record?: Parameter
     subscribe: callback => { listener = callback; return () => { calls.push('unsubscribe'); }; },
     ...overrides,
   };
-  const controller = createNavigationController(platform, record);
+  const controller = createNavigationController(platform, record, now, wallClock);
   const disconnect = controller.connect();
   return { controller, calls, disconnect, emit: (value: NavigationSnapshot) => listener(value) };
 }
@@ -51,6 +53,20 @@ test('a delayed initial read cannot replace a more recent native event', async (
   read.resolve(snapshot(1, 'interrupted'));
   await Promise.resolve();
   assert.equal(controller.getSnapshot().snapshot.revision, 10);
+});
+
+test('a recovered turn cancels a pending recalculation before it contacts the route provider', async () => {
+  const ready = deferred<void>();
+  const { controller, calls, emit } = fixture({ prepareStart: () => ready.promise });
+  emit({ ...snapshot(1), canRetry: true, projectionUncertain: true });
+  const attempt = controller.retry();
+  emit(snapshot(2));
+  ready.resolve();
+  await attempt;
+  assert.deepEqual(calls, ['read']);
+  emit({ ...snapshot(3), canRetry: true, projectionUncertain: true });
+  await controller.retry();
+  assert.deepEqual(calls, ['read', 'retry']);
 });
 
 test('Start waits for known native session state and a failed read never assumes the service is idle', async () => {
@@ -396,6 +412,26 @@ test('a provider-disabled session records location-disabled', async () => {
   assert.deepEqual(recorded, ['degraded', 'location-disabled']);
 });
 
+test('a double tap cannot silently board and alight, and undo is available immediately', async () => {
+  let time = 0;
+  let revision = 1;
+  const actions: string[] = [];
+  const transit = () => ({ ...snapshot(++revision), mode: 'transit' as const });
+  const { controller, emit } = fixture({
+    confirmTransitStep: async (_id, action) => { actions.push(action); return transit(); },
+  }, undefined, () => time);
+  emit(transit());
+  await controller.confirmTransit('board');
+  time += 175;
+  await controller.confirmTransit('alight');
+  assert.deepEqual(actions, ['board']);
+  await controller.confirmTransit('undo');
+  await controller.confirmTransit('board');
+  time += 500;
+  await controller.confirmTransit('alight');
+  assert.deepEqual(actions, ['board', 'undo', 'board', 'alight']);
+});
+
 test('explicit transit confirmations remain usable without GPS, and Stop rejects late confirmation responses', async () => {
   const confirmation = deferred<NavigationSnapshot>();
   const { controller, emit, calls } = fixture({ confirmTransitStep: async (_id, action) => { calls.push(action); return confirmation.promise; } });
@@ -409,9 +445,9 @@ test('explicit transit confirmations remain usable without GPS, and Stop rejects
 });
 
 test('mounted subscribers receive lost and recovered confidence while the transit admission error stays latched', async () => {
-  const { controller, emit, calls } = fixture();
-  await Promise.resolve();
   const now = Date.UTC(2026, 9, 12, 12);
+  const { controller, emit, calls } = fixture({}, undefined, undefined, () => now);
+  await Promise.resolve();
   const rejected: NavigationSnapshot = { ...snapshot(10, 'error'), mode: 'transit', problem: 'transit-replan-needed',
     locationUsable: true, location: { ...options.destination, accuracyMeters: 8, timestamp: now } };
   const origins: ReturnType<typeof navigationLocationForReplan>[] = [];
@@ -480,4 +516,113 @@ test('mute applies to a transit session as to road guidance', async () => {
   assert.equal(controller.getSnapshot().snapshot.voice, 'muted');
   await controller.toggleMuted();
   assert.deepEqual(muted, [['session', true], ['session', false]]);
+});
+
+test('a late read failure cannot disable an attached session or leak after disconnect', async () => {
+  for (const disconnectFirst of [true, false]) {
+    const read = deferred<NavigationSnapshot>();
+    const { controller, emit, disconnect } = fixture({ getSnapshot: () => read.promise });
+    emit(snapshot(9));
+    if (disconnectFirst) disconnect();
+    read.reject(new Error('late'));
+    await Promise.resolve();
+    assert.equal(controller.getSnapshot().ready, true);
+    assert.equal(controller.getSnapshot().error, null);
+  }
+});
+
+test('recoverable provider error deltas keep the last route available for inspection', () => {
+  const { controller, emit } = fixture();
+  const route = { geometry: [options.destination], source: 'FOSSGIS', fetchedAt: 100 };
+  emit({ ...snapshot(5), routeRevision: 1, route });
+  emit({ ...snapshot(6, 'error'), routeRevision: 1, canRetry: true, problem: 'route-network' });
+  assert.equal(controller.getSnapshot().snapshot.route, route);
+  emit({ ...snapshot(7, 'error'), routeRevision: 1, canRetry: false });
+  assert.equal(controller.getSnapshot().snapshot.route, undefined);
+});
+
+test('permission preparation distinguishes a manual transit resume from road positioning retries', async () => {
+  const prepared: Parameters<NavigationPlatform['prepareStart']>[0][] = [];
+  const { controller, emit } = fixture({ prepareStart: async options => { prepared.push(options); } });
+  emit({ ...snapshot(1, 'interrupted'), mode: 'transit', manualTransit: true });
+  await controller.retry();
+  emit({ ...snapshot(4, 'location-degraded'), mode: 'walk', canRetry: true });
+  await controller.retry();
+  assert.deepEqual(prepared, [
+    { transit: true, manualTransit: true, newSession: true },
+    { transit: false, manualTransit: false, newSession: false },
+  ]);
+});
+
+test('Stop, a detached screen or replacement session cancels pending permissions and native launch', async () => {
+  for (const cancellation of ['stop', 'disconnect', 'replace']) {
+    const precise = deferred<boolean>();
+    const prompts: string[] = [];
+    const { controller, calls, emit, disconnect } = fixture({
+      prepareStart: (options, current) => prepareNavigation(options, current, {
+        precise: async () => false,
+        requestPrecise: () => { prompts.push('location'); return precise.promise; },
+        positioningAvailable: async () => true,
+        requestNotifications: async () => { prompts.push('notifications'); },
+      }),
+    });
+    await Promise.resolve();
+    const start = controller.start(options);
+    await Promise.resolve();
+    assert.deepEqual(prompts, ['location']);
+    if (cancellation === 'stop') await controller.stop();
+    else if (cancellation === 'disconnect') disconnect();
+    else emit({ ...snapshot(6), sessionId: 'replacement' });
+    precise.resolve(true);
+    await start;
+    assert.deepEqual(prompts, ['location']);
+    assert.equal(calls.includes('start'), false);
+  }
+});
+
+test('early transfer event retrieves its boarding from a late full read and keeps it until Stop', async () => {
+  const read = deferred<NavigationSnapshot>();
+  const { controller, emit } = fixture({ getSnapshot: () => read.promise });
+  const transfer: NavigationSnapshot = {
+    ...snapshot(2), mode: 'transit', manualTransit: true, routeRevision: 7,
+    transit: { phase: 'transfer', legCount: 2, legIndex: 0, fetchedAt: 100, timingStatus: 'unknown',
+      canConfirmWalking: true, canConfirmAlighting: false, canConfirmBoarding: false },
+  };
+  emit(transfer);
+  const base = { interlineWithPreviousLeg: false, geometry: [], distanceMeters: 120, durationSeconds: 100 };
+  read.resolve({ ...transfer, revision: 1, route: {
+    source: 'MATO / 5T', fetchedAt: 100, geometry: [], transitLegs: [
+      { ...base, from: 'A', to: 'B', departureAt: 100, arrivalAt: 100_100, mode: 'walk', transitLeg: false, timingStatus: 'unknown' },
+      { ...base, from: 'B', to: 'C', departureAt: 200_100, arrivalAt: 300_100, mode: 'bus', transitLeg: true, timingStatus: 'scheduled',
+        fromStop: { id: 'mato:gtt:470', code: '470', name: 'CARDUCCI' }, line: '4' },
+    ],
+  } });
+  await Promise.resolve();
+  const recovered = controller.getSnapshot();
+  assert.equal(recovered.snapshot.revision, 2);
+  assert.equal(recovered.transitPlan?.legs[1]?.fromStop?.code, '470');
+  emit({ ...transfer, revision: 3, transit: { ...transfer.transit!, phase: 'board', legIndex: 1, canConfirmBoarding: true } });
+  assert.equal(controller.getSnapshot().transitPlan, recovered.transitPlan);
+  await controller.stop();
+  assert.equal(controller.getSnapshot().transitPlan, null);
+});
+
+test('each new fix is dated by the device clock on arrival; a resume read of the same fix keeps that date', async () => {
+  let wall = Date.UTC(2026, 11, 14, 10);
+  const fix = { latitude: 45, longitude: 7, accuracyMeters: 6, timestamp: wall + 18_000, elapsedMs: 1_000 };
+  const walking = (revision: number, location = fix): NavigationSnapshot => ({ ...snapshot(revision), locationUsable: true, location });
+  let read = walking(5);
+  const { controller, emit } = fixture({ getSnapshot: async () => read }, undefined, undefined, () => wall);
+  await Promise.resolve();
+  const first = controller.getSnapshot().snapshot.location;
+  assert.equal(first?.receivedAt, wall, 'GNSS time 18 s ahead is not the receipt time');
+  wall += 1_000;
+  emit(walking(6));
+  assert.equal(controller.getSnapshot().snapshot.location?.receivedAt, wall - 1_000, 'a repeated event keeps the first receipt');
+  wall += 60_000;
+  read = walking(7);
+  await controller.refresh();
+  assert.equal(controller.getSnapshot().snapshot.location?.receivedAt, wall - 61_000, 'a resume read cannot make the old fix current');
+  emit(walking(8, { ...fix, elapsedMs: 62_000, timestamp: wall - 20_000 }));
+  assert.equal(controller.getSnapshot().snapshot.location?.receivedAt, wall, 'a new sample is current on arrival');
 });

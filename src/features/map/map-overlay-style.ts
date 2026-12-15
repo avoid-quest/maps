@@ -24,11 +24,14 @@ export function overlayPaint(map: MapColors): OverlayPaint {
     routeCasing: { 'line-color': map.routeCasing, 'line-width': 9 },
     routeLine: { 'line-color': map.routeLine, 'line-width': 5 },
     markers: {
-      'circle-radius': ['case', ['get', 'selected'], 12, 7],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'],
+        12, ['case', ['get', 'selected'], 11, ['get', 'prominent'], 6, 3],
+        16, ['case', ['get', 'selected'], 12, ['get', 'prominent'], 7, 5],
+      ],
       // A selected marker inverts to the normal stroke colour inside the selection ring, so the
       // ring stays visible on every marker kind (a place fill equals the ring colour).
       'circle-color': ['case', ['get', 'selected'], map.markerStroke, ['==', ['get', 'kind'], 'stop'], map.stopMarker, map.placeMarker],
-      'circle-stroke-width': ['case', ['get', 'selected'], 4, 3],
+      'circle-stroke-width': ['case', ['get', 'selected'], 4, ['get', 'prominent'], 2.5, 1.5],
       'circle-stroke-color': ['case', ['get', 'selected'], map.selectedMarkerStroke, map.markerStroke],
     },
     markerLabel: { 'text-color': map.labelText, 'text-halo-color': map.labelHalo, 'text-halo-width': 2 },
@@ -37,4 +40,9 @@ export function overlayPaint(map: MapColors): OverlayPaint {
 }
 
 export const lineLayout: Layout<LineLayerSpecification> = { 'line-cap': 'round', 'line-join': 'round' };
-export const markerLabelLayout: Layout<SymbolLayerSpecification> = { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 13, 'text-offset': [0, 1.6], 'text-anchor': 'top' };
+export const markerLabelLayout: Layout<SymbolLayerSpecification> = {
+  'text-field': ['get', 'label'], 'text-font': ['Noto Sans Regular'], 'text-size': 12,
+  'text-anchor': ['case', ['get', 'above'], 'bottom', 'top'],
+  'text-offset': ['case', ['get', 'above'], ['literal', [0, -1.65]], ['literal', [0, 1.45]]],
+  'text-max-width': 10, 'text-padding': 4,
+};

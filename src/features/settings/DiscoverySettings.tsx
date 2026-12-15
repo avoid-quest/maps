@@ -1,14 +1,13 @@
 import React, { useState, useSyncExternalStore } from 'react';
-import { Switch, View } from 'react-native';
+import { View } from 'react-native';
 import { Text } from '../../ui/Text';
 import type { SearchPolicy } from '../../domain/types';
 import { searchPreferences } from '../../services/search-preferences';
-import { useThemeColors } from '../../theme';
-import { Button, Notice, switchColors, useHairlines } from '../../ui';
+import { Button, Notice, useHairlines } from '../../ui';
+import { PreferenceSwitch } from './PreferenceSwitch';
 
 export function DiscoverySettings() {
   const snapshot = useSyncExternalStore(searchPreferences.subscribe, searchPreferences.getSnapshot, searchPreferences.getSnapshot);
-  const colors = useThemeColors();
   const hairlines = useHairlines();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
@@ -19,15 +18,12 @@ export function DiscoverySettings() {
     setBusy(false);
   }
   return <View style={[hairlines.top, hairlines.bottom]} className="gap-3 py-5">
-    <View className="flex-row items-center justify-between gap-3">
-      <View className="flex-1">
-        <Text className="text-base font-semibold text-primary">Solo ricerca locale</Text>
-        <Text className="mt-1 text-sm text-secondary">{!snapshot.ready ? 'Caricamento della preferenza…' : !snapshot.preferenceKnown ? 'Attiva per precauzione' : snapshot.policy === 'local-only' ? 'Attiva' : 'Disattivata'}</Text>
-      </View>
-      <Switch accessibilityLabel="Solo ricerca locale" value={snapshot.policy === 'local-only'} disabled={!snapshot.ready || busy} onValueChange={local => void choose(local ? 'local-only' : 'local-and-online')} {...switchColors(colors, snapshot.policy === 'local-only')} />
-    </View>
-    <Text className="text-sm leading-6 text-secondary">Attiva: cerca nel pacchetto locale, che può essere incompleto. Disattiva: invia nome e area a Photon.</Text>
-    <Text className="text-sm leading-6 text-secondary">Mappe, percorsi e arrivi restano online.</Text>
+    <PreferenceSwitch label="Solo ricerca locale" value={snapshot.policy === 'local-only'} disabled={!snapshot.ready || busy}
+      status={!snapshot.ready ? 'Caricamento della preferenza…' : !snapshot.preferenceKnown ? 'Attiva per precauzione' : snapshot.policy === 'local-only' ? 'Attiva' : 'Disattivata'}
+      onChange={local => void choose(local ? 'local-only' : 'local-and-online')} />
+    <Text className="text-sm leading-6 text-secondary">Se attiva, cerca solo nei dati del dispositivo. La copertura è parziale. Se disattiva, Photon riceve i nomi e gli indirizzi digitati e la zona approssimativa della mappa.</Text>
+    <Text className="text-sm leading-6 text-secondary">I nomi che dai ai segnaposto restano sul dispositivo. Se la ricerca corrisponde a un nome privato, l’app cerca solo in locale.</Text>
+    <Text className="text-sm leading-6 text-secondary">Il caricamento delle mappe online, il calcolo dei percorsi e gli aggiornamenti in tempo reale continuano a usare la rete.</Text>
     {snapshot.ready && !snapshot.preferenceKnown ? <>
       <Notice tone="danger" text="Preferenza non leggibile. Ricerca online sospesa: scegli di nuovo." />
       <Button variant="secondary" disabled={busy} onPress={() => void choose('local-only')}>Conferma solo locale</Button>

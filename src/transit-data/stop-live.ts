@@ -19,7 +19,7 @@ export function sameDirection(a?: string, b?: string): boolean {
 }
 
 export const STOP_LIVE_SETTING = 'Tempo reale esteso dalla fermata (GTT)';
-export const STOP_LIVE_DISCLOSURE = 'Disattivato di default. Se lo attivi, mentre una bacheca è aperta l’app chiede a GTT i passaggi di quella fermata (al massimo ogni 30 secondi): GTT riceve il codice della fermata consultata e il tuo indirizzo IP, non la tua posizione. Nessun cookie viene inviato o salvato. Gli orari sono al minuto, senza ora di aggiornamento della fonte e non collegati a una corsa specifica.';
+export const STOP_LIVE_DISCLOSURE = 'Disattivato all’inizio. Se lo attivi, quando apri una fermata GTT riceve il codice e il tuo indirizzo IP al massimo ogni 30 secondi. Nessun dato GPS o cookie. Le stime al minuto non indicano la corsa né l’ora di aggiornamento.';
 
 export interface StopLiveLine { routeId: string; line: string; direction: string; realtime: number[] }
 export interface StopLiveSnapshot { stopCode: string; retrievedAt: number; lines: StopLiveLine[] }
@@ -71,7 +71,7 @@ export function stopLiveRows(snapshot: StopLiveSnapshot, board: { stop: { id: st
     // Only bus and tram routes of the installed package; metro stays scheduled (no GTT metro realtime).
     if (!route || (route.routeType !== 0 && route.routeType !== 3)) continue;
     for (const at of line.realtime) {
-      if (at < context.now - 60_000) continue;
+      if (at < context.now) continue;
       // Suppressed only when the same route *and direction* already has a trip-joined prediction
       // close by; when directions cannot be compared reliably, the passage is kept.
       if (joined.some(row => row.gtt.routeId === line.routeId && sameDirection(row.headsign, line.direction)

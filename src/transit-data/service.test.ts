@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { composeBoard } from './board';
 import type { PackageManifest } from './package-format';
 import { createPackageStore } from './package-store';
@@ -106,6 +107,103 @@ function setup(options: { wifi?: boolean | 'throws'; directory?: string; mirrors
     networkLookups: () => networkLookups,
   };
 }
+
+test('a fresh scheduled board answers from verified bytes while SQLite is blocked, then releases that reader', async () => {
+  const env = setup();
+  const open = env.driver.open;
+  let release!: () => void; let started!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const candidate = new Promise<void>(resolve => { started = resolve; });
+  env.driver.open = async name => {
+    if (name.startsWith(`gtt-${env.bundled.package_hash.slice(0, 16)}`)) { started(); await blocked; }
+    return open(name);
+  };
+  let ready = false; let scheduled = false;
+  const live = env.service.current().then(dataset => { ready = true; return dataset; });
+  const first = env.service.forScheduledBoard().then(dataset => { scheduled = true; return dataset; });
+  const board = async (dataset: Awaited<typeof first>) => composeBoard(dataset.reader, 'A', env.now(), { refresh: env.service.status().refresh });
+  let preview;
+  try {
+    await candidate; await setImmediate();
+    assert.equal(scheduled, true, 'scheduled rows do not wait for an SQLite write');
+    assert.equal(ready, false, 'live and catalog users still wait for full validation');
+    assert.equal(env.service.status().phase, 'preparing');
+    assert.equal(env.store.active(), undefined);
+    assert.deepEqual(await env.store.packages(), []);
+    assert.deepEqual(env.requests, []);
+    assert.deepEqual(env.files.requested, []);
+    assert.equal((await env.service.forScheduledBoard()).reader, (await first).reader, 'rapid stop changes reuse the same data');
+    preview = await board(await first);
+    assert.ok(preview.rows.length);
+    assert.equal(preview.realtime.state, 'not-requested');
+  } finally { release(); }
+  const installed = await live;
+  assert.notEqual(installed.reader, (await first).reader);
+  assert.equal((await env.service.forScheduledBoard()).reader, installed.reader);
+  assert.deepEqual(await board(installed), preview, 'same rows, source, times and notices before and after the index becomes available');
+});
+
+test('first scheduled rows require matching bundle hash, schema, references and manifest', async () => {
+  const pkg = fixturePackage();
+  const text = encodePackage(pkg);
+  const manifest = fixtureManifest(text, pkg);
+  const broken = fixturePackage();
+  broken.trips.pattern[0] = 999;
+  const badRefs = encodePackage(broken);
+  const badSchema = text.replace('"schema_version":2', '"schema_version":3');
+  for (const bundled of [
+    { text: text.replace('ALFA', 'FAKE'), manifest },
+    { text: badSchema, manifest: fixtureManifest(badSchema, pkg) },
+    { text: badRefs, manifest: fixtureManifest(badRefs, broken) },
+    { text, manifest: { ...manifest, counts: { ...manifest.counts, trips: manifest.counts.trips + 1 } } },
+  ]) {
+    const env = setup({ bundled });
+    await assert.rejects(env.service.forScheduledBoard(), { name: 'PackageError' });
+    assert.equal(env.service.status().phase, 'failed');
+    assert.equal(env.store.active(), undefined);
+  }
+});
+
+test('a failed APK upgrade never leaks scheduled rows ahead of the installed download', async () => {
+  const env = setup();
+  const download = env.publish('20261021', '2026-10-21T03:15:00Z');
+  assert.equal(await env.service.check('open'), 'installed');
+  const bundled = env.release('20261022', '2026-10-22T03:15:00Z');
+  const restart = setup({ directory: env.directory, bundled });
+  const open = restart.driver.open;
+  restart.driver.open = async name => {
+    if (name.startsWith(`gtt-${bundled.manifest.package_hash.slice(0, 16)}`)) throw new Error('SQLITE_FULL');
+    return open(name);
+  };
+  const scheduled = await restart.service.forScheduledBoard();
+  assert.equal(scheduled.meta.packageHash, download.package_hash);
+  assert.equal(scheduled.reader, (await restart.service.current()).reader);
+});
+
+test('a first-install write failure leaves no active database or stale schedule on retry', async () => {
+  const env = setup();
+  const open = env.driver.open;
+  env.driver.open = async name => {
+    const db = await open(name);
+    if (name.startsWith(`gtt-${env.bundled.package_hash.slice(0, 16)}`)) db.run = async () => { throw new Error('SQLITE_FULL'); };
+    return db;
+  };
+  const local = env.service.forScheduledBoard();
+  const failed = assert.rejects(env.service.current(), { name: 'PackageError', kind: 'storage' });
+  assert.equal((await local).meta.packageHash, env.bundled.package_hash);
+  await failed;
+  assert.equal(env.service.status().phase, 'failed');
+  assert.equal(env.store.active(), undefined);
+  assert.deepEqual(await env.store.packages(), []);
+  env.files.setFree(0);
+  await assert.rejects(env.service.forScheduledBoard(), { kind: 'storage' });
+  env.files.setFree(undefined);
+  env.driver.open = open;
+  const installed = await env.service.ready();
+  assert.equal((await env.service.forScheduledBoard()).reader, installed.reader);
+  assert.equal(env.service.status().phase, 'ready');
+  assert.equal(env.service.status().lastError, undefined);
+});
 
 test('manifest checks are plain conditional GETs and confirm the active package', async () => {
   const env = setup();
@@ -365,4 +463,32 @@ test('without a configured mirror a check is quietly unsupported: no request, fa
   assert.equal(status.updateSupported, false);
   assert.equal(status.refresh.failures ?? 0, 0, 'no failure is recorded');
   assert.equal(status.lastError, undefined);
+});
+
+test('direct GTT preferences work without a mirror and a slow write cannot restore revoked consent', async () => {
+  const { service, store, requests } = setup({ mirrors: [], wifi: false });
+  await service.setWifiOnly(true);
+  assert.equal(await service.updatesAllowed(), false);
+  assert.equal(service.status().updateSupported, false);
+  assert.equal(service.status().refresh.stopLive, false);
+  let release!: () => void;
+  let started!: () => void;
+  const firstWrite = new Promise<void>(resolve => { started = resolve; });
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  const write = store.writeState;
+  store.writeState = async state => {
+    if (state.stopLive) { started(); await delay; }
+    return write(state);
+  };
+  const enabling = service.setStopLive(true);
+  await firstWrite;
+  const disabling = service.setStopLive(false);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(service.status().refresh.stopLive, false, 'withdrawal applies in memory without waiting for SQLite');
+  release();
+  await Promise.all([enabling, disabling]);
+  const saved = await store.readState();
+  assert.equal(saved.stopLive, false);
+  assert.equal(saved.wifiOnly, true);
+  assert.deepEqual(requests, []);
 });

@@ -57,11 +57,27 @@
 /* Attribution stays exposed above the task sheet. */
 .maplibregl-map .maplibregl-ctrl-top-left { top: var(--map-attribution-top, 68px); left: var(--map-attribution-left, 8px); }
 
-.maplibregl-map .maplibregl-ctrl-attrib { max-width: calc(100vw - 84px); }
-.maplibregl-map .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 44px; min-width: 44px; }
+.maplibregl-map .maplibregl-ctrl-top-left .maplibregl-ctrl-attrib.maplibregl-compact {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  margin: 0;
+  border-radius: 22px;
+}
 .maplibregl-map .maplibregl-ctrl-attrib-button { width: 44px; height: 44px; background-repeat: no-repeat; background-position: center; }
 
-.maplibregl-map .maplibregl-ctrl-attrib.maplibregl-compact:not([open]) { width: 44px; padding: 0; border-radius: 22px; }
+/* The links open below the controls so the location button and status stay legible. */
+.maplibregl-map .maplibregl-ctrl-attrib .maplibregl-ctrl-attrib-inner {
+  position: absolute;
+  top: 50px;
+  left: 0;
+  width: max-content;
+  max-width: calc(100vw - var(--map-attribution-left, 8px) - 48px);
+  padding: 8px 12px;
+  border-radius: 12px;
+  background-color: rgb(var(--color-surface-raised) / 0.96);
+}
+.maplibregl-map .maplibregl-ctrl-attrib-inner a { display: inline-block; line-height: 30px; text-decoration: underline; }
 
 /* Attribution follows the app appearance; the variables come from ThemeProvider. The [data-scheme]
    prefix outranks maplibre-gl.css, which loads after this file. */

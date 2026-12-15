@@ -1,5 +1,7 @@
 use ferrostar::deviation_detection::{RouteDeviation, RouteDeviationTracking};
-use ferrostar::models::{BoundingBox, GeographicCoordinate, Route, RouteStep, UserLocation};
+use ferrostar::models::{
+    BoundingBox, GeographicCoordinate, Route, RouteStep, SpokenInstruction, UserLocation,
+};
 use ferrostar::navigation_controller::{
     create_navigator,
     models::{CourseFiltering, NavigationControllerConfig, TripState, WaypointAdvanceMode},
@@ -221,5 +223,189 @@ fn final_short_step_and_arrival_do_not_require_passing_destination_or_better_acc
             0,
             "{mode} arrival must work at accepted {accepted}m accuracy"
         );
+    }
+}
+
+#[test]
+fn current_snap_tracks_the_same_fix_on_a_mixed_accuracy_detour() {
+    // The core's deviation flag can describe the previous update. Android therefore
+    // compares each accepted fix with this update's snapped position (see RoadProgressPolicy).
+    let navigator = create_navigator(corner_route(), config("car"), false);
+    let mut state = navigator.get_initial_state(fix(-70.0, 0.0, 5.0, 0));
+    for (time, (y, accuracy)) in [
+        (-30.0, 7.0),
+        (-62.0, 9.0),
+        (-75.0, 45.0),
+        (-80.0, 6.0),
+        (-82.0, 45.0),
+        (-84.0, 7.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = -70.0 + time as f64;
+        state = navigator.update_user_location(fix(x, y, accuracy, time as u64 + 1), state);
+        let TripState::Navigating {
+            snapped_user_location,
+            ..
+        } = state.trip_state()
+        else {
+            panic!("Unexpected completion");
+        };
+        let snapped = snapped_user_location.coordinates;
+        assert!((snapped.lng * 111_195.0 - x).abs() < 0.5);
+        assert!((snapped.lat * 111_195.0).abs() < 0.5);
+    }
+}
+
+#[test]
+fn core_completion_alone_does_not_confirm_arrival_after_a_fly_by() {
+    let navigator = create_navigator(route(&[(0.0, 0.0), (100.0, 0.0)]), config("car"), false);
+    let mut state = navigator.get_initial_state(fix(0.0, 0.0, 5.0, 0));
+    for (time, x) in [30.0, 70.0, 85.0, 98.0, 130.0, 150.0, 165.0, 180.0]
+        .into_iter()
+        .enumerate()
+    {
+        state = navigator.update_user_location(fix(x, 0.0, 5.0, time as u64 + 1), state);
+        // Keep the Android-side endpoint check even once the core is terminal.
+        assert_eq!(remaining(state.trip_state()) == 0, x >= 98.0);
+    }
+}
+
+#[test]
+fn a_parallel_street_can_report_zero_remaining_before_arrival() {
+    let navigator = create_navigator(route(&[(0.0, 0.0), (100.0, 0.0)]), config("car"), false);
+    let mut state = navigator.get_initial_state(fix(0.0, 0.0, 5.0, 0));
+    for (time, x) in [60.0, 85.0, 99.0, 100.0].into_iter().enumerate() {
+        state = navigator.update_user_location(fix(x, 40.0, 5.0, time as u64 + 1), state);
+    }
+    let TripState::Navigating {
+        progress,
+        user_location,
+        snapped_user_location,
+        ..
+    } = state.trip_state()
+    else {
+        panic!("A parallel street is not a confirmed arrival");
+    };
+    assert!(progress.distance_remaining < 0.01);
+    let offset = user_location.coordinates.lat - snapped_user_location.coordinates.lat;
+    assert!((offset * 111_195.0 - 40.0).abs() < 0.5);
+}
+
+#[test]
+fn resuming_inside_a_voice_threshold_requires_a_fresh_distance() {
+    // Same approach and near triggers as ItalianManeuvers. The trigger identifies
+    // the cue. RoadSpeech uses the live distance from this same update.
+    for (mode, approach, near, before, after) in [
+        ("car", 250.0, 35.0, 300.0, 72.0),
+        ("bicycle", 150.0, 25.0, 162.0, 58.2),
+        ("walk", 80.0, 12.0, 90.0, 29.0),
+    ] {
+        let mut path = route(&[(-400.0, 0.0), (0.0, 0.0), (0.0, -200.0)]);
+        path.steps[0].spoken_instructions = [approach, near]
+            .into_iter()
+            .map(|trigger_distance_before_maneuver| SpokenInstruction {
+                text: "Svolta a destra".into(),
+                ssml: None,
+                trigger_distance_before_maneuver,
+                utterance_id: Default::default(),
+            })
+            .collect();
+        let navigator = create_navigator(path, config(mode), false);
+        let state = navigator.get_initial_state(fix(-before, 0.0, 5.0, 0));
+        let recovered = navigator.update_user_location(fix(-after, 0.0, 5.0, 45), state);
+        let TripState::Navigating {
+            spoken_instruction: Some(cue),
+            progress,
+            ..
+        } = recovered.trip_state()
+        else {
+            panic!("Expected an approach cue");
+        };
+        assert_eq!(cue.trigger_distance_before_maneuver, approach);
+        assert!((progress.distance_to_next_maneuver - after).abs() < 0.1);
+    }
+}
+
+#[test]
+fn destination_prompt_has_time_to_play_before_the_arrival_step() {
+    // Android flushes speech as soon as only the zero-length arrival step
+    // remains. Waiting for Complete would overstate the available time.
+    for (mode, speed, interval) in [
+        ("walk", 1.5, 2),
+        ("bicycle", 6.0, 2),
+        ("bicycle", 8.0, 1),
+        ("car", 13.89, 2),
+        ("car", 22.22, 1),
+    ] {
+        let length = 180.0;
+        let spacing = speed * interval as f64;
+        let mut path = route(&[(0.0, 0.0), (length, 0.0)]);
+        path.steps[0].spoken_instructions.push(SpokenInstruction {
+            text: "La destinazione è a destra".into(),
+            ssml: None,
+            trigger_distance_before_maneuver: policy()[mode]["finalPromptMeters"].as_f64().unwrap(),
+            utterance_id: Default::default(),
+        });
+        let navigator = create_navigator(path, config(mode), false);
+        // Shift the fixes relative to both the cue and the arrival radius.
+        for phase in [0.0, 0.5, 0.9] {
+            let position = |sample: u64| {
+                let x = (sample as f64 + phase) * spacing;
+                fix(x.min(length), 0.0, 5.0, sample * interval)
+            };
+            let mut state = navigator.get_initial_state(position(0));
+            let mut prompt = None;
+            let mut arrival = None;
+            for sample in 1..=(length / spacing).ceil() as u64 + 2 {
+                state = navigator.update_user_location(position(sample), state);
+                let TripState::Navigating {
+                    remaining_steps,
+                    spoken_instruction,
+                    ..
+                } = state.trip_state()
+                else {
+                    break;
+                };
+                if remaining_steps.len() == 1 {
+                    arrival.get_or_insert(sample * interval);
+                } else if spoken_instruction.is_some() {
+                    prompt.get_or_insert(sample * interval);
+                }
+            }
+            let scenario = format!("{mode} at {speed} m/s, {interval}s fixes, phase {phase}");
+            assert_eq!(remaining(state.trip_state()), 0, "{scenario}");
+            assert!(
+                matches!((prompt, arrival), (Some(start), Some(end)) if start + 3 <= end),
+                "{scenario}: prompt at {prompt:?}, arrival step at {arrival:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_missed_turn_can_look_immediate_long_after_passing_the_junction() {
+    for mode in ["walk", "bicycle", "car"] {
+        let navigator = create_navigator(corner_route(), config(mode), false);
+        let mut state = navigator.get_initial_state(fix(-25.0, 0.0, 5.0, 0));
+        for (i, x) in [-10.0, -2.0, 6.0, 14.0, 22.0, 30.0, 38.0, 42.0]
+            .into_iter()
+            .enumerate()
+        {
+            state = navigator.update_user_location(fix(x, 0.0, 5.0, i as u64 + 1), state);
+        }
+        let TripState::Navigating {
+            progress,
+            snapped_user_location,
+            remaining_steps,
+            ..
+        } = state.trip_state()
+        else {
+            panic!("Unexpected completion");
+        };
+        assert_eq!(remaining_steps.len(), 5);
+        assert!(progress.distance_to_next_maneuver < 0.1);
+        assert!((snapped_user_location.coordinates.lng * 111_195.0).abs() < 0.1);
     }
 }

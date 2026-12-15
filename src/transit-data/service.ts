@@ -15,12 +15,15 @@ export interface ScheduleStatus {
   checking: boolean;
   lastOutcome?: CheckOutcome;
   lastError?: string;
+  settingsUnsaved?: boolean;
   updateSupported: boolean;
 }
 export interface TimetableService {
   ready(): Promise<ActiveDataset>;
   /** The dataset active now (after any switch since ready()). */
   current(): Promise<ActiveDataset>;
+  /** Local scheduled rows may use the verified bundle during the very first SQLite import. */
+  forScheduledBoard(): Promise<ActiveDataset>;
   status(): ScheduleStatus;
   subscribe(listener: () => void): () => void;
   /** Never throws; the outcome is also reflected in status(). */
@@ -56,7 +59,9 @@ export function createTimetableService(deps: {
   const listeners = new Set<() => void>();
   let status: ScheduleStatus = { phase: 'preparing', refresh: INITIAL_REFRESH_STATE, checking: false, updateSupported: mirrors.length > 0 };
   let opening: Promise<ActiveDataset> | undefined;
+  let firstSchedule: Promise<ActiveDataset> | undefined;
   let inFlight: Promise<CheckOutcome> | undefined;
+  let writing = Promise.resolve();
   const update = (next: Partial<ScheduleStatus>) => {
     status = { ...status, ...next };
     for (const listener of listeners) { try { listener(); } catch { /* observers cannot break data access */ } }
@@ -71,8 +76,12 @@ export function createTimetableService(deps: {
   async function save(refresh: RefreshState, extra: Partial<ScheduleStatus> = {}, preferences: Partial<Preferences> = {}) {
     const committed: RefreshState = { ...refresh, wifiOnly: status.refresh.wifiOnly, stopLive: status.refresh.stopLive, ...preferences };
     update({ refresh: committed, ...extra });
-    // A preference that could not be persisted would silently revert on restart: say so.
-    await store.writeState(committed).catch(() => update({ lastError: 'Impossibile salvare le impostazioni degli orari sul dispositivo.' }));
+    // Keep fast opt-in/opt-out changes in order even if SQLite is slow. An older write must
+    // never finish last and restore a withdrawn permission on restart.
+    writing = writing.then(() => store.writeState(committed)).then(() => {
+      if (status.settingsUnsaved) update({ settingsUnsaved: false, lastError: undefined });
+    }, () => update({ settingsUnsaved: true, lastError: 'Impossibile salvare le impostazioni degli orari sul dispositivo.' }));
+    await writing;
   }
   /**
    * Without an opened dataset the persisted state was never read: writing now would replace it
@@ -80,27 +89,37 @@ export function createTimetableService(deps: {
    */
   async function setPreference(preference: Partial<Preferences>) {
     if (await ready().then(() => true, () => false)) return save(status.refresh, {}, preference);
-    update({ refresh: { ...status.refresh, ...preference }, lastError: 'Impossibile salvare le impostazioni degli orari sul dispositivo.' });
+    update({ refresh: { ...status.refresh, ...preference }, settingsUnsaved: true, lastError: 'Impossibile salvare le impostazioni degli orari sul dispositivo.' });
   }
   const activeMeta = (fallback: DatasetMeta) => store.active()?.meta ?? fallback;
 
   function ready() {
     opening ??= (async () => {
+      let publish!: (dataset: ActiveDataset) => void;
+      firstSchedule = new Promise(resolve => { publish = resolve; });
       try {
-        const dataset = await store.open();
+        const dataset = await store.open(publish);
         if (store.rolledBack()) deps.events?.record('rolled-back');
         // Evidence (validators, confirmation) belongs to the package it was obtained for.
         const refresh = bindActive(await store.readState(), dataset.meta.packageHash);
         // The persisted preferences are the source at startup.
-        await save(refresh, { phase: 'ready', meta: dataset.meta }, { wifiOnly: refresh.wifiOnly, stopLive: refresh.stopLive });
+        await save(refresh, { phase: 'ready', meta: dataset.meta, lastError: undefined }, { wifiOnly: refresh.wifiOnly, stopLive: refresh.stopLive });
         return dataset;
       } catch (error) {
         opening = undefined;
         update({ phase: 'failed', lastError: error instanceof Error ? error.message : 'Orari non disponibili.' });
         throw error;
+      } finally {
+        // Release the package-backed reader when import finishes, including on failure.
+        firstSchedule = undefined;
       }
     })();
     return opening;
+  }
+
+  async function current() {
+    const opened = await ready();
+    return store.active() ?? opened;
   }
 
   /** One deadline covers headers and body: a mirror stalling mid-body cannot block later checks. */
@@ -184,7 +203,11 @@ export function createTimetableService(deps: {
 
   return {
     ready,
-    current: async () => { const opened = await ready(); return store.active() ?? opened; },
+    current,
+    forScheduledBoard() {
+      const active = current();
+      return firstSchedule ? Promise.race([active, firstSchedule]) : active;
+    },
     status: () => status,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     check(reason) {
@@ -230,6 +253,7 @@ export function createStaticTimetableService(open: () => Promise<ActiveDataset>)
   return {
     ready,
     current: ready,
+    forScheduledBoard: ready,
     status: () => status,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async check() { status = { ...status, lastOutcome: 'skipped-network' }; notify(); return 'skipped-network'; },

@@ -18,6 +18,8 @@ export interface StopInfo { stopId: string; code: string; name: string; lat: num
 /** One visit of a stop pattern to a stop; repeated visits keep separate positions. */
 export interface StopVisit { patternId: number; position: number; stopSequence: number }
 export interface PatternInfo { patternId: number; stopIds: string[]; sequences: number[]; codes: number[] | null }
+/** Trips sharing one pattern and destination, in first-trip ID order for deterministic tie breaks. */
+export interface BoardingPattern { routeId: string; direction: number; headsign: string; trips: number; stopIds: string[] }
 export interface TripInfo {
   tripId: string; routeId: string; serviceId: string; patternId: number; vectorId: number;
   start: number; headsign: string; direction: number; shapeId: string;
@@ -40,7 +42,12 @@ export interface TimetableReader {
   agencies(): Promise<Map<string, string>>;
   stop(stopId: string): Promise<StopInfo | undefined>;
   stops(): Promise<StopInfo[]>;
+  /** All served stops, including alighting-only visits, for disruption matching. */
   stopRoutes(): Promise<Map<string, string[]>>;
+  /** Boardable visits only, for the stop and direction search index. */
+  boardingPatterns(): Promise<BoardingPattern[]>;
+  /** Latest possible service date per public line, counting only boardable visits. */
+  boardingCalendarEnds(stopId: string): Promise<ReadonlyMap<string, ServiceDate>>;
   stopVisits(stopId: string): Promise<StopVisit[]>;
   patterns(ids: readonly number[]): Promise<Map<number, PatternInfo>>;
   /** Trips on the patterns/services whose start is within [minStart, maxStart], plus every frequency-based trip on them. */
@@ -52,7 +59,9 @@ export interface TimetableReader {
   calendar(dates: readonly ServiceDate[]): Promise<{ rows: CalendarRow[]; exceptions: CalendarException[] }>;
 }
 
-const durations = (pkg: TimetablePackage) => pkg.vectors.map(vector => decodeVector(vector).departures.at(-1) ?? 0);
+// The final departure is the sum of all arrival increments plus only the final dwell.
+const durations = (pkg: TimetablePackage) => pkg.vectors.map(([steps, dwell]) =>
+  steps.reduce((total, step) => total + step, 0) + (dwell?.at(-1) ?? 0));
 export function maxTripSeconds(pkg: TimetablePackage, spans = durations(pkg)): number {
   return spans.reduce((max, span) => Math.max(max, span), 0);
 }
@@ -93,28 +102,90 @@ export function createMemoryReader(pkg: TimetablePackage, meta: DatasetMeta): Ti
   const byPattern = new Map<number, number[]>();
   t.pattern.forEach((pattern, index) => { const list = byPattern.get(pattern) ?? []; list.push(index); byPattern.set(pattern, list); });
   const tripIndex = new Map(t.trip_id.map((id, index) => [id, index]));
-  const byIdentity = new Map<string, number[]>();
-  t.trip_id.forEach((_, index) => {
-    const base = { routeId: pkg.routes[t.route[index]!]![0], direction: t.direction[index]!, shapeId: pkg.shapes[t.shape[index]!]! };
-    const departure = t.start[index]! + (pkg.vectors[t.vector[index]!]![1]?.[0] ?? 0);
-    for (const start of new Set([t.start[index]!, departure])) {
-      const key = identityKey({ ...base, start });
-      const list = byIdentity.get(key) ?? []; list.push(index); byIdentity.set(key, list);
+  // The native import oracle never requests live identities or a citywide list of lines.
+  // Build these indexes only for readers that actually use them.
+  let byIdentity: Map<string, number[]> | undefined;
+  let calendarEnds: ServiceDate[] | undefined;
+  function indexIdentities() {
+    const result = new Map<string, number[]>();
+    t.start.forEach((start, index) => {
+      const base = { routeId: pkg.routes[t.route[index]!]![0], direction: t.direction[index]!, shapeId: pkg.shapes[t.shape[index]!]! };
+      const dwell = pkg.vectors[t.vector[index]!]![1]?.[0] ?? 0;
+      for (const time of dwell ? [start, start + dwell] : [start]) {
+        const key = identityKey({ ...base, start: time });
+        const list = result.get(key) ?? []; list.push(index); result.set(key, list);
+      }
+    });
+    return result;
+  }
+  let stopRoutes: Map<string, Set<string>> | undefined;
+  function indexStopRoutes() {
+    const result = new Map<string, Set<string>>();
+    for (const [pattern, indexes] of byPattern) {
+      // Multiple lines can share a pattern. Walk the stops once for all of its trips.
+      const lines = new Set(indexes.map(index => pkg.routes[t.route[index]!]![0]));
+      for (const ref of pkg.patterns[pattern]![0]) {
+        const stopId = pkg.stops[ref]![0];
+        const set = result.get(stopId) ?? new Set<string>();
+        for (const routeId of lines) set.add(routeId);
+        result.set(stopId, set);
+      }
     }
-  });
-  const stopRoutes = new Map<string, Set<string>>();
-  t.pattern.forEach((pattern, index) => {
-    for (const ref of pkg.patterns[pattern]![0]) {
-      const stopId = pkg.stops[ref]![0]; const set = stopRoutes.get(stopId) ?? new Set(); set.add(pkg.routes[t.route[index]!]![0]); stopRoutes.set(stopId, set);
-    }
-  });
+    return result;
+  }
   return {
     meta,
     async routes() { return routes; },
     async agencies() { return new Map(pkg.agencies); },
     async stop(stopId) { return stopIndex.get(stopId); },
     async stops() { return stops; },
-    async stopRoutes() { return new Map([...stopRoutes].map(([stop, set]) => [stop, [...set].sort()])); },
+    async stopRoutes() {
+      stopRoutes ??= indexStopRoutes();
+      return new Map([...stopRoutes].map(([stop, set]) => [stop, [...set].sort()]));
+    },
+    async boardingPatterns() {
+      const groups: { first: string; pattern: BoardingPattern }[] = [];
+      for (const [patternId, indexes] of byPattern) {
+        const [refs, , codes] = pkg.patterns[patternId]!;
+        const stopIds = refs.slice(0, -1).filter((_, position) => Math.floor((codes?.[position] ?? 0) / 4) !== 1)
+          .map(ref => pkg.stops[ref]![0]);
+        const counts = new Map<string, typeof groups[number]>();
+        for (const index of indexes) {
+          const direction = t.direction[index]!;
+          const key = `${t.route[index]}:${direction}:${t.headsign[index]}`;
+          const first = t.trip_id[index]!;
+          const group = counts.get(key);
+          if (group) {
+            group.pattern.trips++;
+            if (first < group.first) group.first = first;
+          } else {
+            const routeId = pkg.routes[t.route[index]!]![0];
+            const headsign = pkg.headsigns[t.headsign[index]!]!;
+            counts.set(key, { first, pattern: { routeId, direction, headsign, trips: 1, stopIds } });
+          }
+        }
+        for (const group of counts.values()) groups.push(group);
+      }
+      return groups.sort((a, b) => a.first < b.first ? -1 : a.first > b.first ? 1 : 0).map(group => group.pattern);
+    },
+    async boardingCalendarEnds(stopId) {
+      // An added date can extend a regular service or be its entire calendar.
+      // Removals can only make the last actual trip earlier than this upper bound.
+      calendarEnds ??= pkg.services.map(([, mask, , end, added]) =>
+        added.reduce((last, date) => date > last ? date : last, mask ? end : ''));
+      const ends = new Map<string, ServiceDate>();
+      for (const { patternId, position } of visits.get(stopId) ?? []) {
+        const [refs, , codes] = pkg.patterns[patternId]!;
+        if (position === refs.length - 1 || Math.floor((codes?.[position] ?? 0) / 4) === 1) continue;
+        for (const index of byPattern.get(patternId) ?? []) {
+          const [routeId, , , name] = pkg.routes[t.route[index]!]!;
+          const last = calendarEnds[t.service[index]!]!;
+          const line = name || routeId;
+          if (last > (ends.get(line) ?? '')) ends.set(line, last);
+        }
+      }
+      return ends;
+    },
     async stopVisits(stopId) { return visits.get(stopId) ?? []; },
     async patterns(ids) {
       return new Map(ids.filter(id => pkg.patterns[id]).map(id => {
@@ -134,7 +205,9 @@ export function createMemoryReader(pkg: TimetablePackage, meta: DatasetMeta): Ti
       return new Map(ids.flatMap(id => { const index = tripIndex.get(id); return index === undefined ? [] : [[id, trip(index)] as const]; }));
     },
     async tripsByIdentity(identities) {
-      return [...new Set(identities.flatMap(identity => byIdentity.get(identityKey(identity)) ?? []))].map(trip);
+      if (!identities.length) return [];
+      const lookup = byIdentity ??= indexIdentities();
+      return [...new Set(identities.flatMap(identity => lookup.get(identityKey(identity)) ?? []))].map(trip);
     },
     async vectors(ids) {
       return new Map(ids.filter(id => pkg.vectors[id]).map(id => [id, decodeVector(pkg.vectors[id]!)]));

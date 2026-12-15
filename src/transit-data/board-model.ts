@@ -5,7 +5,8 @@
  *
  * State mapping (GTFS-RT → neutral):
  * - fresh prediction (feed and entity timestamps present, plausible, ≤2 min) → 'realtime-with-source-time'
- * - prediction older than 2 min (≤30 min) → 'unknown', time kept only as providerTimeAt with sourceUpdatedAt (explicit age)
+ * - prediction older than 2 min (≤30 min) → 'unknown', time kept only as providerTimeAt with sourceUpdatedAt (explicit age);
+ *   beyond 5 min the timetable time leads and the estimate is shown beside it with its age
  * - NO_DATA, no TripUpdate for the trip, metro (no GTT realtime) → 'scheduled'
  * - trip CANCELED → 'cancelled' + tripCancelled; stop SKIPPED → 'cancelled' (this stop only)
  * - realtime unavailable / not joinable / missing timestamps → 'unknown' with the timetable time
@@ -51,7 +52,7 @@ export interface GttRowDetail {
 export interface GttBoardRow extends TransitBoardRow { provider: 'gtt'; gtt: GttRowDetail }
 
 export type BoardNoticeCode =
-  | 'schedule-outside-coverage' | 'schedule-unconfirmed' | 'schedule-expiring'
+  | 'schedule-outside-coverage' | 'schedule-partial' | 'schedule-unknown' | 'schedule-unconfirmed' | 'schedule-expiring'
   | 'realtime-unmatched' | 'realtime-unavailable' | 'realtime-feed-stale';
 export interface BoardNotice { code: BoardNoticeCode; text: string; action?: 'update-schedules' }
 
@@ -64,7 +65,7 @@ export interface ScheduleProvenance {
   sourceUpdatedAt?: number;
   upstreamCheckedAt?: number;
   builtAt?: number;
-  coverage: 'covered' | 'outside';
+  coverage: 'covered' | 'partial' | 'unknown' | 'outside';
 }
 export interface RealtimeSummary {
   state: 'ok' | 'unmatched' | 'unavailable' | 'not-requested';
@@ -88,9 +89,18 @@ export const GTT_ATTRIBUTION = 'Data source: GTT S.p.A. – Gruppo Torinese Tras
 export const GTT_URL = 'https://www.gtt.to.it';
 export const LIVE_MAX_AGE_MS = 120_000;
 export const STALE_MAX_AGE_MS = 30 * 60_000;
+/**
+ * A vehicle reaching its estimated time is due, not gone: estimates are minute-granular and the
+ * vehicle is often still arriving. Rows with an estimate stay listed this long after it.
+ */
+export const DUE_GRACE_MS = 60_000;
+/** An estimate older than this no longer leads: the timetable time does, with the estimate and its age beside it. */
+export const HEADLINE_ESTIMATE_MAX_AGE_MS = 5 * 60_000;
 export const LABELS = {
   scheduled: 'Programmato · GTT',
   realtime: 'Tempo reale · GTT',
+  stale: 'Dati non aggiornati · GTT',
+  staleStop: 'Dati non aggiornati · GTT (fermata)',
   metroScheduledOnly: 'Solo orari programmati — tempo reale non disponibile',
   unmatched: 'Tempo reale non associabile agli orari disponibili',
   stopLive: 'Tempo reale · GTT (fermata)',
@@ -143,12 +153,47 @@ function agedStopRow(row: GttBoardRow, now: number): GttBoardRow {
   return { ...rest, realtimeState: 'unknown', ...(time !== undefined ? { providerTimeAt: time } : {}), gtt: { ...row.gtt, realtime: 'stale', source: 'stop' } };
 }
 
+/**
+ * An aged estimate too old to lead the row. Trip updates age by their source time,
+ * per-stop passages by their retrieval. Pass an aged row: only those keep providerTimeAt.
+ */
+export function oldEstimate(row: GttBoardRow, now: number): boolean {
+  if (row.providerTimeAt === undefined) return false;
+  const updatedAt = row.gtt.source === 'stop' ? row.retrievedAt : row.sourceUpdatedAt;
+  return updatedAt === undefined || now - updatedAt > HEADLINE_ESTIMATE_MAX_AGE_MS;
+}
+
+/** The time a row leads with: a current or recent estimate, otherwise the timetable. A timetable
+ * time that has already passed would read as "gone", so a late vehicle's old estimate still leads
+ * while it is ahead. Pass an aged row. */
+export function headlineAt(row: GttBoardRow, now: number): number | undefined {
+  const estimate = row.predictedAt ?? row.providerTimeAt;
+  if (!oldEstimate(row, now)) return estimate ?? row.scheduledAt;
+  if (row.scheduledAt !== undefined && row.scheduledAt < now && estimate !== undefined && estimate >= now) return estimate;
+  return row.scheduledAt;
+}
+
+/**
+ * The last moment a row still belongs among the coming departures. An estimate keeps its vehicle
+ * for DUE_GRACE_MS; a bare timetable time leaves as it passes. An old estimate is weak evidence
+ * either way, so its row stays until both times have passed. Pass an aged row.
+ */
+export function shownUntil(row: GttBoardRow, now: number): number | undefined {
+  const estimate = row.predictedAt ?? row.providerTimeAt;
+  if (estimate === undefined) return row.scheduledAt;
+  const due = estimate + DUE_GRACE_MS;
+  return oldEstimate(row, now) && row.scheduledAt !== undefined ? Math.max(due, row.scheduledAt) : due;
+}
+
 /** Provenance label beside a row. */
 export function provenanceLabel(row: GttBoardRow): string {
-  // An expired per-stop row no longer carries live data: no realtime label.
-  if (row.gtt.realtime === 'expired') return LABELS.scheduled;
+  // Identify the provider without calling an old estimate live or turning
+  // a per-stop estimate with no timetable into a scheduled departure.
+  if (row.gtt.realtime === 'stale') return row.gtt.source === 'stop' ? LABELS.staleStop : LABELS.stale;
+  if (row.gtt.realtime === 'expired') return row.scheduledAt !== undefined || row.gtt.frequency ? LABELS.scheduled :
+    row.gtt.source === 'stop' ? LABELS.staleStop : LABELS.stale;
   if (row.gtt.source === 'stop' || row.gtt.realtime === 'stop-live') return LABELS.stopLive;
-  return row.gtt.realtime === 'fresh' || row.gtt.realtime === 'stale' || row.realtimeState === 'cancelled' ? LABELS.realtime : LABELS.scheduled;
+  return row.gtt.realtime === 'fresh' || row.realtimeState === 'cancelled' ? LABELS.realtime : LABELS.scheduled;
 }
 
 /** Whether a countdown is honest: no uncertainty, or uncertainty under two minutes. */

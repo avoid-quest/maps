@@ -30,6 +30,7 @@ test('road follow issues each frame once, Ricentra frames anew, overview once pe
   const recentred = camera.recenter()!;
   assert.equal(pendingGuidanceCommand({ intent: 'follow', frame: recentred, overview: null, fit: null, gesture: false }, issued)?.kind, 'frame');
   const overview: GuidanceFit = { key: 'overview:1', bounds: [7.6, 45, 7.7, 45.1], padding };
+  assert.equal(pendingGuidanceCommand({ intent: 'overview', frame, overview, fit: null, gesture: true }, issued), null);
   assert.equal(pendingGuidanceCommand({ intent: 'overview', frame, overview, fit: null, gesture: false }, issued)?.kind, 'overview');
   assert.equal(pendingGuidanceCommand({ intent: 'overview', frame, overview, fit: null, gesture: false }, { ...issued, overview: 'overview:1' }), null);
 });

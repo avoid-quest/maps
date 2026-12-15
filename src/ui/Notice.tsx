@@ -3,6 +3,7 @@ import { Text } from "./Text";
 import { useThemeColors } from "../theme/ThemeProvider";
 import type { ThemeColors } from "../theme/palette";
 import { useHairlines } from "./Divider";
+import { IconButton } from "./IconButton";
 import { Icon, type IconName } from "./Icon";
 
 export type NoticeTone = "info" | "caution" | "danger" | "success";
@@ -19,18 +20,19 @@ const tones: Record<NoticeTone, { surface: string; icon: IconName; color: keyof 
  * keep their tinted fill because their colour carries meaning. Tone is carried by icon, wording and the spoken prefix,
  * never by colour alone. The optional action is a relevant next step such as Riprova.
  */
-export function Notice({ text, tone = "info", title, action, onAction }: {
+export function Notice({ text, tone = "info", title, action, onAction, onDismiss }: {
   text: string;
   tone?: NoticeTone;
   title?: string;
   action?: string;
   onAction?: () => void;
+  onDismiss?: () => void;
 }) {
   const colors = useThemeColors();
   const hairlines = useHairlines();
   const style = tones[tone];
   return (
-    <View style={tone === "info" ? hairlines.box : undefined} className={`flex-row items-start gap-3 rounded-2xl px-4 py-3 ${style.surface}`}>
+    <View style={tone === "info" ? hairlines.box : undefined} className={`flex-row rounded-2xl ${onDismiss ? "items-center gap-2 py-1 pl-3 pr-1" : "items-start gap-3 px-4 py-3"} ${style.surface}`}>
       <View className="pt-0.5"><Icon name={style.icon} size={20} color={colors[style.color]} /></View>
       <View className="flex-1">
         {/* A live region so TalkBack announces notices that appear or change after render. */}
@@ -44,6 +46,7 @@ export function Notice({ text, tone = "info", title, action, onAction }: {
           </Pressable>
         ) : null}
       </View>
+      {onDismiss ? <IconButton icon="close" label="Chiudi avviso" onPress={onDismiss} /> : null}
     </View>
   );
 }

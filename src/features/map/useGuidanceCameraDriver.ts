@@ -13,8 +13,9 @@ const ASSERT = typeof __DEV__ !== 'undefined' && __DEV__;
  * fit per transit leg or overview request, nothing in free. A gesture is reported at its start and
  * blocks every pending move at once.
  */
-export function useGuidanceCameraDriver({ guidance, loaded, camera, map, commands, size }: {
+export function useGuidanceCameraDriver({ guidance, loaded, camera, map, commands, size, reduced }: {
   guidance: GuidanceMapState | null; loaded: boolean; camera: RefObject<CameraRef | null>; map: RefObject<MapRef | null>;
+  reduced: RefObject<boolean>;
   commands: RefObject<number>; size: RefObject<{ width: number; height: number }>;
 }) {
   const intent = guidance?.intent;
@@ -36,14 +37,14 @@ export function useGuidanceCameraDriver({ guidance, loaded, camera, map, command
       const next = command.frame;
       camera.current?.easeTo({
         center: [next.center.longitude, next.center.latitude], bearing: next.bearing, pitch: next.pitch, zoom: next.zoom,
-        padding: next.padding, duration: next.durationMs, easing: next.easing,
+        padding: next.padding, duration: reduced.current ? 0 : next.durationMs, easing: next.easing,
       });
       if (ASSERT) assertFrame(map, next, size.current, latest);
     } else {
       // Overview and transit leg fits are flat and north-up.
-      camera.current?.fitBounds(command.fit.bounds, { padding: command.fit.padding, bearing: 0, pitch: 0, duration: 700 });
+      camera.current?.fitBounds(command.fit.bounds, { padding: command.fit.padding, bearing: 0, pitch: 0, duration: reduced.current ? 0 : 700 });
     }
-  }, [loaded, intent, frame, overview, fit, camera, map, commands, size]);
+  }, [loaded, intent, frame, overview, fit, camera, map, commands, size, reduced]);
   useEffect(() => { if (!guidance) issued.current = { frame: null, overview: null, fit: null }; }, [guidance]);
   return useCallback(() => {
     const current = latest.current;

@@ -10,6 +10,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RoadRequestGateTest {
+  @Test fun `losing connectivity during spacing skips transport and permits immediate retry after reconnect`() = runBlocking {
+    var clock = 0L
+    var online = true
+    var reservations = 0
+    val gate = RoadRequestGate({ clock }, { duration -> clock += duration; online = false },
+      started = { reservations++ }, beforeStart = { check(online) })
+    gate.request { }
+    repeat(2) {
+      try {
+        gate.request { fail("Transport must stay idle while offline") }
+        fail("Expected no network")
+      } catch (_: IllegalStateException) { }
+      assertEquals(1_100L, clock)
+      assertEquals(1, reservations)
+    }
+    online = true
+    gate.request { assertEquals(1_100L, clock) }
+    assertEquals(2, reservations)
+  }
+
   @Test fun `preview and reroute share one in-flight transport and start spacing`() = runBlocking {
     var clock = 0L
     val starts = mutableListOf<Long>()

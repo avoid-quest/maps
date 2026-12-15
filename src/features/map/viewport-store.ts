@@ -10,7 +10,9 @@ export interface ViewportStorage {
 
 export const VIEWPORT_KEY = 'avoid-maps.viewport.v1';
 const MIN_ZOOM = 3;
-const MAX_ZOOM = 18;
+// At zoom 18 our deliberately rounded coordinates can shift the view by half a phone screen.
+const MAX_ZOOM = 16;
+const LEGACY_MAX_ZOOM = 18;
 
 /**
  * Three decimals (about 100 m) are enough to restore a view and avoid keeping a precise point. The
@@ -32,8 +34,8 @@ export function parseViewport(raw: string | null): StoredViewport | null {
     const { latitude, longitude, zoom } = value;
     if (typeof latitude !== 'number' || typeof longitude !== 'number' || typeof zoom !== 'number') return null;
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(zoom)) return null;
-    if (Math.abs(latitude) > 85 || Math.abs(longitude) > 180 || zoom < MIN_ZOOM || zoom > MAX_ZOOM) return null;
-    return { center: { latitude, longitude }, zoom };
+    if (Math.abs(latitude) > 85 || Math.abs(longitude) > 180 || zoom < MIN_ZOOM || zoom > LEGACY_MAX_ZOOM) return null;
+    return { center: { latitude, longitude }, zoom: Math.min(MAX_ZOOM, zoom) };
   } catch {
     return null;
   }

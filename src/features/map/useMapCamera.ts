@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Coordinate } from '../../domain/types';
+import type { Coordinate, Place } from '../../domain/types';
+import type { CameraBookmark } from '../app/task-history';
+import { leftSearchArea, selectionZoom } from './map-presentation';
 import { nextIntent, type CameraIntent, type CameraIntentEvent } from '../navigation/guidance-camera';
 import { TURIN_OVERVIEW } from './coordinates';
 import { createViewportStore, mayPersistSettledView } from './viewport-store';
@@ -32,16 +34,20 @@ export interface MapCamera {
   /** The centre the map actually shows after its last settled move, user-driven or programmatic. */
   viewCenter: Coordinate;
   viewport(): Coordinate;
+  bookmark(): CameraBookmark;
+  /** A deliberately forgotten area must not be reconstructed from Android's task. */
+  canResume(): boolean;
+  restoreView(view: CameraBookmark): void;
   /** Records an intentional camera choice, which a late background fix must respect. */
-  touch(): void;
+  touch(intent?: 'gesture'): void;
   /** Moves to a selected place or stop at street zoom. */
-  focus(coordinate: Coordinate): void;
+  focus(coordinate: Coordinate, place?: Pick<Place, 'kind' | 'category'>): void;
   moveTo(coordinate: Coordinate): void;
   /** Explicit Locate: centre on the fix and search around it. */
-  centerOnFix(coordinate: Coordinate): void;
+  centerOnFix(coordinate: Coordinate, zoom: number): void;
   /** A launch fix moves the camera only if the user has not moved it. */
-  adoptInitialFix(coordinate: Coordinate): void;
-  searchHere(): void;
+  adoptInitialFix(coordinate: Coordinate, zoom: number): void;
+  searchHere(center?: Coordinate): void;
   userMoved(coordinate: Coordinate, zoom?: number): void;
   /** Any settled camera move reported by the map outside guidance, including fits and animations. */
   viewSettled(coordinate: Coordinate, zoom?: number): void;
@@ -69,23 +75,24 @@ const SAVE_DELAY_MS = 1500;
  * Camera intent: commanded positions, the explicit search area, and following. Without a fix the
  * map opens on the last view stored on this device, else on a labelled Turin overview.
  */
-export function useMapCamera(): MapCamera {
-  const [center, setCenterState] = useState<Coordinate>(TURIN_OVERVIEW.center);
-  const [zoom, setZoom] = useState<number>(TURIN_OVERVIEW.zoom);
+export function useMapCamera(resume?: CameraBookmark): MapCamera {
+  const [center, setCenterState] = useState<Coordinate>(resume?.center ?? TURIN_OVERVIEW.center);
+  const [zoom, setZoom] = useState<number>(resume?.zoom ?? TURIN_OVERVIEW.zoom);
   const [revision, setRevision] = useState(0);
-  const [searchCenter, setSearchCenterState] = useState<Coordinate>(TURIN_OVERVIEW.center);
-  const searchCenterRef = useRef<Coordinate>(TURIN_OVERVIEW.center);
-  const [areaChanged, setAreaChanged] = useState(false);
+  const [searchCenter, setSearchCenterState] = useState<Coordinate>(resume?.searchCenter ?? TURIN_OVERVIEW.center);
+  const searchCenterRef = useRef<Coordinate>(searchCenter);
+  const [areaChanged, setAreaChanged] = useState(resume?.areaChanged ?? false);
   const [guidanceIntent, setGuidanceIntent] = useState<CameraIntent>('follow');
   const [guidanceRecenter, setGuidanceRecenter] = useState(0);
   const [guidanceOverview, setGuidanceOverview] = useState(0);
   const intentEvent = useCallback((event: CameraIntentEvent) => setGuidanceIntent(current => nextIntent(current, event)), []);
   const [frameRevision, setFrameRevision] = useState(0);
-  const [view, setView] = useState<CameraView>('overview');
-  const [viewCenter, setViewCenter] = useState<Coordinate>(TURIN_OVERVIEW.center);
-  const viewportRef = useRef<Coordinate>(TURIN_OVERVIEW.center);
-  const zoomRef = useRef<number>(TURIN_OVERVIEW.zoom);
-  const touched = useRef(false);
+  const [view, setView] = useState<CameraView>(resume ? 'restored' : 'overview');
+  const [viewCenter, setViewCenter] = useState<Coordinate>(center);
+  const viewportRef = useRef<Coordinate>(center);
+  const zoomRef = useRef<number>(zoom);
+  const touched = useRef(!!resume);
+  const exploration = useRef(0);
   /** An explicit Locate centred the camera: user engagement. */
   const located = useRef(false);
   /** A passive launch fix was adopted: blocks a late restore but is not engagement, so it is not saved. */
@@ -119,27 +126,43 @@ export function useMapCamera(): MapCamera {
   }, [setCenter, setCameraZoom, setSearchCenter]);
   const actions = useMemo(() => ({
     viewport: () => viewportRef.current,
-    touch: () => { touched.current = true; },
-    focus: (coordinate: Coordinate) => { touched.current = true; forgotten.current = false; setCameraZoom(15); setCenter(coordinate); setView('chosen'); scheduleSave(); },
-    moveTo: setCenter,
-    centerOnFix: (coordinate: Coordinate) => {
-      located.current = true; forgotten.current = false;
-      setCenter(coordinate); setCameraZoom(15); setSearchCenter(coordinate); setAreaChanged(false); setView('located'); scheduleSave();
+    canResume: () => !forgotten.current,
+    restoreView: (saved: CameraBookmark) => {
+      touched.current = true;
+      setCameraZoom(saved.zoom);
+      setCenter(saved.center);
+      setViewCenter(saved.center);
+      setAreaChanged(saved.areaChanged);
+      setSearchCenter(saved.searchCenter);
     },
-    adoptInitialFix: (coordinate: Coordinate) => {
+    touch: (intent?: 'gesture') => {
+      touched.current = true;
+      if (intent === 'gesture') exploration.current++;
+    },
+    focus: (coordinate: Coordinate, place: Pick<Place, 'kind' | 'category'> = {}) => {
+      touched.current = true; forgotten.current = false;
+      setCameraZoom(selectionZoom(place, zoomRef.current));
+      setCenter(coordinate); setView('chosen'); scheduleSave();
+    },
+    moveTo: setCenter,
+    centerOnFix: (coordinate: Coordinate, zoom: number) => {
+      exploration.current++;
+      located.current = true; forgotten.current = false;
+      setCenter(coordinate); setCameraZoom(zoom); setSearchCenter(coordinate); setAreaChanged(false); setView('located'); scheduleSave();
+    },
+    adoptInitialFix: (coordinate: Coordinate, zoom: number) => {
       if (touched.current) return;
       adopted.current = true;
-      setCenter(coordinate); setCameraZoom(15); setSearchCenter(coordinate); setView('located');
+      setCenter(coordinate); setCameraZoom(zoom); setSearchCenter(coordinate); setView('located');
     },
-    searchHere: () => { setSearchCenter(viewportRef.current); setAreaChanged(false); },
+    searchHere: (center?: Coordinate) => { setSearchCenter(center ?? viewportRef.current); setAreaChanged(false); },
     userMoved: (coordinate: Coordinate, nextZoom?: number) => {
       touched.current = true; forgotten.current = false;
       viewportRef.current = coordinate;
       if (nextZoom !== undefined && Number.isFinite(nextZoom)) zoomRef.current = nextZoom;
       setView('chosen');
       scheduleSave();
-      const area = searchCenterRef.current;
-      if (Math.abs(coordinate.longitude - area.longitude) + Math.abs(coordinate.latitude - area.latitude) > 0.004) setAreaChanged(true);
+      setAreaChanged(leftSearchArea(coordinate, searchCenterRef.current, zoomRef.current));
     },
     viewSettled: (coordinate: Coordinate, settledZoom?: number) => {
       viewportRef.current = coordinate;
@@ -158,5 +181,6 @@ export function useMapCamera(): MapCamera {
     forgetLastView: () => { forgotten.current = true; clearTimeout(saveTimer.current); return viewportStore.clear(); },
   }), [setCenter, setCameraZoom, setSearchCenter, scheduleSave, intentEvent]);
   const following = guidanceIntent === 'follow';
-  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, frameRevision, view, viewCenter, ...actions };
+  const bookmark = () => ({ center: viewportRef.current, zoom: zoomRef.current, areaChanged, searchCenter: searchCenterRef.current, exploration: exploration.current });
+  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, frameRevision, view, viewCenter, bookmark, ...actions };
 }

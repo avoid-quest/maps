@@ -26,6 +26,7 @@ function parsePackage(text: string): TimetablePackage {
   return validatePackage(parsed);
 }
 export interface ActiveDataset { reader: TimetableReader; meta: DatasetMeta }
+type BundledSchedule = (dataset: ActiveDataset) => void;
 
 const REGISTRY = 'gtt-registry.db';
 const DATABASE = /^gtt-[0-9a-f]{16}-\d+\.db$/;
@@ -84,11 +85,15 @@ export function createPackageStore(deps: { driver: SqlDriver; files: PackageFile
     for (const name of await files.list()) if (STAGING.test(name) && !keep.has(name)) await files.remove(name).catch(() => undefined);
   }
 
-  async function install(pkg: TimetablePackage, manifest: PackageManifest, source: DatasetMeta['source']): Promise<ActiveDataset> {
+  async function install(pkg: TimetablePackage, manifest: PackageManifest, source: DatasetMeta['source'], onFirstSchedule?: BundledSchedule): Promise<ActiveDataset> {
     checkManifestMatchesPackage(manifest, pkg);
     const free = await files.freeBytes();
     if (free !== undefined && free < manifest.package_bytes * STORAGE_FACTOR) throw new PackageError('Spazio di archiviazione insufficiente per aggiornare gli orari.', 'storage');
     const meta = datasetMeta(pkg, manifest, source);
+    // On a fresh install the verified APK bytes can answer scheduled queries just as on web.
+    // Reuse that reader as the oracle. The SQL candidate stays private until every check passes.
+    const oracle = onFirstSchedule ? createMemoryReader(pkg, meta) : undefined;
+    if (oracle) onFirstSchedule?.({ reader: oracle, meta });
     const name = `gtt-${manifest.package_hash.slice(0, 16)}-${now()}.db`;
     await driver.remove(name);
     let candidate: SqlDatabase | undefined;
@@ -96,7 +101,7 @@ export function createPackageStore(deps: { driver: SqlDriver; files: PackageFile
       candidate = await driver.open(name);
       await importPackage(candidate, pkg, meta);
       await validateDatabase(candidate, pkg);
-      await compareRepresentativeQueries(createSqlReader(candidate, meta), createMemoryReader(pkg, meta), pkg, now());
+      await compareRepresentativeQueries(createSqlReader(candidate, meta), oracle ?? createMemoryReader(pkg, meta), pkg, now());
       await candidate.close(); candidate = undefined;
     } catch (error) {
       await candidate?.close().catch(() => undefined);
@@ -153,19 +158,20 @@ export function createPackageStore(deps: { driver: SqlDriver; files: PackageFile
   }
 
   /** The bundled bytes are verified like a download; the parsed package is released after import. */
-  async function installBundled() {
+  async function installBundled(onFirstSchedule?: BundledSchedule) {
     const manifest = validateManifest(bundled.manifest);
     const text = await bundled.load();
     if (text.length !== manifest.package_bytes || await sha256(text) !== manifest.package_hash) throw new PackageError('Il pacchetto orari incluso non corrisponde al suo hash.', 'hash');
-    return install(parsePackage(text), manifest, 'bundled');
+    return install(parsePackage(text), manifest, 'bundled', onFirstSchedule);
   }
 
   return {
     /** Opens the active package, rolling back or reinstalling the bundled package when it is unusable. */
-    open: () => serial(async (): Promise<ActiveDataset> => {
+    open: (onFirstSchedule?: BundledSchedule) => serial(async (): Promise<ActiveDataset> => {
       if (active) return active;
       await cleanup();
-      const current = (await rows()).find(row => row.role === 'active');
+      const installed = await rows();
+      const current = installed.find(row => row.role === 'active');
       let dataset: ActiveDataset | undefined;
       if (current) {
         try { dataset = active = await openDataset(current); } catch (error) {
@@ -176,7 +182,7 @@ export function createPackageStore(deps: { driver: SqlDriver; files: PackageFile
           rolledBackOnOpen = true;
         }
       }
-      if (!dataset) return installBundled();
+      if (!dataset) return installBundled(installed.length ? undefined : onFirstSchedule);
       // An app update can ship a newer GTT source than the last download (never an older one); if importing it
       // fails (for example on a full disk) the usable active package stays in service.
       if (isUpgrade(bundled.manifest, dataset.meta.manifest)) {

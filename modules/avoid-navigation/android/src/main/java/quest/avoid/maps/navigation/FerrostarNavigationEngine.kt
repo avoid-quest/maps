@@ -1,6 +1,7 @@
 package quest.avoid.maps.navigation
 
 import android.location.Location
+import android.os.Build
 import java.time.Instant
 import uniffi.ferrostar.CourseOverGround
 import uniffi.ferrostar.GeographicCoordinate
@@ -18,6 +19,8 @@ internal class FerrostarNavigationEngine(responseJson: String, mode: String, fir
   /** Raw OSRM maneuver facts aligned with [route] steps (Ferrostar's public steps drop them). */
   val facts: List<ManeuverFacts>
   val index: RouteGuideIndex
+  val departure: WalkingDeparture?
+  val prompts = RoadSpeech()
   private val config: NavigationControllerConfig
   private val session: NavigationSession
   private var state: NavState
@@ -26,6 +29,7 @@ internal class FerrostarNavigationEngine(responseJson: String, mode: String, fir
     facts = try { ManeuverFacts.parse(responseJson) } catch (_: org.json.JSONException) { throw NavigationFailure("invalid") }
     if (facts.size != route.steps.size) throw NavigationFailure("invalid")
     index = RouteGuideIndex(route.geometry, route.steps, facts)
+    departure = WalkingDeparture.create(mode, route.steps.first().geometry)
     config = RoadGuidancePolicy.controllerConfig(mode)
     try {
       session = createNavigationSession(route, config, emptyList())
@@ -46,3 +50,7 @@ internal class FerrostarNavigationEngine(responseJson: String, mode: String, fir
     Instant.ofEpochMilli(time), null,
   )
 }
+
+internal fun Location.preciseSpeed(): Double? =
+  if (Build.VERSION.SDK_INT >= 26 && hasSpeed() && hasSpeedAccuracy() &&
+      speedAccuracyMetersPerSecond in 0f..0.5f && speed.isFinite() && speed >= 0f) speed.toDouble() else null

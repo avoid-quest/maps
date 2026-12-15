@@ -1,9 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
 import type { AppStateStatus } from 'react-native';
 import { createActiveRefresh } from './active-refresh';
 import { FakeClock, deferred, flush } from './active-refresh.test-support';
 import { subscribeAppActive } from './app-active';
+
+test('a fast app switch restores search and boards even when React batches both events', { timeout: 20_000 }, () => {
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'test-support/mount-activity.mjs')], {
+    encoding: 'utf8', timeout: 15_000,
+  });
+  assert.equal(result.status, 0, [result.error, result.stdout, result.stderr].filter(Boolean).join('\n'));
+});
 
 class FakeAppState {
   currentState: AppStateStatus | null = null;

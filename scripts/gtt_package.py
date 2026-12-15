@@ -8,6 +8,7 @@ import it into SQLite. Packages are content-addressed by SHA-256 ("hashed",
 not signed). Standard library only.
 """
 
+from collections import Counter, defaultdict
 import csv
 import datetime
 import hashlib
@@ -316,20 +317,49 @@ def manifest_for(payload, package, source, checked_at, built_at, previous=()):
 
 def stops_index(package, package_hash):
     """Small synchronous stop list for the app, derived from the same package."""
-    stop_lines = [set() for _ in package["stops"]]
+    stop_lines = [defaultdict(Counter) for _ in package["stops"]]
     stop_routes = [set() for _ in package["stops"]]
     trips, routes = package["trips"], package["routes"]
-    for pattern_index, route_index in sorted(set(zip(trips["pattern"], trips["route"]))):
-        for stop in package["patterns"][pattern_index][0]:
-            stop_lines[stop].add(routes[route_index][3] or routes[route_index][0])
-            stop_routes[stop].add(routes[route_index][0])
+    patterns = Counter(zip(trips["pattern"], trips["route"], trips["direction"], trips["headsign"]))
+    for (pattern, route, direction, headsign), count in patterns.items():
+        refs, _, codes = package["patterns"][pattern]
+        for pos, stop in enumerate(refs):
+            # Keep alighting-only visits for disruption matching, never suggest boarding there.
+            stop_routes[stop].add(routes[route][0])
+            if pos == len(refs) - 1 or (codes and codes[pos] // 4 == 1):
+                continue
+            name = routes[route][3] or routes[route][0]
+            stop_lines[stop][name][direction, headsign] += count
+
+    examples = {}
+
+    def direction_examples(counts):
+        # A representative published destination per direction. No inference about today's service.
+        directions = {}
+        for (direction, headsign), _ in counts.most_common():
+            if package["headsigns"][headsign]:
+                directions.setdefault(direction, headsign)
+        return [examples.setdefault(pair, len(examples)) for pair in directions.items()]
+
+    modes = defaultdict(set)
+    for route_id, _, route_type, short_name, _ in routes:
+        modes[short_name or route_id].add(route_type)
+
     regular = [index for index, stop in enumerate(package["stops"]) if stop[6] == 0]
+    # One array per line in the stop's "lines" order. A line can have several headsigns in the
+    # same direction, so the direction ID and example headsign travel together.
+    directions = {package["stops"][index][0]: [direction_examples(stop_lines[index][line])
+                  for line in sorted(stop_lines[index])] for index in regular if stop_lines[index]}
     return {
         "package_hash": package_hash, "feed_version": package["feed"]["feed_version"],
         "stops": [{"id": package["stops"][index][0], "code": package["stops"][index][1], "name": package["stops"][index][2],
                    "coordinate": {"latitude": package["stops"][index][3], "longitude": package["stops"][index][4]},
                    "lines": sorted(stop_lines[index])} for index in regular],
         "stop_routes": {package["stops"][index][0]: sorted(stop_routes[index]) for index in regular if stop_routes[index]},
+        "destinations": [{"direction": direction, "headsign": package["headsigns"][headsign]}
+                         for direction, headsign in examples],
+        "route_types": {name: next(iter(types)) for name, types in modes.items() if len(types) == 1},
+        "directions": directions,
     }
 
 

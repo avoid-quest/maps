@@ -1,96 +1,50 @@
-import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Coordinate, TransitTime, TravelMode } from '../../domain/types';
+import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { planRoutes } from '../../services/routing';
-import type { SavedJourneyInput } from '../../services/saved-travel';
-import { createActiveRefresh, REFRESH_INTERVALS, type ActiveRefresh } from '../app/active-refresh';
-import { emptyRouteState, routeQueryKey, routeReducer, selectedRoute, visibleRouteState } from './route-state';
+import type { SavedJourney } from '../../services/saved-travel';
+import type { ResumedRoute } from '../app/task-resume';
+import { plannerInFront, plannerTask } from '../app/task-model';
+import { useTaskTransitions, type TaskModel } from '../app/useTaskModel';
+import { createRouteSessions, planningQuery } from './route-sessions';
+import { routePreview, routeQueryKey, savedRoadPreview } from './route-state';
 
-export function useRoutePlans({ from, to, mode, transitTime, enabled, active }: {
-  from: Coordinate;
-  to?: Coordinate;
-  mode: TravelMode;
-  transitTime: TransitTime;
-  enabled: boolean;
-  active: boolean;
-}) {
-  const [state, dispatch] = useReducer(routeReducer, emptyRouteState);
-  const [revision, setRevision] = useState(0);
-  const restoredQuery = useRef<string | null>(null);
-  const sequence = useRef(0);
-  const controller = useRef<ActiveRefresh | null>(null);
-  const activity = useRef(active);
-  activity.current = active;
-  // Coordinate object identity can change without changing a request's meaning.
-  const fromLatitude = from.latitude; const fromLongitude = from.longitude;
-  const toLatitude = to?.latitude; const toLongitude = to?.longitude;
-  const options = useMemo(() => toLatitude !== undefined && toLongitude !== undefined ? {
-    from: { latitude: fromLatitude, longitude: fromLongitude },
-    to: { latitude: toLatitude, longitude: toLongitude }, mode, transitTime,
-  } : null, [fromLatitude, fromLongitude, toLatitude, toLongitude, mode, transitTime]);
-  // Activity pauses never hide data belonging to the current visible query.
-  const queryKey = options && enabled ? routeQueryKey(options) : '';
-  const latestOptions = useRef(options);
-  latestOptions.current = options;
-  useLayoutEffect(() => {
-    const requestOptions = latestOptions.current;
-    if (!requestOptions || !queryKey) return;
-    let request = sequence.current;
-    const next = createActiveRefresh({
-      intervalMs: requestOptions.mode === 'transit' ? REFRESH_INTERVALS.transit : null,
-      load: async signal => {
-        request = ++sequence.current;
-        dispatch({ type: 'start', queryKey, request });
-        const plans = await planRoutes({ ...requestOptions, signal });
-        return { value: plans, fetchedAt: plans[0]?.fetchedAt ?? Date.now() };
-      },
-      onSuccess: plans => dispatch({ type: 'success', queryKey, request, plans }),
-      onError: error => dispatch({ type: 'failure', queryKey, request,
-        error: error instanceof Error ? error.message : 'Percorso non disponibile.' }),
-      onLoadingChange: loading => { if (!loading) dispatch({ type: 'settled', queryKey, request }); },
-    });
-    controller.current = next;
-    next.setActive(activity.current);
-    if (restoredQuery.current !== queryKey) {
-      restoredQuery.current = null;
-      next.refresh();
-    }
-    return () => {
-      next.dispose();
-      if (controller.current === next) controller.current = null;
-    };
-  }, [queryKey, revision]);
-  useLayoutEffect(() => { controller.current?.setActive(active); }, [active, queryKey, revision]);
-  const visible = visibleRouteState(state, queryKey);
-  const refresh = useCallback(() => {
-    restoredQuery.current = null;
-    controller.current?.refresh();
-  }, []);
-  const suspend = useCallback(() => { controller.current?.setActive(false); }, []);
-  const select = useCallback((id: string) => dispatch({ type: 'select', id }), []);
-  const reset = useCallback(() => {
-    controller.current?.dispose();
-    controller.current = null;
-    sequence.current += 1;
-    restoredQuery.current = null;
-    dispatch({ type: 'reset' });
-    setRevision(value => value + 1);
-  }, []);
-  const restore = useCallback(({ query, plan }: SavedJourneyInput) => {
-    controller.current?.dispose();
-    controller.current = null;
-    const queryKey = routeQueryKey(query);
-    restoredQuery.current = queryKey;
-    dispatch({ type: 'restore', queryKey, request: ++sequence.current, plan });
-    setRevision(value => value + 1);
-  }, []);
+/** Bind request lifetime to the visible planning session, independent of coordinate object identity. */
+export function useRoutePlans(tasks: TaskModel, enabled: boolean, journeys: readonly SavedJourney[], initial?: readonly ResumedRoute[]) {
+  const [sessions] = useState(() => {
+    const store = createRouteSessions(planRoutes);
+    for (const { id, query, ...recovery } of initial ?? []) store.resume(id, query, recovery);
+    return store;
+  });
+  const query = planningQuery(tasks.state);
+  const key = query ? routeQueryKey(query) : '';
+  const sessionId = plannerTask(tasks.state)?.session ?? 0;
+  const active = enabled && plannerInFront(tasks.state);
+  const snapshot = () => sessions.read(sessionId, key);
+  const state = useSyncExternalStore(sessions.subscribe, snapshot, snapshot);
+  const copy = savedRoadPreview(state, journeys);
+  const preview = routePreview(state);
+
+  useTaskTransitions(tasks, (_, next) => sessions.transition(next));
+  useLayoutEffect(() => sessions.dispose, [sessions]);
+  useLayoutEffect(() => { sessions.show(sessionId, query, active); });
+
+  // A tap is bound to the planner session and query it was rendered for. One queued
+  // behind an endpoint swap, a mode change or another saved trip does nothing;
+  // a background refresh of the same session keeps it valid.
+  const owns = useCallback(() => sessions.owns(sessionId, key), [sessions, sessionId, key]);
+  const refresh = useCallback(() => { if (owns()) sessions.refresh(); }, [owns, sessions]);
+  const select = useCallback((id: string) => { if (owns()) sessions.select(id); }, [owns, sessions]);
+
   return {
-    plans: visible.plans,
-    route: selectedRoute(visible),
-    retainedSelection: visible.retainedSelection !== null,
-    error: visible.error,
-    loading: !!queryKey && active && (visible.loading || state.queryKey !== queryKey),
-    refresh, select, reset, restore, suspend,
-    saved: visible.saved,
-    restoredViewId: visible.restoredViewId,
+    plans: copy ? [copy] : state.plans,
+    ...preview,
+    route: copy ?? preview.route,
+    offlineCopy: !!copy && !!state.useSavedRoad,
+    failureKind: state.failureKind,
+    retainedSelection: state.retainedSelection !== null,
+    loading: !!query && active && (state.loading || state.queryKey !== key),
+    owns, refresh, select, restore: sessions.restore, suspend: sessions.suspend,
+    saved: state.saved || !!copy,
+    resumed: state.resumed, preview: sessions.preview,
+    savedSourceKey: state.savedSourceKey,
   };
 }

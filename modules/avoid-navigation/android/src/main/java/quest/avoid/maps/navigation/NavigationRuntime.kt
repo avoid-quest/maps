@@ -21,7 +21,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import uniffi.ferrostar.RouteDeviation
 import uniffi.ferrostar.TripState
 
 /**
@@ -58,12 +57,10 @@ internal class NavigationRuntime private constructor(private val context: Contex
   private var transitEngine: TransitJourneyEngine? = null
   private var transitPlan: Map<String, Any?>? = null
   private var transitOrigin: Point? = null
-  private val deviation = DeviationLatch()
+  private val progress = RoadProgressPolicy()
   /** A location problem reported while a route request is in flight, applied when the route installs. */
   private var deferredLocationProblem: String? = null
-  private var arrivalFixes = 0
   private val reroutes = RerouteBudget()
-  private val spoken = linkedSetOf<String>()
   private var loggedState: String? = null
   private var loggedFix: String? = null
   private var loggedFixAt = 0L
@@ -72,9 +69,10 @@ internal class NavigationRuntime private constructor(private val context: Contex
   init { store.read()?.let {
     fields["sessionId"] = it["sessionId"]; fields["mode"] = it["mode"]; fields["destination"] = it["destination"]
     fields["status"] = "interrupted"; fields["canRetry"] = true
+    if (it["manualTransit"] == true) fields["manualTransit"] = true
   } }
   fun snapshot(): Map<String, Any?> = fields.filter { (key, value) -> value != null || key == "sessionId" || key == "mode" } +
-    mapOf("revision" to revision, "notificationGranted" to notificationsGranted(), "locationUsable" to (admission?.confident == true))
+    mapOf("revision" to revision, "notificationGranted" to notificationsGranted(), "locationUsable" to (admission?.current(SystemClock.elapsedRealtime()) == true))
   fun observe(listener: (Map<String, Any?>) -> Unit) { listeners.add(listener); listener(snapshot()) }
   fun unobserve(listener: (Map<String, Any?>) -> Unit) { listeners.remove(listener) }
   private fun publish() {
@@ -88,7 +86,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
   }
   private fun logTransition(current: Map<String, Any?>) {
     val state = "status=${current["status"]} problem=${current["problem"] ?: "none"} mode=${current["mode"] ?: "none"}" +
-      " usable=${current["locationUsable"]} timedOut=${current["startTimedOut"] == true}" +
+      " walkingAway=${current["walkingAway"] == true} usable=${current["locationUsable"]} timedOut=${current["startTimedOut"] == true}" +
       " reducedStart=${current["reducedAccuracyStartMeters"] != null} reducedPrecision=${current["reducedPrecisionMeters"] != null} retry=${current["canRetry"]}"
     if (state == loggedState) return
     loggedState = state
@@ -106,23 +104,65 @@ internal class NavigationRuntime private constructor(private val context: Contex
     startSession(destination, "transit", plan, origin)
 
   private suspend fun startSession(destination: Point, travelMode: String,
-    plan: Map<String, Any?>? = null, origin: Point? = null): Map<String, Any?> {
-    if (!destination.valid() || travelMode !in setOf("walk", "bicycle", "car", "transit")) throw NavigationFailure("invalid")
-    if (!fineLocation()) { Log.w(TAG, "start rejected location-permission"); throw NavigationFailure("location-permission") }
-    stop(null)
+    plan: Map<String, Any?>? = null, origin: Point? = null, resume: TransitCheckpoint? = null,
+    resumeManual: Boolean = false): Map<String, Any?> {
+    if (!destination.valid() || travelMode !in setOf("walk", "bicycle", "car", "transit") ||
+        (travelMode == "transit" && (plan == null || origin == null))) throw NavigationFailure("invalid")
+    val fine = fineLocation()
+    if (!fine && travelMode != "transit") { Log.w(TAG, "start rejected location-permission"); throw NavigationFailure("location-permission") }
+    val manual = travelMode == "transit" && (resumeManual || !fine || !PlatformLocationSource.available(context))
+    // Replace the previous session atomically from the UI's perspective. No transient stopped
+    // event between tapping Riprendi and restoring the rider's last confirmed transfer.
+    cleanup(clearCheckpoint = true)
     val id = UUID.randomUUID().toString()
-    val starting = lifetime.begin()
-    val token = starting.epoch
     target = destination; mode = travelMode; transitPlan = plan; transitOrigin = origin
     fixPolicy = RoadGuidancePolicy.fix(travelMode)
     Log.i(TAG, "session start mode=$travelMode notifications=${notificationsGranted()}")
     fields = mutableMapOf("sessionId" to id, "status" to "waiting-for-fix", "destination" to destination.bridge(),
       "mode" to mode, "voice" to "initializing", "canRetry" to false,
       "requiredAccuracyMeters" to if (travelMode == "transit") null else fixPolicy.startAccuracyMeters)
-    try { store.save(id, destination, mode, plan, origin) } catch (error: Exception) {
-      Log.e(TAG, "checkpoint failed ${error.javaClass.name}")
-      fields["status"] = "error"; fields["problem"] = "native-error"; publish(); return snapshot()
+    if (manual) { fields["manualTransit"] = true; fields["voice"] = "unavailable" }
+    val preparing = generation
+    try {
+      // Validate before persisting or starting any Android work. An unusable itinerary cannot
+      // recover from a location update, and must never reappear as resumable after a restart.
+      if (plan != null) {
+        val journey = try {
+          kotlinx.coroutines.withContext(Dispatchers.Default) { TransitJourneyEngine(plan, resume = resume) }
+        } catch (_: IllegalArgumentException) {
+          if (preparing == generation) {
+            Log.w(TAG, "transit admission rejected")
+            cleanup(clearCheckpoint = true)
+            fields = mutableMapOf("sessionId" to id, "mode" to "transit", "destination" to destination.bridge(),
+              "status" to "error", "problem" to "transit-replan-needed", "voice" to "unavailable", "canRetry" to false)
+            publish()
+          }
+          return snapshot()
+        }
+        if (preparing != generation) return snapshot()
+        transitEngine = journey
+      }
+      store.save(id, destination, mode, plan, origin, manual, resume)
+    } catch (error: Exception) {
+      if (preparing == generation) {
+        Log.e(TAG, "checkpoint failed ${error.javaClass.name}")
+        failAndStop("native-error")
+      }
+      return snapshot()
     }
+    // Stop or another Start may have won while the checkpoint was being written.
+    if (preparing != generation) return snapshot()
+    if (manual) {
+      // App-only itinerary. Never start a location service, request fixes or initialize speech.
+      showTransit()
+      return snapshot()
+    }
+    return startPositioning(id)
+  }
+
+  private suspend fun startPositioning(id: String): Map<String, Any?> {
+    val starting = lifetime.begin()
+    val token = starting.epoch
     pendingServiceId = id
     publish()
     try {
@@ -159,14 +199,17 @@ internal class NavigationRuntime private constructor(private val context: Contex
   private fun initializeSession() {
     val token = generation
     scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val muted = fields["voice"] == "muted"
     speech = NavigationSpeech(context) { voice -> if (generation == token) { fields["voice"] = voice; publish() } }
+    if (muted) speech?.mute(true)
     val now = SystemClock.elapsedRealtime()
     admission = FixAdmission(fixPolicy, now, startedImmediately = mode == "transit")
     if (mode != "transit") markWaiting(now)
     Log.i(TAG, "service promoted mode=$mode")
-    if (mode == "transit") admitTransit()
+    if (mode == "transit") showTransit()
     source = PlatformLocationSource(context, { fix -> if (generation == token) onFix(fix) },
-      { problem -> if (generation == token) sourceProblem(problem) })
+      { problem -> if (generation == token) sourceProblem(problem) },
+      { if (generation == token) sourceRestored() })
     source?.start()
     scope?.launch {
       while (true) {
@@ -209,19 +252,36 @@ internal class NavigationRuntime private constructor(private val context: Contex
         val plan = saved["transitPlan"] as? Map<String, Any?> ?: throw NavigationFailure("invalid")
         @Suppress("UNCHECKED_CAST")
         val origin = Point.from(saved["origin"] as? Map<String, Any?> ?: throw NavigationFailure("invalid"))
-        return startTransit(plan, origin, destination)
+        return startSession(destination, "transit", plan, origin, saved["progress"] as? TransitCheckpoint,
+          resumeManual = saved["manualTransit"] == true)
       }
       return start(destination, fields["mode"] as String)
     }
-    if (scope == null || recovery.transitReplanRequired || mode == "transit") return snapshot()
+    if (mode == "transit" || fields["canRetry"] != true) return snapshot()
+    if (recovery.roadRetryRequired) {
+      if (!fineLocation()) throw NavigationFailure("location-permission")
+      // Retry has passed the same foreground and permission gates as Start. Keep the trip,
+      // its route preview, mute choice and reroute budget, but acquire a new start-quality fix.
+      recovery.requestRoadRetry(hasRoute = false, offRoute = false)
+      fields = mutableMapOf("sessionId" to id, "mode" to mode, "destination" to fields["destination"],
+        "route" to fields["route"], "routeRevision" to fields["routeRevision"],
+        "status" to "waiting-for-fix", "canRetry" to false, "requiredAccuracyMeters" to fixPolicy.startAccuracyMeters,
+        "voice" to if (fields["voice"] == "muted") "muted" else "initializing")
+      return startPositioning(id)
+    }
     val gate = admission ?: return snapshot()
     Log.i(TAG, "retry explicit engine=${engine != null} routing=${routeJob?.isActive == true}")
     if (routeJob?.isActive == true) return snapshot()
     // An explicit Retry is the only way, besides the bounded reroute budget, to request another route.
-    if (autoRouteRequested) recovery.requestRoadRetry()
-    val fix = latestFix
-    if (gate.confident && fix != null && fixAge(fix) <= fixPolicy.maximumFixAgeMillis) {
-      requestRoute(fix, engine != null); return snapshot()
+    val fresh = latestFix?.takeIf { gate.current(SystemClock.elapsedRealtime()) && fixAge(it) in 0..fixPolicy.maximumFixAgeMillis }
+    if (fields["projectionUncertain"] == true) {
+      // Recheck the match at tap time. Do not enqueue a future request on GPS loss.
+      if (fresh != null && progress.canRecalculate) requestRoute(fresh, replacing = true)
+      return snapshot()
+    }
+    if (autoRouteRequested) recovery.requestRoadRetry(hasRoute = engine != null, offRoute = progress.offRoute)
+    if (recovery.manualRoutePending && fresh != null) {
+      requestRoute(fresh, engine != null); return snapshot()
     }
     val now = SystemClock.elapsedRealtime()
     if (engine == null) {
@@ -232,6 +292,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
       fields["status"] = "location-degraded"; fields["canRetry"] = true
       if (fields["problem"] == null) fields["problem"] = "location-stale"
     }
+    clearDeparture()
     source?.stop(); publish(); source?.start()
     return snapshot()
   }
@@ -249,6 +310,10 @@ internal class NavigationRuntime private constructor(private val context: Contex
   private fun tick() {
     if (!fineLocation()) { if (fields["problem"] != "location-permission") { source?.stop(); sourceProblem("location-permission") }; return }
     val gate = admission ?: return
+    if (fields["walkingAway"] == true && latestFix?.let { fixAge(it) in 0..WalkingDeparture.MAX_GAP_MS } != true) {
+      clearDeparture()
+      publish()
+    }
     when (val result = gate.onTick(SystemClock.elapsedRealtime())) {
       is FixAdmission.Tick.ReducedStart<*> -> {
         @Suppress("UNCHECKED_CAST")
@@ -258,7 +323,6 @@ internal class NavigationRuntime private constructor(private val context: Contex
       }
       is FixAdmission.Tick.StartTimeout -> {
         Log.w(TAG, "start-timeout problem=${result.problem} fixesSeen=${gate.fixesSeen} best=${result.bestRejectedAccuracyMeters?.roundToInt() ?: "none"}")
-        if (recovery.blocksFixProgress || fields["status"] == "error") return
         // Settled terminal waiting: no spinner, Retry and Stop available, no flapping on later rejections.
         fields["status"] = "location-degraded"; fields["startTimedOut"] = true; fields["canRetry"] = true
         if (fields["problem"] !in setOf("location-disabled", "location-permission")) fields["problem"] = result.problem
@@ -272,12 +336,30 @@ internal class NavigationRuntime private constructor(private val context: Contex
 
   private fun sourceProblem(problem: String) {
     admission?.lose()
+    fields.remove("lastFixAccuracyMeters"); fields.remove("fixProvider")
     if (waitingForStart && routeJob?.isActive != true) {
       if (fields["problem"] == problem && fields["status"] == "location-degraded") return
       fields["status"] = "location-degraded"; fields["problem"] = problem; fields["canRetry"] = true
       publish(); return
     }
     degraded(problem)
+  }
+
+  /** Enabling a provider withdraws the settings instruction. Only an accepted
+   * new fix can restart directions, estimates, speech or stop proximity. */
+  private fun sourceRestored() {
+    val gate = admission ?: return
+    if (!fineLocation()) return
+    if (deferredLocationProblem == "location-disabled") deferredLocationProblem = "location-stale"
+    if (fields["problem"] != "location-disabled") return
+    if (waitingForStart && fields["startTimedOut"] != true) {
+      val now = SystemClock.elapsedRealtime()
+      gate.restartWaiting(now); markWaiting(now)
+      fields["status"] = "waiting-for-fix"; fields.remove("problem"); fields["canRetry"] = false
+    } else {
+      fields["problem"] = if (waitingForStart) "location-unavailable" else "location-stale"
+    }
+    publish()
   }
 
   private fun onFix(fix: Location) {
@@ -288,8 +370,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
     var implausible = false
     if (previous != null && validCoordinate) {
       val seconds = (fix.elapsedRealtimeNanos - previous.elapsedRealtimeNanos) / 1_000_000_000.0
-      val maximumSpeed = when (mode) { "transit" -> 110; "car" -> 75; "bicycle" -> 25; else -> 9 }
-      implausible = seconds > 0 && seconds < 30 && previous.distanceTo(fix) > maximumSpeed * seconds + previous.accuracy + fix.accuracy
+      implausible = seconds > 0 && seconds < 30 && previous.distanceTo(fix) > fixPolicy.maximumPlausibleSpeed * seconds + previous.accuracy + fix.accuracy
     }
     val age = fixAge(fix)
     val startPhase = !gate.started
@@ -306,16 +387,19 @@ internal class NavigationRuntime private constructor(private val context: Contex
       metaChanged = fields["lastFixAccuracyMeters"] != accuracy || fields["fixProvider"] != provider
       fields["lastFixAccuracyMeters"] = accuracy; fields["fixProvider"] = provider
     }
-    if (waitingForStart && fields["problem"] == "location-disabled" && fields["startTimedOut"] != true && age <= fixPolicy.maximumFixAgeMillis) {
-      // The provider came back: return to the active wait once, not on every fix.
-      fields["status"] = "waiting-for-fix"; fields.remove("problem"); fields["canRetry"] = false; metaChanged = true
+    if (result.afterSilence) {
+      if (!gate.confident) { degraded("location-stale"); return }
+      progress.pause(); speech?.flush()
     }
     when (result.outcome) {
       FixAdmission.Outcome.ACCEPTED -> acceptFix(fix, result.reducedStart, result.reducedPrecision)
       FixAdmission.Outcome.DEGRADED -> degraded(result.problem ?: "location-inaccurate")
       FixAdmission.Outcome.DUPLICATE -> Unit
-      FixAdmission.Outcome.RECOVERING, FixAdmission.Outcome.REJECTED ->
-        if (metaChanged || now - publishedFixMetaAt >= 2_000) { publishedFixMetaAt = now; publish() }
+      FixAdmission.Outcome.RECOVERING, FixAdmission.Outcome.REJECTED -> {
+        val wasAdvising = fields["walkingAway"] == true
+        clearDeparture()
+        if (wasAdvising || metaChanged || now - publishedFixMetaAt >= 2_000) { publishedFixMetaAt = now; publish() }
+      }
     }
   }
 
@@ -351,7 +435,6 @@ internal class NavigationRuntime private constructor(private val context: Contex
     if (mode != "transit") fields["requiredAccuracyMeters"] = fixPolicy.maximumGuidanceAccuracyMeters
     fields.remove("startTimedOut")
     if (fields["problem"] in LOCATION_PROBLEMS) fields.remove("problem")
-    if (recovery.blocksFixProgress) { publish(); return }
     if (mode == "transit") { updateTransit(fix); return }
     if (recovery.manualRoutePending) { requestRoute(fix, engine != null); return }
     if (routeJob?.isActive == true) { publish(); return }
@@ -368,65 +451,104 @@ internal class NavigationRuntime private constructor(private val context: Contex
   private fun handleProgress(state: TripState, fix: Location, initial: Boolean) {
     when (state) {
       is TripState.Navigating -> {
-        // Only tight fixes judge deviation: coarse fixes neither declare, clear nor count off-route,
-        // so a poor signal can never trigger a reroute.
-        val judged = fix.hasAccuracy() && fix.accuracy <= fixPolicy.deviationAccuracyMeters.toFloat()
-        val rerouteDue = deviation.update(judged, state.deviation is RouteDeviation.Deviation)
-        val offRoute = deviation.offRoute
+        val snapped = state.snappedUserLocation.coordinates
+        val offset = NavigationGeometry.distance(fix.latitude, fix.longitude, snapped.lat, snapped.lng)
+        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), offset, complete = false, toManeuver = state.progress.distanceToNextManeuver)
+        if (result.offRoute) { handleOffRoute(fix, result.rerouteDue); return }
+        // The arrival step has zero route length. A parallel street can also project onto the
+        // endpoint from tens of metres away. Never show a zero countdown in either case.
+        if (state.remainingSteps.size <= 2 && state.progress.distanceRemaining <= RoadGuidancePolicy.arrivalRadiusMeters.toDouble()) {
+          val end = requireNotNull(engine?.route?.geometry?.lastOrNull())
+          val distance = NavigationGeometry.distance(fix.latitude, fix.longitude, end.lat, end.lng)
+          if (state.remainingSteps.size == 1 || distance > RoadGuidancePolicy.arrivalRadiusMeters.toDouble()) {
+            showEndpointDistance(distance)
+            return
+          }
+        }
+        if (result.projectionUncertain) { holdProjection(); return }
         fields["distanceToManeuverMeters"] = state.progress.distanceToNextManeuver
         fields["distanceRemainingMeters"] = state.progress.distanceRemaining
         fields["durationRemainingSeconds"] = state.progress.durationRemaining
         val (upcoming, following) = ItalianManeuvers.upcoming(state.remainingSteps)
         if (upcoming != null) fields["instruction"] = upcoming else fields.remove("instruction")
         if (following != null) fields["nextInstruction"] = following else fields.remove("nextInstruction")
-        publishGuidance(state.remainingSteps.size, state.snappedUserLocation.coordinates,
-          Alignment.of(judged, offRoute, state.deviation is RouteDeviation.Deviation))
-        fields["status"] = if (offRoute) "off-route" else "navigating"
-        fields.remove("problem"); fields["canRetry"] = offRoute
-        arrivalFixes = 0
-        if (offRoute) {
+        publishGuidance(state.remainingSteps.size, snapped, Alignment.of(result.judged, false, false))
+        fields["status"] = "navigating"
+        fields.remove("problem"); fields["canRetry"] = false
+        val active = engine
+        val departure = active?.departure
+        val away = departure != null && departure.update(
+          fix.elapsedRealtimeNanos / 1_000_000L, fix.latitude, fix.longitude, fix.accuracy.toDouble(), snapped,
+          firstStep = state.remainingSteps.size == active.route.steps.size && fixAge(fix) in 0..WalkingDeparture.MAX_GAP_MS,
+          toManeuver = state.progress.distanceToNextManeuver,
+          stationary = fix.preciseSpeed()?.let { it <= 0.3f } == true,
+        )
+        if (away) {
+          fields["walkingAway"] = true
           speech?.flush()
-          if (rerouteDue) {
-            if (reroutes.tryAcquire(SystemClock.elapsedRealtime(), fix.latitude, fix.longitude)) requestRoute(fix, true)
-            else fields["problem"] = "reroute-limit"
-          }
-        } else {
-          state.spokenInstruction?.let { instruction ->
-            val utterance = instruction.utteranceId.toString()
-            if (utterance !in spoken && speech?.speak(instruction.text, utterance) == true) spoken.add(utterance)
-          }
+        } else speech?.let { voice ->
+          active?.prompts?.update(state.remainingSteps, state.spokenInstruction,
+            state.progress.distanceToNextManeuver, fixAge(fix), voice::flush, voice::speak)
         }
         publish()
       }
       is TripState.Complete -> {
-        val destination = engine?.route?.geometry?.lastOrNull()
-        if (initial || destination == null) {
-          Log.i(TAG, "route complete-at-start")
-          arrive("Sei già vicino alla destinazione", destination?.let { Point(it.lat, it.lng) })
-          return
-        }
-        val result = FloatArray(1)
-        Location.distanceBetween(fix.latitude, fix.longitude, destination.lat, destination.lng, result)
-        if (fix.accuracy <= fixPolicy.maximumGuidanceAccuracyMeters.toFloat() && result[0] <= RoadGuidancePolicy.arrivalRadiusMeters.toFloat()) arrivalFixes++ else arrivalFixes = 0
-        if (arrivalFixes >= 2) { arrive("Arrivo al termine del percorso", Point(destination.lat, destination.lng)); return }
-        // Awaiting a second confirming fix: guidance continues; this is not a positioning problem.
-        fields["status"] = "navigating"; fields.remove("problem"); fields["canRetry"] = false
-        fields["instruction"] = "Stai arrivando a destinazione"; fields.remove("nextInstruction")
-        fields["distanceRemainingMeters"] = result[0].toDouble()
-        // The final step is next: the arrival maneuver, measured from the route end.
-        publishGuidance(2, destination, Alignment.UNKNOWN)
-        fields.remove("followingManeuver")
-        publish()
+        // The core remains Complete even if the device has moved well past the route endpoint.
+        // Confirm against two distinct current fixes, and keep watching for a deviation meanwhile.
+        val destination = requireNotNull(engine?.route?.geometry?.lastOrNull())
+        val distance = NavigationGeometry.distance(fix.latitude, fix.longitude, destination.lat, destination.lng)
+        val result = progress.update(fixPolicy, fix.accuracy.toDouble(), distance, complete = true)
+        if (result.offRoute) { handleOffRoute(fix, result.rerouteDue); return }
+        if (result.arrived) { arrive("Arrivo al termine del percorso", Point(destination.lat, destination.lng)); return }
+        showEndpointDistance(distance)
       }
       is TripState.Idle -> {
         Log.e(TAG, "route engine-idle initial=$initial")
-        runCatching { engine?.close() }; engine = null
-        recovery.roadFailed(); speech?.flush()
-        fields["status"] = "error"; fields["problem"] = "route-not-started"; fields["canRetry"] = true
-        fields.remove("route"); fields.remove("routeRevision"); clearGuidance()
-        publish()
+        fields.remove("route"); fields.remove("routeRevision")
+        pauseRoad("route-not-started")
       }
     }
+  }
+
+  private fun holdProjection() {
+    clearRoadInstructions()
+    speech?.flush()
+    fields["status"] = "navigating"; fields.remove("problem"); fields["canRetry"] = progress.canRecalculate
+    fields["projectionUncertain"] = true
+    fields["alignment"] = Alignment.UNKNOWN
+    publish()
+  }
+
+  private fun showEndpointDistance(distance: Double) {
+    fields["status"] = "navigating"; fields.remove("problem"); fields["canRetry"] = false
+    clearRoadInstructions()
+    speech?.flush()
+    fields["instruction"] = "Fine percorso · in linea d’aria"
+    fields["distanceToManeuverMeters"] = distance
+    publish()
+  }
+
+  private fun handleOffRoute(fix: Location, rerouteDue: Boolean) {
+    clearRoadInstructions()
+    speech?.flush()
+    fields["status"] = "off-route"; fields["alignment"] = Alignment.DEVIATING
+    fields["canRetry"] = true
+    if (rerouteDue) {
+      if (reroutes.tryAcquire(SystemClock.elapsedRealtime(), fix.latitude, fix.longitude)) {
+        requestRoute(fix, true)
+        return
+      }
+      fields["problem"] = "reroute-limit"
+    }
+    publish()
+  }
+
+  /** Keep the route for inspection, but never direct a person along an invalidated step. */
+  private fun clearRoadInstructions() {
+    clearDeparture()
+    clearGuidance()
+    fields.remove("instruction"); fields.remove("nextInstruction")
+    fields.remove("distanceToManeuverMeters"); fields.remove("distanceRemainingMeters"); fields.remove("durationRemainingSeconds")
   }
 
   /** Structured maneuvers and progress for the interface; ids belong to the installed route revision. */
@@ -441,48 +563,62 @@ internal class NavigationRuntime private constructor(private val context: Contex
     }
   }
   private fun clearGuidance() { GUIDANCE_KEYS.forEach { fields.remove(it) } }
+  private fun clearDeparture() {
+    engine?.departure?.reset()
+    fields.remove("walkingAway")
+  }
 
   private fun arrive(instruction: String, routeEnd: Point?) {
     val destinationDistance = routeEnd?.let { end -> target?.let { selected ->
       FloatArray(1).also { Location.distanceBetween(end.latitude, end.longitude, selected.latitude, selected.longitude, it) }[0].toDouble()
     } }
     cleanup(clearCheckpoint = true)
+    // Keep only the selected destination and the planned road end for the
+    // arrival screen. Neither is a GPS fix. Stop clears this in-memory view.
     fields = mutableMapOf("sessionId" to fields["sessionId"], "status" to "arrived", "mode" to mode,
       "voice" to "unavailable", "canRetry" to false, "instruction" to instruction,
+      "destination" to fields["destination"], "routeEnd" to routeEnd?.bridge(),
       "destinationDistanceMeters" to destinationDistance)
     publish()
   }
 
-  fun confirmTransit(id: String, action: String): Map<String, Any?> {
+  suspend fun confirmTransit(id: String, action: String): Map<String, Any?> {
     if (id != fields["sessionId"] || mode != "transit") return snapshot()
-    // Manual following never depends on GPS: confirmations work during GPS loss.
-    try { transitEngine?.confirm(action)?.let { Log.i(TAG, "transit confirm action=$action"); applyTransit(it) } } catch (_: IllegalArgumentException) { /* Invalid transition leaves the journey unchanged. */ }
+    // Only a successful explicit transition updates the checkpoint. GPS never writes progress.
+    val journey = transitEngine ?: return snapshot()
+    val previous = journey.checkpoint()
+    val update = journey.confirm(action)
+    val next = journey.checkpoint()
+    if (next == previous) return snapshot()
+    Log.i(TAG, "transit confirm action=$action")
+    if (action == "undo") speech?.flush()
+    // Show the transition immediately. The store serializes off the UI thread and fences Stop.
+    applyTransit(update)
+    if (next != null) {
+      try {
+        store.save(id, requireNotNull(target), mode, transitPlan, transitOrigin, fields["manualTransit"] == true, next)
+      } catch (error: Exception) {
+        Log.w(TAG, "transit checkpoint failed ${error.javaClass.name}")
+      }
+    }
     return snapshot()
   }
 
-  /** Manual transit following starts without a position fix; only a cancelled or invalid plan needs replanning. */
-  private fun admitTransit() {
-    val plan = transitPlan ?: return
-    try {
-      val journey = TransitJourneyEngine(plan)
-      transitEngine = journey
-      val fetchedAt = (plan["fetchedAt"] as? Number)?.toLong() ?: 0
-      val wallNow = System.currentTimeMillis()
-      Log.i(TAG, "transit admitted ageMin=${(wallNow - fetchedAt) / 60_000} expired=${journey.journeyArrivalAt < wallNow - 60_000}" +
-        " missed=${journey.nextBoardingAt()?.let { it < wallNow - 60_000 } ?: false}")
-      fields["routeRevision"] = ++routeSequence
-      fields["route"] = mapOf("geometry" to (plan["geometry"] ?: emptyList<Any>()), "source" to "MATO / 5T", "fetchedAt" to fetchedAt)
-      applyTransit(journey.snapshot())
-    } catch (error: IllegalArgumentException) {
-      Log.w(TAG, "transit admission rejected")
-      recovery.transitAdmissionFailed()
-      fields["status"] = "error"; fields["problem"] = "transit-replan-needed"; fields["canRetry"] = false
-      speech?.flush(); publish()
-    }
+  /** Manual and GPS-assisted journeys both show the confirmed step without waiting for a fix. */
+  private fun showTransit() {
+    val plan = requireNotNull(transitPlan)
+    val journey = requireNotNull(transitEngine)
+    val fetchedAt = (plan["fetchedAt"] as? Number)?.toLong() ?: 0
+    val wallNow = System.currentTimeMillis()
+    Log.i(TAG, "transit admitted ageMin=${(wallNow - fetchedAt) / 60_000} expired=${journey.journeyArrivalAt < wallNow - 60_000}" +
+      " missed=${journey.nextBoardingAt()?.let { it < wallNow - 60_000 } ?: false}")
+    fields["routeRevision"] = ++routeSequence
+    fields["route"] = mapOf("geometry" to (plan["geometry"] ?: emptyList<Any>()), "source" to plan["source"],
+      "fetchedAt" to fetchedAt, "transitLegs" to plan["legs"])
+    applyTransit(journey.snapshot())
   }
 
   private fun updateTransit(fix: Location) {
-    if (recovery.transitReplanRequired) { publish(); return }
     transitEngine?.onLocation(fix.latitude, fix.longitude, fix.accuracy.toDouble())?.let { applyTransit(it) } ?: publish()
   }
   private fun applyTransit(update: TransitUpdate) {
@@ -491,11 +627,12 @@ internal class NavigationRuntime private constructor(private val context: Contex
     fields["status"] = "navigating"
     if (fields["problem"] in LOCATION_PROBLEMS && admission?.confident == true) fields.remove("problem")
     fields["canRetry"] = false
-    update.announcement?.let { speech?.speak(it, UUID.randomUUID().toString()) }
+    update.announcement?.let { speech?.speak(it) }
     if (update.completed) {
       Log.i(TAG, "transit complete")
       cleanup(clearCheckpoint = true)
       fields = mutableMapOf("sessionId" to fields["sessionId"], "status" to "arrived", "mode" to "transit",
+        "destination" to fields["destination"],
         "voice" to "unavailable", "canRetry" to false, "instruction" to "Arrivo a destinazione")
     }
     publish()
@@ -507,6 +644,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
     val destination = target ?: return
     val token = generation
     recovery.routeRequested()
+    clearRoadInstructions()
     Log.i(TAG, "route request replacing=$replacing")
     fields["status"] = if (replacing) "rerouting" else "routing"
     fields.remove("problem"); fields["canRetry"] = false; speech?.flush(); publish()
@@ -523,13 +661,13 @@ internal class NavigationRuntime private constructor(private val context: Contex
       // Never discard a successful route because of a transient rejected fix. Use the latest
       // accepted fix when fresh; otherwise install guidance with a degraded-location status.
       val latest = latestFix ?: fix
-      val fresh = admission?.confident == true && fixAge(latest) <= fixPolicy.maximumFixAgeMillis
       val next = try { FerrostarNavigationEngine(response.responseJson, mode, latest) }
       catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
       catch (failure: NavigationFailure) { if (generation == token) routeFailed(failure.reason); return@launch }
       catch (error: Throwable) { if (generation == token) engineFailed("create", error); return@launch }
       if (generation != token) { next.close(); return@launch }
-      engine?.close(); engine = next; spoken.clear(); deviation.reset()
+      engine?.close(); engine = next; progress.reset()
+      val fresh = admission?.current(SystemClock.elapsedRealtime()) == true && fixAge(latest) in 0..fixPolicy.maximumFixAgeMillis
       Log.i(TAG, "route installed fresh=$fresh steps=${next.route.steps.size}")
       fields["routeRevision"] = ++routeSequence
       clearGuidance()
@@ -538,7 +676,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
       if (!fresh) {
         fields["status"] = "location-degraded"; fields["canRetry"] = true
         fields["problem"] = deferredLocationProblem
-          ?: if (fixAge(latest) > fixPolicy.maximumFixAgeMillis) "location-stale" else "location-inaccurate"
+          ?: "location-stale"
         deferredLocationProblem = null
         publish(); return@launch
       }
@@ -552,29 +690,40 @@ internal class NavigationRuntime private constructor(private val context: Contex
       "network" -> "route-network"; else -> "route-unavailable"
     }
     Log.w(TAG, "route failed problem=$problem")
+    pauseRoad(problem)
+  }
+  /** Nothing in a provider error can progress until an explicit Retry. Release the service and
+   * stop collecting positions even if the notification was denied or the UI is in the background. */
+  private fun pauseRoad(problem: String) {
+    releasePositioning()
+    clearRoadInstructions()
     recovery.roadFailed()
     fields["status"] = "error"; fields["problem"] = problem
-    fields["canRetry"] = true; speech?.flush(); publish()
+    if (fields["voice"] != "muted") fields["voice"] = "unavailable"
+    fields["canRetry"] = true
+    publish()
   }
   private fun engineFailed(stage: String, error: Throwable) {
     // Class name only: native messages can contain request or route content.
     Log.e(TAG, "engine $stage failed ${error.javaClass.name}")
     failAndStop("engine-unavailable")
   }
+  /** Admission has recorded the loss already. Keep any first recovering sample it holds. */
   private fun degraded(problem: String) {
-    admission?.lose()
-    fields.remove("distanceToManeuverMeters")
-    deviation.pause(); arrivalFixes = 0; speech?.flush()
+    clearDeparture()
+    fields.remove("projectionUncertain")
+    fields.remove("distanceToManeuverMeters"); fields.remove("durationRemainingSeconds"); fields.remove("distanceRemainingMeters")
+    fields.remove("nextInstruction"); fields.remove("followingManeuver")
+    progress.pause(); speech?.flush()
     if (mode == "transit") {
       transitEngine?.positionLost()?.let { fields.putAll(it.fields) }
-      if (!recovery.transitReplanRequired) fields["problem"] = problem
+      fields["problem"] = problem
       publish(); return
     }
     if (routeJob?.isActive == true) {
       // The route response decides the status; keep the real cause for it (e.g. location-disabled).
       deferredLocationProblem = problem; publish(); return
     }
-    if (recovery.blocksFixProgress || fields["status"] == "error") { publish(); return }
     fields["status"] = "location-degraded"
     fields["problem"] = problem; fields["canRetry"] = true
     publish()
@@ -586,14 +735,18 @@ internal class NavigationRuntime private constructor(private val context: Contex
     publish()
   }
   private fun cleanup(clearCheckpoint: Boolean) {
-    lifetime.invalidate()
+    releasePositioning()
     if (clearCheckpoint) runCatching { store.clear() }
-    scope?.cancel(); scope = null; routeJob = null; recovery.clear(); pendingServiceId = null
+    transitEngine = null; transitPlan = null; transitOrigin = null
+    target = null; autoRouteRequested = false; recovery.clear(); reroutes.reset()
+  }
+  private fun releasePositioning() {
+    lifetime.invalidate()
+    scope?.cancel(); scope = null; routeJob = null; pendingServiceId = null
     runCatching { source?.stop() }; source = null
     runCatching { speech?.close() }; speech = null
     runCatching { engine?.close() }; engine = null
-    transitEngine = null; transitPlan = null; transitOrigin = null; admission = null; autoRouteRequested = false
-    latestFix = null; target = null; spoken.clear(); deviation.reset(); deferredLocationProblem = null; arrivalFixes = 0; reroutes.reset()
+    admission = null; latestFix = null; progress.reset(); deferredLocationProblem = null
     val old = service; service = null; old?.finish()
   }
   private fun fixAge(fix: Location) = (SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos) / 1_000_000L
@@ -611,7 +764,7 @@ internal class NavigationRuntime private constructor(private val context: Contex
     }
   companion object {
     const val TAG = "AvoidNav"
-    private val GUIDANCE_KEYS = listOf("upcomingManeuver", "followingManeuver", "routeProgress", "snappedLocation", "alignment")
+    private val GUIDANCE_KEYS = listOf("walkingAway", "projectionUncertain", "upcomingManeuver", "followingManeuver", "routeProgress", "snappedLocation", "alignment")
     private val LOCATION_PROBLEMS = setOf("location-permission", "location-disabled", "location-stale", "location-inaccurate", "location-unavailable")
     @Volatile private var instance: NavigationRuntime? = null
     fun get(context: Context): NavigationRuntime = instance ?: synchronized(this) {

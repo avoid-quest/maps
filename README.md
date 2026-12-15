@@ -7,7 +7,7 @@ The interface is Italian. Local discovery uses a limited bundled place dataset; 
 ## Available in this version
 
 - Native vector map, manual map browsing and optional foreground Android location without Google Play services.
-- Local restaurant/shop discovery from 23,274 bundled Overture records in a declared regional rectangle, with separately versioned supplements and documented corrections. This is incomplete coverage; online Photon address/name search supplements it when enabled.
+- Local discovery combines 23,274 bundled Overture records with separate OpenStreetMap data for streets, addresses, destinations and public facilities. The [OSM snapshot](docs/development/osm-places.md) covers Turin and nearby areas. Coverage is partial. Online Photon name and address search can supplement it.
 - Place details, available contact links, provenance, and locally saved favourites.
 - Walking, cycling and driving route previews with directions through FOSSGIS; experimental MATO transit journeys when choosing Mezzi.
 - Nearby GTT stops with offline scheduled departures from a bundled timetable, refined by direct GTT realtime predictions, plus service alerts with freshness and missing-data states. An opt-in setting adds GTT's per-stop live passages (GTT then learns which stop is viewed).
@@ -23,7 +23,7 @@ When a signed APK is available, download `avoid-maps.apk` from the [public relea
 
 For updates through Obtainium, add `https://github.com/avoid-quest/maps` as a GitHub source. Repository and release access require no GitHub account or token. Select `avoid-maps.apk` if asked to choose an asset. Updates use the same signing key; install over the existing app to retain favourites. Obtainium installation and upgrade preservation still require a device test.
 
-Location is optional for browsing and manual-origin planning; Start navigation requires precise location. Denying it leaves map browsing and manual-origin search available. Read [Android installation and device checks](docs/development/android.md) before testing upgrades or rebuilding. Keep the signing key backed up privately so later APKs preserve app data.
+Location is optional for browsing, manual-origin planning and confirming transit stops. Starting road guidance requires precise location. Denying it leaves map browsing and manual-origin search available. Read [Android installation and device checks](docs/development/android.md) before testing upgrades or rebuilding. Keep the signing key backed up privately so later APKs preserve app data.
 
 ## Develop
 
@@ -35,9 +35,11 @@ Prepare changes through feature branches and PRs following the [review workflow]
 
 ## Data refresh and privacy
 
-Public map/search/routing/transit providers receive the requests sent to them and the user's IP address. For timetables these are GTT (realtime feeds; trip lists and calendars of its static export; per-stop departures only if that setting is enabled) and GitHub (Pages and release assets, configured at build time) for the timetable manifest, checked automatically when a stop board opens (at most every 6 hours) or live data no longer matches the installed package, and on request, and for packages. Route providers receive route coordinates. Transitous receives only the selected rail station's or stop's identifier, and only after an explicit action and its disclosure (rail station boards, **Cerca su Transitous** on a stop board without GTT realtime). Favorites remain on-device; no account or cloud history is created. Online services are best effort and may be unavailable. Full provider attribution, data terms, and transit-provider information are available in the app's information screen and [bundled licences and notices](src/data/licenses.json).
+Public providers receive the requests sent to them and the user's IP address. Online map requests can reveal the area in view. With online search enabled, Photon receives typed names and addresses with a map-centre bias rounded to two decimal degrees, or a public neighbourhood point for a retry. Route providers receive precise route coordinates. Favourites remain on the device. Provider attribution and data terms are available in **Privacy e fonti** and the [bundled licences and notices](src/data/licenses.json).
 
-The APK bundles a validated GTT timetable package, so stop boards are expected to work offline on first launch; native acceptance of import time and first-launch behaviour is pending. GTT re-issues trip IDs for unchanged trips, so live updates are also joined by schedule identity (route, direction, shape, first departure) using only the trip list, calendars and feed metadata read directly from GTT's export with small ranged requests. Optionally, the app checks a manifest published by this repository's workflow (GitHub Pages, then a data-only prerelease that is never marked latest) and installs newer hashed (not signed) timetable packages after verification, keeping the previous one for rollback. Place data still ships only through a rebuilt APK. Follow the [data preparation workflow](docs/development/data.md) to render the pinned extraction SQL, validate inputs, preserve provenance and prepare reviewed packages.
+The APK includes GTT schedules for offline stop boards. Scheduled service varies by line and date. To match live updates after GTT changes trip identifiers, the app can read trip lists, calendars and feed metadata directly from GTT's static export with small ranged requests. The citywide live feeds and these requests omit the selected stop and device position. The optional GTT per-stop service receives the selected stop code. Transitous receives the selected station or stop identifier after disclosure and an explicit action.
+
+No timetable mirror is configured. The bundled timetable and search data are updated through app builds. The [data preparation workflow](docs/development/data.md) covers source selection, verification and the optional timetable mirror infrastructure.
 
 `bun run data:smoke` performs bounded live provider checks using public sample coordinates; ordinary unit tests use fixtures. Research and architectural tradeoffs are recorded in [the proposal](docs/research/recommendation.md).
 
@@ -45,4 +47,10 @@ The APK bundles a validated GTT timetable package, so stop boards are expected t
 
 ## Source and data terms
 
-The original application source is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Bundled datasets retain their separate [licences and notices](src/data/licenses.json): GTT permits non-commercial use and redistribution with attribution; Overture place records retain their source-specific terms. Repository visibility does not change those data terms. Navigation dependencies retain their [bundled code notices](modules/avoid-navigation/android/src/main/assets/third-party/README.md), separate from application-source and dataset terms.
+The original application source is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). Navigation dependencies retain their [bundled code notices](modules/avoid-navigation/android/src/main/assets/third-party/README.md).
+
+Bundled datasets retain their separate [licences and notices](src/data/licenses.json).
+
+- © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The modified search data and indexes are available under the [Open Database Licence 1.0](https://opendatacommons.org/licenses/odbl/1-0/). [Download the machine-readable databases at this revision](docs/development/osm-places.md).
+- Data source: GTT S.p.A. – Gruppo Torinese Trasporti ([GTT](https://www.gtt.to.it)). The [GTT licence](https://www.gtt.to.it/gtt_gtfs_license.html) permits non-commercial use and redistribution with attribution.
+- [Overture place records](https://docs.overturemaps.org/attribution/) and their search index retain the terms of their respective sources.

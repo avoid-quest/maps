@@ -157,6 +157,13 @@ class CompactionTests(unittest.TestCase):
         alfa = next(stop for stop in stops["stops"] if stop["id"] == "A")
         self.assertEqual(alfa["lines"], ["4"])
         self.assertEqual(stops["stop_routes"]["A"], ["4U"])
+        def directions(stop):
+            return [stops["destinations"][ref] for ref in stops["directions"][stop][0]]
+
+        self.assertEqual(directions("A"), [{"direction": 0, "headsign": "Gamma"}, {"direction": 1, "headsign": "Alfa"}])
+        self.assertEqual(directions("B"), [{"direction": 0, "headsign": "Gamma"}], "no pickup on the loop visit")
+        self.assertNotIn("C", stops["directions"], "end of route")
+        self.assertEqual(stops["stop_routes"]["C"], ["4U"], "still matches disruption notices")
         self.assertFalse(any(stop["id"] == "ST" for stop in stops["stops"]), "stations are not boardable stops")
 
 

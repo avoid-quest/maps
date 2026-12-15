@@ -1,3 +1,5 @@
+import type { RoadManeuver } from './road-maneuver';
+
 export interface Coordinate { latitude: number; longitude: number }
 export type TravelMode = 'walk' | 'bicycle' | 'car' | 'transit';
 export type TransitTime = { kind: 'now' } | { kind: 'depart-at' | 'arrive-by'; date: string; time: string };
@@ -11,13 +13,27 @@ export interface Place {
   kind?: PlaceKind;
   id: string; name: string; coordinate: Coordinate; category?: string | null; address?: string | null;
   website?: string | null; phone?: string | null; source: string; attributions: string[];
+  /** Source-supplied weekly schedule. It does not establish current opening status. */
+  openingHours?: string;
+  /** Source tags on mapped amenities. Missing fields are unknown. */
+  amenity?: {
+    /** The displayed name is a category label, never a business identity. */
+    unnamed?: true;
+    access?: 'yes' | 'permissive' | 'designated';
+    fee?: 'yes' | 'no';
+    dispensing?: 'yes' | 'no';
+  };
+  /** One or more contacts disagree across listings. Disputed values are omitted. */
+  conflictingContacts?: boolean;
+  /** Recheck a restored business against the local catalogue before offering its contacts. */
+  savedSnapshot?: true;
   dataUpdatedAt?: string; confidence?: number | null; operatingStatus?: string | null; distanceMeters?: number;
   fieldCorrections?: PlaceFieldCorrection[];
   /** Per-source records from the local package (dataset, licence, update_time, confidence), when known. */
   provenance?: Record<string, unknown>[];
 }
 export type SavedPlace = Place;
-export interface RouteStep { instruction: string; distanceMeters: number; coordinate?: Coordinate }
+export interface RouteStep { instruction: string; distanceMeters: number; coordinate?: Coordinate; maneuver?: RoadManeuver }
 export interface RouteStop {
   id: string; name: string; code?: string; coordinate?: Coordinate; platformCode?: string;
 }
@@ -55,7 +71,11 @@ export interface SearchResult {
   places: Place[]; warnings: string[]; source: string;
   coverage: PlaceCoverage; resultLimit: number; truncated: boolean;
 }
-export interface TransitAlert { id: string; title: string; description: string; url?: string; source: string }
+export interface TransitAlert {
+  id: string; title: string; description: string; url?: string; source: string;
+  /** Matching published selectors for this stop. A route notice need not affect every trip or direction. */
+  target?: { scope: 'stop' | 'route' | 'general'; lines: string[] };
+}
 export interface TransitAlertSnapshot { alerts: TransitAlert[]; fetchedAt: number; sourceUpdatedAt?: number; source: string; warnings: string[] }
 
 /**

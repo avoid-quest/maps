@@ -10,7 +10,6 @@ import { createMemoryReader, datasetMeta } from './reader';
 import { indexFeed, type RTFeed, type TripUpdate } from './realtime';
 import { INITIAL_REFRESH_STATE } from './refresh-policy';
 import { createMemoryRemapStore, type RemapData } from './remap';
-import { timetableService } from './runtime';
 import { encodePackage, fixtureManifest, fixturePackage, fixtureReader, rome } from './test-support/fixture';
 
 const FIXTURES = path.join(__dirname, 'test-support/fixtures');
@@ -38,8 +37,9 @@ test('replay: the 20261011 package joins 156 of 157 live 20261101 trips by ident
   assert.deepEqual(joined.rejected, { ambiguous: 0, mismatch: 0, noSchedule: 1, calendar: 0 }, 'one genuinely changed schedule is not guessed');
   assert.equal(joined.unknownTrips, 0);
 
-  // Ground truth: the 20261101 package (bundled) has the live trips under their current IDs.
-  const { reader: today } = await timetableService.current();
+  // Snapshot of the matching 20261101 trips, independent of the current APK timetable.
+  const reference = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'gtt-reference-20261101.json'), 'utf8')).package;
+  const today = createMemoryReader(reference, datasetMeta(reference, fixtureManifest(encodePackage(reference), reference), 'bundled'));
   assert.equal((await joinFeed(snapshot, today)).matchedTrips, 157);
   const current = await today.trips([...snapshot.byTrip.keys()]);
   let exact = 0; let maxError = 0;

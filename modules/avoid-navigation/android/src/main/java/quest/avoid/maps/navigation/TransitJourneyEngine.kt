@@ -6,16 +6,29 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
+/** Only progress confirmed by the rider can survive an interruption. */
+data class TransitCheckpoint(val legIndex: Int, val aboard: Boolean)
+
 data class TransitUpdate(
   val fields: Map<String, Any?>,
   val announcement: String? = null,
   val completed: Boolean = false,
 )
 
+/** Recheck the planner's one-minute tolerance after permission and foreground
+ * waits. This applies to a new Start only, never to Riprendi or an active ride. */
+internal fun firstBoardingAvailable(plan: Map<String, Any?>, now: Long): Boolean {
+  val legs = plan["legs"] as? List<*> ?: return false
+  val boarding = legs.firstOrNull { (it as? Map<*, *>)?.get("transitLeg") == true } as? Map<*, *> ?: return false
+  val departure = (boarding["departureAt"] as? Number)?.toDouble() ?: return false
+  return departure.isFinite() && departure.toLong() >= now - 60_000
+}
+
 /** Follows the selected itinerary locally. GPS never establishes boarding or alighting. */
 class TransitJourneyEngine(
   plan: Map<String, Any?>,
   private val accuracyLimitMeters: Double = RoadGuidancePolicy.fix("transit").maximumGuidanceAccuracyMeters,
+  resume: TransitCheckpoint? = null,
   private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
   private data class Point(val latitude: Double, val longitude: Double)
@@ -31,6 +44,7 @@ class TransitJourneyEngine(
     val transit get() = first.transit
     val lines get() = legs.mapNotNull { it.line }.distinct()
     val timing get() = legs.map { it.timing }.distinct().singleOrNull() ?: "unknown"
+    val hasWalkTrace = !transit && first.geometry.any { it != first.geometry.first() }
   }
   private val fetchedAt = number(plan["fetchedAt"]).toLong()
   private val source = text(plan["source"], 200)
@@ -42,6 +56,7 @@ class TransitJourneyEngine(
   private var accuracy = 0.0
   private val announced = mutableSetOf<String>()
   private var lastConfirmation: Pair<String, Long>? = null
+  private var undo: TransitCheckpoint? = null
 
   init {
     require(plan["mode"] == "transit") { "Invalid transit mode" }
@@ -76,9 +91,8 @@ class TransitJourneyEngine(
       require(after.departure >= before.arrival) { "Overlapping transit legs" }
       require(!after.interline || (before.transit && after.transit)) { "Invalid interline connection" }
     }
-    // Departed or finished legs remain followable: the rider may already be on the way, and the
-    // interface shows the consultation age and passed times with a refresh offer. Only a cancelled
-    // leg (rejected above) requires replanning.
+    // The Start check belongs to the command boundary. On resumption the rider
+    // may already be aboard and must not lose confirmed progress.
     require(!legs.first().interline) { "Invalid initial interline connection" }
     legCount = legs.size
     val grouped = mutableListOf<MutableList<Leg>>()
@@ -88,18 +102,29 @@ class TransitJourneyEngine(
     }
     // Inspect the bounded geometry once at admission, rather than on every location callback.
     segments = grouped.map { Segment(it.toList(), ambiguousEndpoint(it)) }
-    phase = startingPhase()
+    if (resume != null) {
+      segmentIndex = segments.indexOfFirst { it.first.index == resume.legIndex }
+      require(segmentIndex >= 0 && (!resume.aboard || segments[segmentIndex].transit)) { "Invalid transit progress" }
+    }
+    phase = if (resume?.aboard == true) "ride" else startingPhase()
+  }
+
+  fun checkpoint(): TransitCheckpoint? = segments.getOrNull(segmentIndex)?.let {
+    TransitCheckpoint(it.first.index, phase == "ride" || phase == "alight")
   }
 
   fun snapshot(): TransitUpdate = update()
 
   /** GPS loss suspends advisory proximity; manual confirmations stay available. */
-  fun positionLost(): TransitUpdate { position = null; return update() }
+  fun positionLost(): TransitUpdate {
+    position = null
+    if (phase == "alight") phase = "ride"
+    return update()
+  }
 
   fun onLocation(latitude: Double, longitude: Double, accuracyMeters: Double): TransitUpdate {
     if (!NavigationGeometry.valid(latitude, longitude) || FixPolicy.problem(0, accuracyMeters, true, accuracyLimitMeters) != null) {
-      position = null
-      return update()
+      return positionLost()
     }
     position = Point(latitude, longitude)
     accuracy = accuracyMeters
@@ -112,15 +137,19 @@ class TransitJourneyEngine(
     var announcement: String? = null
     if (targetDistance != null) {
       val confidentlyNear = targetDistance + accuracy <= 75
+      if (phase == "alight" && !confidentlyNear) phase = "ride"
       when (phase) {
-        "board" -> if (confidentlyNear) announcement = once("board-near", "Sei vicino a ${segment.first.from}. Prendi ${boardingService(segment)}. Verifica linea e direzione; conferma solo dopo essere salito.")
+        "board" -> if (confidentlyNear) announcement = once("board-near", boardingInstruction(segment, near = true))
         "walk", "transfer" -> if (confidentlyNear && canPromptEnd) announcement = once("walk-near", "Sei vicino a ${segment.last.to}. Controlla l’accesso e conferma quando hai completato il tratto a piedi.")
         "ride", "alight" -> if (canPromptEnd) {
           if (confidentlyNear) {
             phase = "alight"
-            announcement = once("alight-near", "Sei vicino alla fermata ${segment.last.to}. Verifica la fermata e scendi quando il mezzo si ferma. Poi conferma la discesa.")
+            // A first fix at the stop can skip the outer ring. Do not announce it on the way out.
+            announced.add("$segmentIndex:alight-approach")
+            announcement = once("alight-near", "Sei vicino alla fermata ${segment.last.to}. Verifica il nome della fermata prima di scendere. Poi conferma la discesa.")
           } else if (targetDistance + accuracy <= 300) {
-            announcement = once("alight-approach", "Ti stai avvicinando a ${segment.last.to}. Preparati a scendere e verifica gli annunci del mezzo.")
+            // One position gives proximity, not the vehicle's direction or the next stop.
+            announcement = once("alight-approach", "La fermata ${segment.last.to} è entro 300 metri in linea d’aria. Verifica gli annunci del mezzo.")
           }
         }
       }
@@ -131,6 +160,15 @@ class TransitJourneyEngine(
   }
 
   fun confirm(action: String): TransitUpdate {
+    if (action == "undo") {
+      val previous = undo ?: return update()
+      segmentIndex = segments.indexOfFirst { it.first.index == previous.legIndex }
+      phase = if (previous.aboard) "ride" else startingPhase()
+      lastConfirmation = null
+      undo = null
+      announced.add("$segmentIndex:initial")
+      return update(instruction())
+    }
     val allowed = when (phase) {
       "board" -> "board"
       "ride", "alight" -> "alight"
@@ -141,6 +179,7 @@ class TransitJourneyEngine(
     val now = nowMs()
     val previous = lastConfirmation
     if (previous != null && previous.first == action && now - previous.second in 0..999) return update()
+    undo = checkpoint()
     lastConfirmation = action to now
     if (action == "board") {
       phase = "ride"
@@ -149,6 +188,7 @@ class TransitJourneyEngine(
       segmentIndex += 1
       phase = if (segmentIndex == segments.size) "complete" else startingPhase()
     }
+    if (phase == "complete") undo = null
     val announcement = instruction()
     announced.add("$segmentIndex:initial")
     return update(announcement)
@@ -164,16 +204,31 @@ class TransitJourneyEngine(
     if (phase == "complete") return "Viaggio completato"
     val segment = segments[segmentIndex]
     return when (phase) {
-      "board" -> "Raggiungi ${segment.first.from} e prendi ${boardingService(segment)}. Conferma quando sei a bordo."
+      "board" -> boardingInstruction(segment)
       "ride" -> "Resta a bordo fino a ${segment.last.to}. Conferma dopo essere sceso."
       "alight" -> "Fermata ${segment.last.to} vicina. Verifica la fermata e conferma dopo essere sceso."
-      else -> "Raggiungi ${segment.last.to} a piedi seguendo il percorso sulla mappa. Conferma all’arrivo."
+      else -> {
+        val target = if (segment.last.to.equals("Destinazione", ignoreCase = true)) "la destinazione" else segment.last.to
+        // Even a continuous MATO line can end between tracks. It does not identify a safe entrance.
+        val trace = if (segment.hasWalkTrace) "Traccia indicativa, senza indicazioni di svolta."
+        else "Traccia non disponibile."
+        "Raggiungi $target a piedi. $trace Segui la segnaletica sul posto."
+      }
     }
   }
 
-  private fun boardingService(segment: Segment): String =
-    (segment.first.line?.let { "la linea $it" } ?: "il mezzo previsto") +
-      (segment.first.headsign?.let { ", direzione $it" } ?: "")
+  private fun boardingInstruction(segment: Segment, near: Boolean = false): String {
+    val leg = segment.first
+    val service = (leg.line?.let { "la linea $it" } ?: "il mezzo previsto") +
+      (leg.headsign?.let { ", direzione $it" } ?: "")
+    val stop = if (near) "Sei vicino a ${leg.from}." else "Fermata ${leg.from}."
+    // The local plan cannot tell whether a late service is still available.
+    if (leg.departure < nowMs() - 60_000) {
+      return "$stop L’orario previsto è passato. Verifica se puoi ancora prendere $service. Conferma solo a bordo."
+    }
+    // The local checkpoint does not receive cancellations from the on-screen stop board.
+    return "$stop Il percorso prevede $service. Verifica linea e direzione e conferma solo dopo essere salito."
+  }
 
   private fun nextInstruction(): String? {
     if (phase == "complete") return null
@@ -184,9 +239,9 @@ class TransitJourneyEngine(
     if (phase in setOf("ride", "alight") && segment.ambiguousEnd) {
       return "Il percorso può passare vicino alla fermata prima dell’arrivo: verifica gli annunci del mezzo e conferma dopo essere sceso."
     }
-    if (phase == "board") return "Scendi a ${segment.last.to}."
+    if (phase == "board") return "Discesa prevista a ${segment.last.to}."
     val next = segments.getOrNull(segmentIndex + 1) ?: return if (phase in setOf("ride", "alight")) "Conferma la discesa per completare il viaggio." else "Conferma l’arrivo per completare il viaggio."
-    return if (next.transit) "Poi prendi ${next.first.line?.let { "la linea $it" } ?: "il mezzo previsto"} a ${next.first.from}."
+    return if (next.transit) "Poi ${next.first.line?.let { "linea $it" } ?: "mezzo previsto"} a ${next.first.from}."
       else "Poi raggiungi ${next.last.to} a piedi."
   }
 
@@ -206,6 +261,7 @@ class TransitJourneyEngine(
       // Planned journey end and the next boarding still ahead, so an expired or missed service is
       // flagged during access walking too, not only while boarding.
       "journeyArrivalAt" to segments.last().last.arrival, "nextBoardingAt" to nextBoardingAt(),
+      "canUndo" to (undo != null),
       "canConfirmBoarding" to boarding, "canConfirmAlighting" to alighting, "canConfirmWalking" to walking,
       "confirmation" to when { boarding -> "board"; alighting -> "alight"; walking -> "walk-complete"; else -> null },
       "proximityAvailable" to (!complete && target() != null && (boarding || !segment.ambiguousEnd)),
