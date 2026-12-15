@@ -1,0 +1,662 @@
+{
+  "meta": {
+    "schema": 1,
+    "source": "OpenStreetMap via BBBike",
+    "sourceUrl": "https://download.bbbike.org/osm/bbbike/Turin/Turin.osm.pbf",
+    "attribution": "© OpenStreetMap contributors",
+    "licence": "ODbL-1.0",
+    "creditUrl": "https://www.openstreetmap.org/copyright",
+    "licenceUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+    "sourceSha256": "da312c15c0f94f2d5ce7a961cd9ae51ddfa2cd11da209e3321ba5d29ac5ef0ee",
+    "osmTimestamp": "2026-12-12T00:00:00Z",
+    "retrievedAt": "2026-12-14",
+    "bounds": [
+      7.43,
+      44.941,
+      7.929,
+      45.21
+    ],
+    "generator": "https://download.BBBike.org",
+    "preparation": "Selected public objects, representative points and OSM municipality lookup. No interpolation."
+  },
+  "osmium": "4.2.0",
+  "municipalityRecords": 45,
+  "areaRecords": 488,
+  "streetGroups": 9820,
+  "namedStreetGroups": 9217,
+  "civicGroups": 4196,
+  "maxCivicGroup": 807,
+  "civicRecords": 109384,
+  "civicRoles": {
+    "point": 101668,
+    "entrance": 1219,
+    "surface": 1371,
+    "poi": 5126
+  },
+  "civicMunicipalityLookup": 92833,
+  "civicUnknownCity": 548,
+  "pois": 16966,
+  "poiSchema": 2,
+  "utilities": {
+    "atm": {
+      "total": 83,
+      "unnamed": 56,
+      "withAccess": 0,
+      "withFee": 0
+    },
+    "charging_station": {
+      "total": 232,
+      "unnamed": 115,
+      "withAccess": 99,
+      "withFee": 111
+    },
+    "drinking_water": {
+      "total": 1344,
+      "unnamed": 1215,
+      "withAccess": 180,
+      "withFee": 200
+    },
+    "fuel": {
+      "total": 441,
+      "unnamed": 67,
+      "withAccess": 0,
+      "withFee": 0
+    },
+    "taxi": {
+      "total": 56,
+      "unnamed": 51,
+      "withAccess": 2,
+      "withFee": 0
+    },
+    "toilets": {
+      "total": 205,
+      "unnamed": 203,
+      "withAccess": 69,
+      "withFee": 129
+    }
+  },
+  "pharmacyDispensing": {
+    "yes": 477,
+    "no": 33,
+    "unknown": 7
+  },
+  "withHours": 3177,
+  "withPhone": 2359,
+  "withWebsite": 2207,
+  "searchCities": [
+    [
+      "Alpignano",
+      "town",
+      [
+        "Alpignan"
+      ],
+      63629262,
+      7525403,
+      45095724
+    ],
+    [
+      "Andezeno",
+      "village",
+      null,
+      63629271,
+      7870527,
+      45037748
+    ],
+    [
+      "Arignano",
+      "village",
+      null,
+      63629254,
+      7901594,
+      45040275
+    ],
+    [
+      "Baldissero Torinese",
+      "village",
+      null,
+      63629304,
+      7816531,
+      45068636
+    ],
+    [
+      "Beinasco",
+      "town",
+      null,
+      63629799,
+      7579397,
+      45022097
+    ],
+    [
+      "Borgaro Torinese",
+      "town",
+      [
+        "Borghi"
+      ],
+      63629598,
+      7657973,
+      45152145
+    ],
+    [
+      "Brandizzo",
+      "village",
+      [
+        "Brandiss"
+      ],
+      63629341,
+      7838004,
+      45176606
+    ],
+    [
+      "Bruino",
+      "village",
+      [
+        "Bruin"
+      ],
+      63629637,
+      7469474,
+      45021066
+    ],
+    [
+      "Candiolo",
+      "village",
+      null,
+      63629653,
+      7601722,
+      44959244
+    ],
+    [
+      "Caselette",
+      "village",
+      [
+        "Caslëtte"
+      ],
+      63629484,
+      7480817,
+      45104746
+    ],
+    [
+      "Caselle Torinese",
+      "town",
+      [
+        "Caseli"
+      ],
+      63629237,
+      7646367,
+      45177490
+    ],
+    [
+      "Castagneto Po",
+      "village",
+      null,
+      63629226,
+      7889425,
+      45159251
+    ],
+    [
+      "Castiglione Torinese",
+      "village",
+      null,
+      63629498,
+      7815946,
+      45121620
+    ],
+    [
+      "Chieri",
+      "town",
+      [
+        "Cher"
+      ],
+      63629176,
+      7822354,
+      45013884
+    ],
+    [
+      "Chivasso",
+      "town",
+      null,
+      63629545,
+      7886028,
+      45189832
+    ],
+    [
+      "Cinzano",
+      "village",
+      null,
+      63629053,
+      7923964,
+      45094610
+    ],
+    [
+      "Collegno",
+      "town",
+      [
+        "Colègn"
+      ],
+      63629576,
+      7572426,
+      45077547
+    ],
+    [
+      "Druento",
+      "village",
+      null,
+      63629370,
+      7576456,
+      45134453
+    ],
+    [
+      "Gassino Torinese",
+      "village",
+      null,
+      63629074,
+      7824384,
+      45127136
+    ],
+    [
+      "Givoletto",
+      "village",
+      null,
+      63628916,
+      7496416,
+      45162248
+    ],
+    [
+      "Grugliasco",
+      "town",
+      [
+        "Grujasch"
+      ],
+      63628929,
+      7577620,
+      45068046
+    ],
+    [
+      "La Cassa",
+      "village",
+      null,
+      63629479,
+      7516213,
+      45180281
+    ],
+    [
+      "Leini",
+      "town",
+      [
+        "Leinì"
+      ],
+      63628491,
+      7713271,
+      45184582
+    ],
+    [
+      "Mappano",
+      "village",
+      null,
+      291125406,
+      7706461,
+      45147792
+    ],
+    [
+      "Marentino",
+      "village",
+      null,
+      63630514,
+      7873695,
+      45057964
+    ],
+    [
+      "Mombello di Torino",
+      "village",
+      null,
+      63630176,
+      7920827,
+      45045749
+    ],
+    [
+      "Moncalieri",
+      "town",
+      [
+        "Moncalé"
+      ],
+      63630170,
+      7684754,
+      45000461
+    ],
+    [
+      "Montaldo Torinese",
+      "village",
+      null,
+      63630156,
+      7849601,
+      45065487
+    ],
+    [
+      "Nichelino",
+      "town",
+      [
+        "Ël Niclin"
+      ],
+      63630144,
+      7646618,
+      44995518
+    ],
+    [
+      "Orbassano",
+      "town",
+      [
+        "Orbassan"
+      ],
+      63630476,
+      7536919,
+      45007263
+    ],
+    [
+      "Pavarolo",
+      "village",
+      null,
+      63630370,
+      7834671,
+      45072466
+    ],
+    [
+      "Pecetto Torinese",
+      "village",
+      null,
+      63628544,
+      7749949,
+      45016883
+    ],
+    [
+      "Pianezza",
+      "town",
+      [
+        "Pianëssa"
+      ],
+      63628978,
+      7543418,
+      45105847
+    ],
+    [
+      "Pino Torinese",
+      "village",
+      null,
+      63628997,
+      7777125,
+      45039547
+    ],
+    [
+      "Piossasco",
+      "town",
+      null,
+      63630028,
+      7462935,
+      44990896
+    ],
+    [
+      "Rivalba",
+      "village",
+      null,
+      63629968,
+      7888125,
+      45118350
+    ],
+    [
+      "Rivalta di Torino",
+      "town",
+      null,
+      63629915,
+      7518419,
+      45034045
+    ],
+    [
+      "Rivoli",
+      "town",
+      [
+        "Rìvole"
+      ],
+      63629886,
+      7517676,
+      45069715
+    ],
+    [
+      "Rosta",
+      "village",
+      null,
+      63629879,
+      7465117,
+      45067945
+    ],
+    [
+      "San Gillio",
+      "village",
+      null,
+      63629820,
+      7535817,
+      45142748
+    ],
+    [
+      "San Mauro Torinese",
+      "town",
+      [
+        "San Mo"
+      ],
+      63630397,
+      7761996,
+      45104412
+    ],
+    [
+      "Sangano",
+      "village",
+      [
+        "Sangan"
+      ],
+      63629765,
+      7446552,
+      45026561
+    ],
+    [
+      "Santena",
+      "town",
+      null,
+      63630736,
+      7771811,
+      44949111
+    ],
+    [
+      "Sciolze",
+      "village",
+      null,
+      63630731,
+      7878144,
+      45094981
+    ],
+    [
+      "Settimo Torinese",
+      "town",
+      null,
+      63630721,
+      7771253,
+      45137221
+    ],
+    [
+      "Torino",
+      "city",
+      [
+        "Turin"
+      ],
+      63621589,
+      7682489,
+      45067755
+    ],
+    [
+      "Trofarello",
+      "town",
+      [
+        "Trofarel"
+      ],
+      63630680,
+      7745225,
+      44983646
+    ],
+    [
+      "Venaria Reale",
+      "town",
+      [
+        "La Venerìa"
+      ],
+      63631271,
+      7626866,
+      45134811
+    ],
+    [
+      "Villarbasse",
+      "village",
+      [
+        "Vilarbasse"
+      ],
+      63631297,
+      7468418,
+      45045145
+    ],
+    [
+      "Vinovo",
+      "town",
+      null,
+      63630630,
+      7633847,
+      44948293
+    ],
+    [
+      "Volpiano",
+      "town",
+      null,
+      63631463,
+      7777031,
+      45201696
+    ]
+  ],
+  "districtCities": {
+    "6184439822": "Torino",
+    "2678478254": "Pecetto Torinese",
+    "6182638641": "Torino",
+    "6196526153": "Venaria Reale",
+    "2036078189": "Torino",
+    "6180793734": "Torino",
+    "6176880988": "Torino",
+    "6180847263": "Torino",
+    "4553870468": "Torino",
+    "6182638639": "Torino",
+    "6182638637": "Torino",
+    "6182621428": "Torino",
+    "6184439824": "Torino",
+    "6184456733": "Grugliasco",
+    "1223076192": "Torino",
+    "6184718081": "Collegno",
+    "6221831572": "Grugliasco",
+    "6184536794": "Torino",
+    "6182621430": "Torino",
+    "1931793949": "Torino",
+    "6184474135": "Torino",
+    "6184474132": "Torino",
+    "6184719687": "Rivoli",
+    "6174580830": "Torino",
+    "6173273410": "Torino",
+    "6184719686": "Rivoli",
+    "5682795467": "Chieri",
+    "6176940554": "Torino",
+    "6172501669": "Torino",
+    "7976096773": "San Mauro Torinese",
+    "2812792208": "Rivoli",
+    "6184456732": "Torino",
+    "6173226735": "Torino",
+    "6173666600": "Torino",
+    "7976096775": "San Mauro Torinese",
+    "11506831801": "Venaria Reale",
+    "6184456731": "Torino",
+    "4553863660": "Torino",
+    "6173226734": "Torino",
+    "4553693050": "Torino",
+    "6184425629": "Torino",
+    "6184519661": "Torino",
+    "6173628343": "Torino",
+    "6196536144": "Grugliasco",
+    "6177198087": "Torino",
+    "6182601507": "Torino",
+    "6182601508": "Torino",
+    "5747870212": "Torino",
+    "6181637678": "Torino",
+    "11506831794": "Venaria Reale",
+    "6184456730": "Grugliasco",
+    "4553863661": "Torino",
+    "6184484978": "Torino",
+    "2812790638": "Collegno",
+    "6181683958": "Torino",
+    "1935302960": "Torino",
+    "5020473543": "Chieri",
+    "6174604885": "Torino",
+    "6176928212": "Torino",
+    "6184718084": "Rivoli",
+    "6182638638": "Torino",
+    "6181549636": "Torino",
+    "2036078230": "Torino",
+    "6184484977": "Torino",
+    "6182614496": "Torino",
+    "7707020146": "Torino",
+    "6181694730": "Torino",
+    "7976096770": "San Mauro Torinese",
+    "6182638640": "Torino",
+    "6171509496": "Torino",
+    "7976096771": "San Mauro Torinese",
+    "6182601509": "Torino",
+    "6184519658": "Torino",
+    "6184439826": "Torino",
+    "6184474134": "Torino",
+    "6172500307": "Torino",
+    "2038200594": "Torino",
+    "6180874733": "Torino",
+    "6184718082": "Collegno",
+    "6180987596": "Torino",
+    "11619000641": "Andezeno",
+    "6196526152": "Venaria Reale",
+    "6184439825": "Torino",
+    "5682795466": "Chieri",
+    "6184474137": "Torino",
+    "11506831800": "Venaria Reale",
+    "7976096772": "San Mauro Torinese",
+    "6173288380": "Torino",
+    "6173683209": "Torino",
+    "6184474133": "Torino",
+    "5693223506": "Andezeno",
+    "7976096774": "San Mauro Torinese",
+    "6181575722": "Torino",
+    "6182601512": "Torino",
+    "6184718083": "Collegno",
+    "6184474136": "Torino",
+    "1935302964": "Torino",
+    "2036078250": "Torino",
+    "6174637817": "Torino",
+    "6184439823": "Torino",
+    "2566661473": "Pecetto Torinese",
+    "6184718080": "Collegno",
+    "6182621429": "Torino",
+    "2036078254": "Torino"
+  },
+  "totalBytes": 10363493,
+  "files": [
+    {
+      "name": "osm-streets.json",
+      "bytes": 1019698,
+      "sha256": "a659803664a47b1ebe22eccd178ad4c02b0f7593221106bc18885be9f85f4faa"
+    },
+    {
+      "name": "osm-civics.json",
+      "bytes": 7040564,
+      "sha256": "160ab275b640f165b7d787ae7f580ca58e34fe495d4a6bcc4243a713fa4fa85d"
+    },
+    {
+      "name": "osm-pois.json",
+      "bytes": 2303231,
+      "sha256": "05f8ad6c4f447f67ea1740deac262d995b596db890dd8638d0f2f3a145393467"
+    }
+  ]
+}
