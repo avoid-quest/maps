@@ -1,9 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { Text } from "../../ui/Text";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useThemeColors } from "../../theme";
 import { Button, Icon, IconButton, Notice, useHairlines } from "../../ui";
+import { IMPRECISE_ORIGIN } from "../map/browsing-fix";
 import { CompassButton } from "../map/CompassButton";
 import { createMapCompass } from "../map/map-compass";
 import { mapCameraPadding } from "../map/map-presentation";
@@ -112,6 +113,9 @@ export function AppShell() {
   const endpointWarning = top.kind === "planner" && !top.editing && !mapPick ? top.endpointWarning : undefined;
   const message = endpointWarning || location.message || feedback.message;
   const dismissMessage = () => endpointWarning ? planner.clearEndpointWarning() : location.message ? location.setMessage("") : feedback.dismiss();
+  // An approximate grant can be changed to precise in the app's Android settings.
+  const messageAction = Platform.OS === "android" && message === IMPRECISE_ORIGIN
+    ? { action: "Impostazioni Android", onAction: () => { void Linking.openSettings(); } } : {};
   // Measured guidance chrome: the camera places the puck inside the map left between them.
   // `right` is a side panel's width (landscape), so the map left of it is what the camera frames.
   const [guidanceChrome, setGuidanceChrome] = useState({ top: 120, bottom: 190, right: 0 });
@@ -176,7 +180,7 @@ export function AppShell() {
               </View>
             ) : <IconButton floating icon="locate-outline" label="Usa la mia posizione" onPress={() => { void locate(); }} />}
           </View> : null}
-          {message && mapControls && freeHeight > 180 ? <View style={overlayPosition} className="absolute"><Notice tone="caution" text={message} onDismiss={dismissMessage} /></View> : null}
+          {message && mapControls && freeHeight > 180 ? <View style={overlayPosition} className="absolute"><Notice tone="caution" text={message} onDismiss={dismissMessage} {...messageAction} /></View> : null}
           {!message && mapControls && areaAction && freeHeight >= 144 ? (
             <View pointerEvents="box-none" style={overlayPosition} className="absolute items-center">
               <Button icon="search-outline" onPress={() => { if (top.kind === "search") search.searchArea(); searchArea(); }}>Cerca in quest’area</Button>
@@ -200,7 +204,7 @@ export function AppShell() {
           ) : panelVisible ? (
             <TaskSheet snap={snap} resting={resting} heights={heights} typing={typing} now={now} windowHeight={availableHeight}
               width={sheetWidth} plannerLayout={layout}
-              notice={message && !keyboard.visible && freeHeight <= 180 ? <Notice tone="caution" text={message} onDismiss={dismissMessage} /> : null} />
+              notice={message && !keyboard.visible && freeHeight <= 180 ? <Notice tone="caution" text={message} onDismiss={dismissMessage} {...messageAction} /> : null} />
           ) : (
             <View pointerEvents="box-none" style={{ position: "absolute", bottom: 12, left: 12, right: 12 }} className="flex-row justify-center gap-2">
               {ROOT_SHORTCUTS.map(item => (

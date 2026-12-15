@@ -15,7 +15,7 @@ const lookup = createLocationLookup(async request => {
   }).then(position => {
     diagnostics.record({ type: 'location', state: 'fix' }); return position;
   }, error => {
-    diagnostics.record({ type: 'location', state: error instanceof LocationError ? error.code : 'unavailable' }); throw error;
+    diagnostics.record({ type: 'location', state: error instanceof LocationError && error.code !== 'imprecise' ? error.code : 'unavailable' }); throw error;
   });
 });
 export const getCurrentLocation = lookup.getCurrentLocation;

@@ -7,7 +7,8 @@ export type LocationOutcome = BrowsingFix | { error: unknown };
 const NOT_AUTHORIZED = 'Posizione non autorizzata. Puoi comunque cercare sulla mappa.';
 
 interface Dependencies {
-  locate(): Promise<BrowsingFix>;
+  /** `precise`: a route origin needs street-level precision and may ask Android to upgrade an approximate grant. */
+  locate(options?: { precise?: boolean }): Promise<BrowsingFix>;
   now(): number;
   record(fix: BrowsingFix | null): void;
   center(fix: BrowsingFix): void;
@@ -58,7 +59,7 @@ export function createLocationRequests(deps: Dependencies, intent = createRecent
       settle(null);
       halt(true);
     },
-    async acquire(options?: { recenter?: boolean }): Promise<LocationOutcome | null> {
+    async acquire(options?: { recenter?: boolean; precise?: boolean }): Promise<LocationOutcome | null> {
       const id = ++request;
       passiveSince = id;
       settle(null);
@@ -66,7 +67,7 @@ export function createLocationRequests(deps: Dependencies, intent = createRecent
       if (!options?.recenter) {
         intent.withdraw();
         try {
-          const next = await deps.locate();
+          const next = await deps.locate({ precise: !!options?.precise });
           if (id !== request) return null;
           deps.record(next);
           return next;
@@ -79,7 +80,7 @@ export function createLocationRequests(deps: Dependencies, intent = createRecent
       }
       intent.request(id, deps.now());
       const outcome = new Promise<LocationOutcome | null>(resolve => { owner = { id, resolve }; });
-      void deps.locate().then(next => {
+      void deps.locate({ precise: !!options?.precise }).then(next => {
         // After suspension only the new foreground permission check may
         // supply a fix. An old callback cannot consume a newer Locate.
         if (id !== request) return;
@@ -87,13 +88,19 @@ export function createLocationRequests(deps: Dependencies, intent = createRecent
         place(next);
         settle(next, id);
       }, (error: unknown) => {
-        // A denial ends a pending Locate even after the dialog suspended the request; an interruption
-        // by the lifecycle does not (the foreground acquisition on return still brings a fix).
+        // A denial, or a precise-location upgrade refused, ends a pending Locate even after the dialog
+        // suspended the request; an interruption by the lifecycle does not (the foreground
+        // acquisition on return still brings a fix).
         const denied = error instanceof LocationError && error.code === 'denied';
-        if (id !== request && !denied) return;
+        const imprecise = error instanceof LocationError && error.code === 'imprecise';
+        if (id !== request && !denied && !imprecise) return;
         if (id === request && denied) deps.record(null);
+        const answered = owner?.id === id;
         intent.failed(id);
         settle({ error }, id);
+        // The browsing check that resumed behind the dialog keeps waiting for an approximate fix; its
+        // late timeout must not replace this answer. A passive fix it brings still informs distances.
+        if (imprecise && answered && id !== request) halt(false);
       }).finally(() => { if (id === request) deps.setLocating(false); });
       // Settles as soon as a user choice or newer request supersedes it, without waiting for the fix.
       return outcome;

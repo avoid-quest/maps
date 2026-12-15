@@ -43,7 +43,7 @@ When Android reports no default network, a road request closes idle connections 
 
 Android validates the selected transit journey before saving a checkpoint or starting the location service. A cancelled or invalid journey offers replanning without leaving a resumable trip. Transit proximity requires a position at most three seconds old, natively and since it reached the interface. Distances are straight-line estimates. A position within 300 metres including the accuracy radius can identify the stop of interest, but cannot establish the vehicle's direction. A near-stop cue within 75 metres including accuracy also suppresses the wider cue for that leg, even after the vehicle moves away. The rider confirms boarding and alighting.
 
-The [optional Android journey checks](../../tests/android-journeys/README.md#network-recovery-and-simulated-walking-guidance) exercise offline planning and start, explicit recovery, service and location registration, Home and return, and Stop on a disposable emulator.
+The [device scenarios](../../tests/android-qa/README.md) replay recorded GNSS traces against a QA build and a local provider mock. They exercise guidance start, background and return, GPS loss and recovery, Back confirmation and Stop on an emulator. They are not physical-device evidence.
 
 ## Road turns after a signal gap
 

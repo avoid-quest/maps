@@ -1,8 +1,10 @@
 /** Foreground lookup shared by manual Locate and an already-authorized launch. */
 export interface CurrentLocation { coordinate: [number, number]; accuracy: number | null; timestamp: number }
 export class LocationError extends Error {
-  constructor(public code: 'denied' | 'unavailable' | 'timeout', message: string) { super(message); this.name = 'LocationError'; }
+  constructor(public code: 'denied' | 'unavailable' | 'timeout' | 'imprecise', message: string) { super(message); this.name = 'LocationError'; }
 }
+/** An approximate grant cannot place a route origin; the user chooses one instead. */
+export const IMPRECISE_ORIGIN = 'Posizione imprecisa. Scegli la partenza sulla mappa o cercala.';
 export interface LocationSample {
   timestamp: number;
   coords: { longitude: number; latitude: number; accuracy?: number | null };
@@ -88,22 +90,30 @@ export function waitForLocation(source: LocationSource, onInactive: (listener: (
   });
 }
 
-export function createLocationLookup(authorize: (request: boolean) => Promise<boolean | 'approximate'>, acquire: (options: LocationOptions) => Promise<CurrentLocation>) {
+/**
+ * `authorize(request, precise)` reads the grant; with `request` it may show Android's dialog, and with
+ * `precise` as well it asks to upgrade an approximate grant (Android's precise-location dialog).
+ */
+export function createLocationLookup(authorize: (request: boolean, precise: boolean) => Promise<boolean | 'approximate'>, acquire: (options: LocationOptions) => Promise<CurrentLocation>) {
   let pending: Promise<CurrentLocation> | undefined;
-  const lookup = async (request: boolean) => {
-    const permission = await authorize(request);
+  const lookup = async (request: boolean, precise = false) => {
+    const permission = await authorize(request, precise);
     if (!permission) {
       if (!request) return null;
       throw new LocationError('denied', 'Posizione non autorizzata. Puoi comunque cercare sulla mappa.');
     }
+    // An approximate fix can never satisfy a task that needs precision: say so now instead of
+    // waiting out the acquisition deadline.
+    if (precise && permission === 'approximate') throw new LocationError('imprecise', IMPRECISE_ORIGIN);
     pending ??= acquire({ approximateOnly: permission === 'approximate' }).finally(() => { pending = undefined; });
     return pending;
   };
   return {
-    getCurrentLocation: () => lookup(true) as Promise<CurrentLocation>,
+    /** An explicit request. `precise` is for a task that needs street-level precision, such as a route origin. */
+    getCurrentLocation: (options?: { precise?: boolean }) => lookup(true, options?.precise ?? false) as Promise<CurrentLocation>,
     getAuthorizedLocation: () => lookup(false),
     /** Reads whether precise location is granted, without prompting or starting a request.
      * An approximate grant cannot produce a route origin. */
-    isAuthorized: async () => (await authorize(false)) === true,
+    isAuthorized: async () => (await authorize(false, false)) === true,
   };
 }

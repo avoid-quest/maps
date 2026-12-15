@@ -213,3 +213,30 @@ test('only a precise grant lets the planner request an origin without asking', a
   assert.equal(await createLocationLookup(async () => 'approximate', never).isAuthorized(), false);
   assert.equal(await createLocationLookup(async () => false, never).isAuthorized(), false);
 });
+
+test('a task that needs precision asks Android to upgrade an approximate grant and never waits for an imprecise fix', async () => {
+  const asked: [boolean, boolean][] = [];
+  let acquisitions = 0;
+  const acquire = () => { acquisitions++; return new Promise<never>(() => {}); };
+  // Refused or dismissed upgrade: Android keeps the approximate grant.
+  const refused = createLocationLookup(async (request, precise) => { asked.push([request, precise]); return 'approximate'; }, acquire);
+  await assert.rejects(refused.getCurrentLocation({ precise: true }),
+    (error: unknown) => error instanceof LocationError && error.code === 'imprecise' && /Posizione imprecisa/.test(error.message));
+  assert.deepEqual(asked, [[true, true]], 'the explicit origin request asks for precise location');
+  assert.equal(acquisitions, 0, 'no 30-second wait for a fix that cannot be precise enough');
+  // Accepted upgrade: a normal precise acquisition follows.
+  let accepted: Promise<unknown> | undefined;
+  const upgraded = createLocationLookup(async (_request, precise) => precise ? true : 'approximate', () => {
+    acquisitions++;
+    return Promise.resolve({ coordinate: [7, 45] as [number, number], accuracy: 8, timestamp: Date.now() });
+  });
+  accepted = upgraded.getCurrentLocation({ precise: true });
+  assert.deepEqual(await accepted, { coordinate: [7, 45], accuracy: 8, timestamp: (await accepted as { timestamp: number }).timestamp });
+  assert.equal(acquisitions, 1);
+  // Browsing Locate keeps the approximate estimate and never asks for more.
+  asked.length = 0;
+  const browsing = createLocationLookup(async (request, precise) => { asked.push([request, precise]); return 'approximate'; },
+    options => { assert.equal(options.approximateOnly, true); return Promise.resolve({ coordinate: [7, 45], accuracy: 2000, timestamp: Date.now() }); });
+  await browsing.getCurrentLocation();
+  assert.deepEqual(asked, [[true, false]]);
+});

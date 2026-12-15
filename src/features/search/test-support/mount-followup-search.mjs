@@ -163,7 +163,8 @@ assert.equal(field.value, 'Via Venti Settembre 64');
 await pause(180);
 assert.equal(search.onlinePaused, true);
 assert.equal(requests.length, 0);
-await run(field.onSubmitEditing);
+// Android's submit event carries the field's text.
+await run(() => field.onSubmitEditing({ nativeEvent: { text: field.value } }));
 assert.equal(requests.length, 1);
 assert.equal(requests[0].text, field.value);
 const oldField = field;
@@ -173,7 +174,7 @@ assert.equal(requests[0].signal.aborted, true);
 await run(() => {
   oldField.onFocus();
   oldField.onChangeText('Via Po 33');
-  oldField.onSubmitEditing();
+  oldField.onSubmitEditing({ nativeEvent: { text: 'Via Po 33' } });
 });
 assert.equal(top().place, street, 'events from a removed field cannot replace the restored task');
 await run(shell.closeTopTask);

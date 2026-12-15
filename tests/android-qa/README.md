@@ -204,7 +204,7 @@ The map is drawn by MapLibre outside the accessibility tree, so a few checks rea
 | `search` | typing, editing a query, clearing, Back with the keyboard open, category search on the device, Enter right after the last letter, first-result latency film |
 | `places` | detail, save, Salvati, unsave |
 | `directions` | walk, bike and car profiles; swap; destination change; a mode change after a server-closed idle connection |
-| `location` | planner origin with precise, approximate, denied, location off and no fix; Android's permission dialog followed by a fix; permission revoked while running |
+| `location` | planner origin with precise, approximate (Android's precise-location dialog refused or accepted), denied, location off and no fix; Android's permission dialog followed by a fix; permission revoked while running |
 | `reliability` | slow route, routing 500 then Riprova, 429 respected for its cooldown, every provider down, airplane-mode cold start and reconnection |
 | `transit` | MATO direct and transfer journeys, cancelled leg, missed connection, boarding stop board and Back; nearby GTT stops, board rows, alerts, line filter, a board going stale offline, a cached board in an offline cold start; Transitous rail board and arrivals |
 | `lifecycle` | warm resume film without black frames; process death restores the open place |

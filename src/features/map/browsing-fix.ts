@@ -1,5 +1,5 @@
 import type { Coordinate } from '../../domain/types';
-import { FRESH_LOCATION_MS, STREET_ACCURACY_METERS, type CurrentLocation } from '../../platform/location-request';
+import { FRESH_LOCATION_MS, IMPRECISE_ORIGIN, STREET_ACCURACY_METERS, type CurrentLocation } from '../../platform/location-request';
 import { toCoordinate } from './coordinates';
 
 export const DISTANCE_FIX_MAX_AGE_MS = 5 * 60_000;
@@ -34,7 +34,7 @@ export function usableForOrigin(fix: BrowsingFix, now: number): boolean {
   return usableForDistances(fix, now) && now - fix.fixedAt < FRESH_LOCATION_MS;
 }
 
-export const IMPRECISE_ORIGIN = 'Posizione imprecisa. Scegli la partenza sulla mappa o cercala.';
+export { IMPRECISE_ORIGIN };
 export function originUnavailableMessage(fix: BrowsingFix, now: number): string {
   return usableForDistances(fix, now)
     ? 'Posizione non aggiornata. Riprova oppure scegli la partenza sulla mappa.'

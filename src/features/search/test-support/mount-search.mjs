@@ -5,6 +5,7 @@ import { act, createElement } from 'react';
 import { prepareIndex } from '../../../services/place-index';
 import * as localIndex from '../../../services/place-index';
 import { searchPreferences } from '../../../services/search-preferences';
+import { searchHistory } from '../../../services/search-history';
 import { createEmptyRoot } from '../../app/test-support/empty-root.mjs';
 import { useTaskModel } from '../../app/useTaskModel';
 
@@ -546,4 +547,19 @@ await act(async () => { search.changeQuery('Via Po 19'); });
 await act(async () => { search.submit(); });
 if (requests.length === submitted) await act(async () => { await new Promise(resolve => { onRequest = resolve; }); });
 assert.equal(requests[submitted].params.get('q'), 'Via Po 19', 'a new public search is still usable');
+// Android can deliver the submit key before React commits the last keystroke. The submit handler
+// rendered with the previous text must still record the text the field holds.
+const recordedQueries = [];
+const recordSpy = spyOn(searchHistory, 'record').mockImplementation(async entry => { recordedQueries.push(entry); });
+await act(async () => { search.changeQuery('piazza castel'); });
+await act(async () => {
+  const beforeCommit = search;
+  beforeCommit.changeQuery('piazza castello');
+  beforeCommit.submit();
+});
+assert.deepEqual(recordedQueries.filter(entry => entry.kind === 'query').map(entry => entry.text), ['piazza castello'],
+  'a submit just after the last keystroke records the whole query');
+await act(async () => { search.submit('piazza castello 1'); });
+assert.equal(recordedQueries.at(-1).text, 'piazza castello 1', 'the text in the submit event wins over the rendered query');
+recordSpy.mockRestore();
 await act(async () => { pins.unmount(); });

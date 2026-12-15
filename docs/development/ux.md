@@ -44,7 +44,7 @@ The basemap follows the resolved appearance: `avoid-light` or `avoid-dark`, both
 
 Changing text size or display size keeps the current map, task and typed query open. Android still controls font scaling. Large labels use a little more letter spacing, and editable fields add a quarter of a physical pixel at the default font scale. This helps React Native 0.81 remeasure existing text and the cursor when the settings change. Long queries can scroll horizontally a little sooner. Narrow fields shorten their prompts while retaining their full accessibility labels.
 
-The map stays mounted during a display-size change. MapLibre basemap labels can keep their previous physical size until the next map mount. Check a focused search, a selected place and the planner with [the emulator resize test](../../tests/android-journeys/font_scale.py) after changing the Expo or React Native version.
+The map stays mounted during a display-size change. MapLibre basemap labels can keep their previous physical size until the next map mount. Check a focused search, a selected place and the planner with [the compact and large-text device scenarios](../../tests/android-qa/README.md) after changing the Expo or React Native version.
 
 ## Sheet and shared components
 

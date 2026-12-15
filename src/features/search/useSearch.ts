@@ -51,7 +51,8 @@ export interface Search {
   inputLaidOut(): void;
   changeQuery(value: string): void;
   chooseCategory(category: string): void;
-  submit(): void;
+  /** Submits the field. `text` is the submit event's own text, which can be newer than the rendered query. */
+  submit(text?: string): void;
   /** Search again for a text from the history, as if typed and submitted. */
   runQuery(text: string): void;
   retry(): void;
@@ -70,7 +71,11 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
   tasks: TaskModel; camera: MapCamera; location: DeviceLocation; sheet: SheetState; appActive: boolean; navigationVisible: boolean;
   saved: readonly Place[];
 }): Search {
-  const [query, setQuery] = useState(initialQuery ?? '');
+  const [query, setRenderedQuery] = useState(initialQuery ?? '');
+  // The text as of the latest change, ahead of the render that commits it: Android can deliver the
+  // submit key before React re-renders after the last keystroke.
+  const typed = useRef(query);
+  const setQuery = useCallback((value: string) => { typed.current = value; setRenderedQuery(value); }, []);
   // Android may have restored unsubmitted text or imported it from another app.
   // Even edits to that text stay local until submission or clearing the field.
   const [resumed, setResumed] = useState(!!initialQuery);
@@ -153,7 +158,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     camera.searchHere();
     setQuery(value);
     dispatchFrame({ type: 'request' });
-  }, [camera, beginLocalQuery]);
+  }, [camera, beginLocalQuery, setQuery]);
   const refocus = useCallback(() => {
     const target = getState().root;
     requestAnimationFrame(() => {
@@ -176,7 +181,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     // current viewport. A new search owns its own reference and scroll.
     camera.searchHere(street.coordinate);
     pendingCivic.current = true;
-  }, [camera, beginLocalQuery]);
+  }, [camera, beginLocalQuery, setQuery]);
   const changeQuery = useCallback((value: string) => {
     if (!ownsField()) return;
     location.cancel();
@@ -189,7 +194,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     dispatchFrame({ type: 'cancel' });
     const root = searchRoot(getState());
     if (!root?.inputOpen || root.category) dispatch({ type: 'editQuery' });
-  }, [camera, location, getState, dispatch, pending, ownsField]);
+  }, [camera, location, getState, dispatch, pending, ownsField, setQuery]);
   const chooseCategory = useCallback((next: string) => {
     Keyboard.dismiss();
     sheet.collapse();
@@ -199,7 +204,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     camera.searchHere();
     location.cancel();
     dispatchFrame({ type: 'request' });
-  }, [camera, location, sheet, dispatch]);
+  }, [camera, location, sheet, dispatch, setQuery]);
   const submitText = useCallback((text: string, fresh = false) => {
     if (!ownsField()) return;
     Keyboard.dismiss();
@@ -213,7 +218,7 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     // Stays on the device; a no-op when the history is off.
     void searchHistory.record({ kind: 'query', text });
   }, [camera, location, sheet, error, retry, ownsField]);
-  const submit = useCallback(() => submitText(query), [submitText, query]);
+  const submit = useCallback((text?: string) => submitText(text ?? typed.current), [submitText]);
   const clearQuery = useCallback(() => {
     if (!ownsField()) return;
     changeQuery('');
@@ -225,11 +230,11 @@ export function useSearch({ tasks, camera, location, sheet, appActive, navigatio
     changeQuery(text);
     submitText(text, true);
   }, [changeQuery, submitText]);
-  const clear = useCallback(() => { suspend(); setQuery(''); dispatchFrame({ type: 'cancel' }); }, [suspend]);
+  const clear = useCallback(() => { suspend(); setQuery(''); dispatchFrame({ type: 'cancel' }); }, [suspend, setQuery]);
   const searchArea = useCallback(() => {
     if (areaQuery) setQuery(areaQuery);
     dispatchFrame({ type: 'cancel' });
-  }, [areaQuery]);
+  }, [areaQuery, setQuery]);
   const showOnMap = useCallback(() => {
     if (!ownsField() || topTask(getState()).kind !== 'search') return;
     location.cancel();

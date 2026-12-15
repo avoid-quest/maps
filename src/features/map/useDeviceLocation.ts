@@ -28,8 +28,10 @@ export interface DeviceLocation {
    * Requests a fresh fix; resolves null when a later request or cancellation superseded it.
    * `recenter` (Locate) centres the camera on the first fix this request leads to and resolves with
    * it, including one that arrives after Android's permission dialog suspended the request.
+   * `precise` (an explicit route origin) asks Android to upgrade an approximate grant and fails at once
+   * with `Posizione imprecisa` when it stays approximate. Automatic requests never prompt for precision.
    */
-  acquire(options?: { recenter?: boolean }): Promise<LocationOutcome | null>;
+  acquire(options?: { recenter?: boolean; precise?: boolean }): Promise<LocationOutcome | null>;
   /** Adopts a position accepted elsewhere, such as the last guidance position. */
   accept(fix: BrowsingFix): void;
 }
@@ -59,7 +61,7 @@ export function useDeviceLocation({ tasks, camera, appActive, navigationVisible 
   const latest = useRef({ record, centerOnFix, adoptInitialFix, dispatch });
   useLayoutEffect(() => { latest.current = { record, centerOnFix, adoptInitialFix, dispatch }; });
   const [requests] = useState(() => createLocationRequests({
-    locate: async () => browsingFix(await getCurrentLocation()),
+    locate: async options => browsingFix(await getCurrentLocation(options)),
     now: Date.now,
     record: sample => latest.current.record(sample),
     center: sample => latest.current.centerOnFix(sample.coordinate, locationZoom(sample)),

@@ -47,7 +47,7 @@ export function SearchField({ begin, end }: { begin(): void; end(): void }) {
         autoComplete="off"
         importantForAutofill="no"
         onChangeText={search.changeQuery}
-        onSubmitEditing={() => { end(); search.submit(); }}
+        onSubmitEditing={({ nativeEvent }) => { end(); search.submit(nativeEvent.text); }}
       />
       {search.query || search.category ? <IconButton icon="close" label="Cancella ricerca" onPress={search.clearQuery} /> : null}
     </View>

@@ -14,12 +14,11 @@ MUSEO_ENTRY = r"Luogo recente, Museo Egizio, .*"
 
 
 def _record(ctx):
-    """A submitted search and an opened place, then back to the map. The query is submitted once its
-    results show, as a reader does (search.submit_right_after_typing covers an immediate Enter)."""
+    """A search submitted right after typing and an opened place, then back to the map. Enter can reach
+    the app before the last keystroke is rendered; the history must still keep the whole query."""
     ui, app = ctx.ui, ctx.app
     app.open_search()
-    app.search(CASTELLO[0], CASTELLO[1])
-    ui.enter()
+    app.search(CASTELLO[0], CASTELLO[1], submit=True)
     ui.tap(ui.wait(CASTELLO[1]))
     ui.wait(literal(DIRECTIONS), timeout=15)
     app.to_map()

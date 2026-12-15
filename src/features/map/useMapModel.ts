@@ -27,8 +27,8 @@ export function useMapModel({ tasks, camera, location }: { tasks: TaskModel; cam
     if (planning) dispatch({ type: 'locateOrigin' });
     location.setMessage('');
     // The location hook centres the camera on the first fix, even one that arrives after the
-    // permission dialog suspended this request.
-    const outcome = await location.acquire({ recenter: true });
+    // permission dialog suspended this request. An explicit origin needs a precise grant.
+    const outcome = await location.acquire({ recenter: true, precise: planning });
     if (!outcome) return;
     if ('coordinate' in outcome) {
       if (planning && !usableForOrigin(outcome, Date.now())) {

@@ -1,5 +1,7 @@
 """Location: the planner origin under each permission and device state, the permission dialog, revocation."""
 
+import time
+
 from qa.app import DIRECTIONS, LOCATE, LOCATING, MUSEO, NIZZA, OVERVIEW, ROAD_SUMMARY, USE_POSITION_ORIGIN
 from qa.checks import middle, position_dot_near
 from qa.errors import Failure
@@ -41,37 +43,58 @@ def origin_precise(ctx):
               "The route did not start from the simulated position")
 
 
-@scenario("location.origin_approximate", "location", "Approximate permission never becomes a route origin",
+def _permission_dialog(screen):
+    return [n for n in screen.nodes if n.resource_id.startswith("com.android.permissioncontroller:id/permission_")]
+
+
+def _dialog_button(screen, *suffixes):
+    return next((n for n in _permission_dialog(screen) if any(n.resource_id.endswith(s) for s in suffixes)), None)
+
+
+@scenario("location.origin_approximate", "location",
+          "Approximate grant: Directions falls back to a manual origin; the explicit origin asks for precision, then says imprecise at once",
           permission="approximate", gps=PORTA_NUOVA)
 def origin_approximate(ctx):
     ui, mock = ctx.ui, ctx.mock
     _open_directions(ctx)
     _manual_origin_offered(ctx)
-    stays(lambda: not ui.find(r"Partenza: La tua posizione\. .*"), "no device origin from an approximate grant", 4)
+    ctx.check(not _permission_dialog(ui.last), "The automatic Directions origin asked for a permission")
+    stays(lambda: not ui.find(r"Partenza: La tua posizione\. .*") and not _permission_dialog(ui.last),
+          "no device origin and no prompt from the automatic Directions origin", 4)
     mock.assert_not_called("osrm", why="without a usable origin")
     ui.tap(literal(USE_POSITION_ORIGIN))
+    started = time.monotonic()
     # Expected (docs/development/ux.md): a task that needs precision asks Android for it, or says the
-    # position is imprecise. Wait out the app's 30 s acquisition so either outcome can show.
-    def outcome(screen):
-        if any(n.resource_id.startswith("com.android.permissioncontroller") for n in screen.nodes):
-            return "dialog"
-        if screen.find(literal(IMPRECISE)):
-            return "imprecise"
-        message = screen.find(ANY_LOCATION_MESSAGE)
-        return message.label if message else None
-    screen = ui.wait_for(outcome, "an answer to Usa la mia posizione", 45)
-    result = outcome(screen)
-    if result == "dialog":
-        deny = next(n for n in screen.nodes if n.resource_id.endswith("permission_deny_button")
-                    or n.resource_id.endswith("permission_deny_and_dont_ask_again_button"))
-        ui.tap(deny)
-    ui.wait_for(lambda s: s.find(r"Partenza: Tocca la mappa\. .*") and not s.find(r"Partenza: La tua posizione\. .*"),
-                "a manual origin", 30)
+    # position is imprecise. Neither may wait out the 30 s acquisition.
+    screen = ui.wait_for(lambda s: _permission_dialog(s) or s.find(literal(IMPRECISE)), "Android's precision dialog or the imprecise message", 15)
+    asked = bool(_permission_dialog(screen))
+    ctx.metric("asked_for_precision", asked)
+    if asked:
+        ui.tap(_dialog_button(screen, "permission_deny_button", "permission_deny_and_dont_ask_again_button"))
+    ui.wait(literal(IMPRECISE), timeout=10)
+    ctx.metric("seconds_to_imprecise_message", round(time.monotonic() - started, 1))
+    ui.assert_present(literal("Impostazioni Android"), "No shortcut to the app's Android settings beside the message")
+    ui.wait_for(lambda s: s.find(r"Partenza: Tocca la mappa\. .*") and s.find(literal("Cerca partenza"))
+                and not s.find(r"Partenza: La tua posizione\. .*"), "a manual origin", 15)
+    ctx.check(ctx.device.permission_state() == "approximate", "Refusing the upgrade changed the grant")
     mock.assert_not_called("osrm", why="from an approximate position")
-    ctx.metric("answer", result if result in ("dialog", "imprecise") else result[:70])
-    ctx.check(result in ("dialog", "imprecise"),
-              f"With an approximate grant the app neither asked for precise location nor said the position is "
-              f"imprecise; it showed: {result!r}")
+
+
+@scenario("location.origin_approximate_upgrade", "location",
+          "Approximate grant: accepting Android's precise-location upgrade starts the route from La tua posizione",
+          permission="approximate", gps=PORTA_NUOVA)
+def origin_approximate_upgrade(ctx):
+    ui, app, device = ctx.ui, ctx.app, ctx.device
+    _open_directions(ctx)
+    _manual_origin_offered(ctx)
+    ui.tap(literal(USE_POSITION_ORIGIN))
+    screen = ui.wait_for(_permission_dialog, "Android's precise-location dialog", 15)
+    ui.tap(_dialog_button(screen, "permission_allow_foreground_only_button", "permission_allow_one_time_button"))
+    ui.wait(r"Partenza: La tua posizione\. .*", timeout=45)
+    pattern, node = app.wait_route(30)
+    if pattern != ROAD_SUMMARY:
+        raise Failure(f"No route after the upgrade: {node.label!r}")
+    ctx.check(device.permission_state() == "precise", f"Permission after the upgrade: {device.permission_state()}")
 
 
 @scenario("location.origin_denied", "location", "Denied permission: the planner asks for an origin and explains Usa la mia posizione")
