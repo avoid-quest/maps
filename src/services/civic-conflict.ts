@@ -2,6 +2,7 @@ import { files, meta } from '../data/osm-manifest.json';
 import type { Coordinate } from '../domain/types';
 import { distanceMeters } from './geo';
 import { cityKey } from './street-index-language';
+import { readPack } from './data-packs';
 
 // The grid is a conservative test of disagreement, never a source of
 // navigable points. Half a cell's diagonal is at most 40 m on Earth.
@@ -20,7 +21,7 @@ interface CivicIndex {
 let index: CivicIndex | undefined;
 function readGroups() {
   if (!index) {
-    const data = require('../data/osm-civic-checks.index.json') as CivicIndex;
+    const data = readPack<CivicIndex>('osm-civic-checks.index');
     if (data.version !== 1 || data.meta.sourceSha256 !== meta.sourceSha256 ||
         data.streetsSha256 !== files.find(file => file.name === 'osm-streets.json')?.sha256 ||
         data.civicsSha256 !== files.find(file => file.name === 'osm-civics.json')?.sha256) {

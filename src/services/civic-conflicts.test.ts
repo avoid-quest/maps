@@ -124,15 +124,16 @@ test('checking a saved place does not import the full street or civic databases'
   const probe = spawnSync(process.execPath, ['-e', `
     import assert from 'node:assert/strict';
     import { disputedPin } from './branch-review';
-    const checks = require.resolve('../data/osm-civic-checks.index.json');
-    assert.equal(require.cache[checks], undefined);
+    import { loadedPacks } from './data-packs';
+    const loaded = name => loadedPacks().includes(name);
+    assert.ok(!loaded('osm-civic-checks.index'));
     const pin = { id: 'overture:fixture', coordinate: { latitude: 45.052574, longitude: 7.68998 } };
     assert.equal(disputedPin({ ...pin, address: 'Corso Savona' }), false);
-    assert.equal(require.cache[checks], undefined);
+    assert.ok(!loaded('osm-civic-checks.index'));
     assert.equal(disputedPin({ ...pin, address: 'Corso Savona 69, Moncalieri' }), true);
-    assert.ok(require.cache[checks]);
+    assert.ok(loaded('osm-civic-checks.index'));
     for (const name of ['osm-streets', 'osm-streets.index', 'osm-civics', 'osm-pois', 'places.compact', 'places.index']) {
-      assert.equal(require.cache[require.resolve('../data/' + name + '.json')], undefined, name);
+      assert.ok(!loaded(name), name);
     }
   `], { cwd: __dirname, encoding: 'utf8' });
   assert.equal(probe.status, 0, probe.stderr);

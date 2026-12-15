@@ -10,6 +10,7 @@ import { osmAddressesReady, prepareOsmAddresses } from './osm-addresses';
 import { matchingVenue, MERGE_METERS, separateFacilities, venueKey } from './venue-identity';
 import { romanNumeral, streetAddress } from './street-index-language';
 import { generatePostings, genericPrefixes, type PlacePostings } from './place-postings';
+import { readPack } from './data-packs';
 
 interface CatalogMatch {
   place: PlaceSearchEntry;
@@ -54,11 +55,11 @@ export function buildIndex(catalog: IndexedCatalog, data = generatePostings(cata
 const bundled = deferredSearchData(function* () {
   const catalog = readBundledPlaces();
   yield;
-  const businesses = buildIndex(catalog, require('../data/places.index.json'));
+  const businesses = buildIndex(catalog, readPack('places.index'));
   yield;
   const venues = osmVenues();
   yield;
-  const mapped = buildIndex(venues, require('../data/osm-pois.index.json'));
+  const mapped = buildIndex(venues, readPack('osm-pois.index'));
   return pairIndexes(businesses, mapped);
 });
 

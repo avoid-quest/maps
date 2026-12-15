@@ -45,6 +45,7 @@ const config: ExpoConfig = {
     './plugins/withNavigation',
     './plugins/withAndroidDisplayChanges',
     './plugins/withAndroidTaskState',
+    './plugins/withDataPacks',
   ],
   web: { bundler: 'metro', name: 'avoid maps', favicon: './assets/brand/favicon.png' },
 };

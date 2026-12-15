@@ -4,6 +4,7 @@ import { placeCategoryLabel } from '../domain/place-category';
 import { branchContacts } from './branch-review';
 import { catalogRows, type IndexedCatalog, type PlaceSearchEntry } from './place-catalog';
 import { OSM_CREDIT, OSM_SOURCE, osmId, osmProvenance } from './osm-source';
+import { readPack } from './data-packs';
 
 type Row = [
   name: string | null, ref: number, x: number, y: number, edited: number, aliases: string[] | null,
@@ -51,7 +52,7 @@ function hierarchyFor(tag: string, category: string, cuisine: string | null) {
 
 /** Keep the compact source rows separate. Decode provenance only for results people see. */
 function readVenues(): IndexedCatalog {
-  const data = require('../data/osm-pois.json') as Package;
+  const data = readPack<Package>('osm-pois');
   if (data.meta.schema !== 1 || data.poiSchema !== 2 || data.meta.sourceSha256 !== meta.sourceSha256) throw new Error('Dati OpenStreetMap non compatibili.');
   const rows = Object.values(data.categories).flat();
   if (rows.length !== pois) throw new Error('Dati OpenStreetMap incompleti.');

@@ -1,4 +1,5 @@
 import { meta } from '../data/osm-manifest.json';
+import { readPack } from './data-packs';
 
 export const OSM_SOURCE = 'OpenStreetMap locale';
 export const OSM_CREDIT = `${meta.attribution} · ODbL`;
@@ -30,7 +31,7 @@ function source(ref: number, edited: number, resource: string) {
 export function osmProvenance(ref: number, edited: number, resource: string, boundary: number | null): Record<string, string>[] {
   const sources = [source(ref, edited, resource)];
   if (boundary !== null) {
-    const { boundaries } = require('../data/osm-streets.json') as { boundaries: Record<number, [string, number]> };
+    const { boundaries } = readPack<{ boundaries: Record<number, [string, number]> }>('osm-streets');
     const relation = boundaries[boundary];
     if (relation) sources.push(source(boundary * 3 + 2, relation[1], 'boundary:administrative'));
   }

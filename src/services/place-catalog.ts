@@ -1,4 +1,5 @@
 import type { Place, PlaceCoverage, PlaceFieldCorrection } from '../domain/types';
+import { readPack } from './data-packs';
 
 const COLUMNS = ['id', 'name', 'latitude', 'longitude', 'categoryRef', 'confidence', 'operatingStatus', 'address', 'website', 'phone', 'sourceRefs'];
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -229,7 +230,7 @@ export function createPlaceCatalog(value: unknown): IndexedCatalog {
 // Only this bundled, signed input uses the prevalidated path. The generator and tests
 // validate every row and reference before comparing the index byte for byte.
 let bundled: IndexedCatalog | undefined;
-export const readBundledPlaces = () => bundled ??= readPlaceCatalog(require('../data/places.compact.json'), false);
+export const readBundledPlaces = () => bundled ??= readPlaceCatalog(readPack('places.compact'), false);
 export const placeCatalog: PlaceCatalog = Object.freeze({
   get entries() { return readBundledPlaces().entries; },
   get metadata() { return readBundledPlaces().metadata; },

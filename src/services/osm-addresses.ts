@@ -12,6 +12,7 @@ import {
 } from './street-index';
 import { cityKey, joinInitials, roadTypes, romanNumeral, streetWords } from './street-index-language';
 import { RAIL_PILOT_STATIONS } from './transitous-stations';
+import { readPack } from './data-packs';
 
 // Keep numbered rows packed until a street name and civic match a directory key.
 export type Civic = [number: string, postcode: string | null, ref: number, dx: number, dy: number,
@@ -27,9 +28,9 @@ const railNames = new Set(RAIL_PILOT_STATIONS.map(row => normalize(row.name)).fi
 const coordinate = (x: number, y: number) => ({ longitude: x / 1e6, latitude: y / 1e6 });
 
 function* buildIndex(): Generator<void, Index> {
-  const packed = require('../data/osm-streets.index.json') as PackedStreetIndex;
+  const packed = readPack<PackedStreetIndex>('osm-streets.index');
   yield;
-  const directory = require('../data/osm-streets.json') as Directory;
+  const directory = readPack<Directory>('osm-streets');
   return readStreetIndex(directory, packed);
 }
 
@@ -47,7 +48,7 @@ let loadedCivics: HouseNumbers | undefined;
 
 function readCivics() {
   if (loadedCivics) return loadedCivics;
-  const data = require('../data/osm-civics.json') as HouseNumbers;
+  const data = readPack<HouseNumbers>('osm-civics');
   if (data.meta.schema !== 1 || data.meta.sourceSha256 !== snapshot.sourceSha256 ||
       data.groups.length !== civicGroups) throw new Error('Dati dei civici non compatibili.');
   loadedCivics = data;

@@ -1,5 +1,6 @@
 import type { Coordinate, Place } from '../domain/types';
 import { distanceMeters, normalize } from './geo';
+import { readPack } from './data-packs';
 
 type Town = readonly [
   name: string, province: string, region: string, seat: number, latitude: number, longitude: number,
@@ -10,7 +11,7 @@ type Directory = { towns: Record<string, Town>; aliases: Record<string, string> 
 // Keep the national directory out of map startup and out of the street
 // abbreviation rules. Use complete names only, never guesses from a prefix.
 function namedTown(key: string) {
-  const { aliases, towns } = require('../data/italian-towns.json') as Directory;
+  const { aliases, towns } = readPack<Directory>('italian-towns');
   const name = Object.hasOwn(aliases, key) ? aliases[key]! : key;
   return Object.hasOwn(towns, name) ? towns[name] : undefined;
 }
