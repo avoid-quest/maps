@@ -1,0 +1,132 @@
+diff --git a/android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt b/android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt
+--- a/android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt
++++ b/android/src/main/java/org/maplibre/reactnative/components/mapview/MLRNMapView.kt
+@@ -9,6 +9,7 @@
+ import android.os.Looper
+ import android.util.AttributeSet
+ import android.view.Gravity
++import android.view.KeyEvent
+ import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewGroup
+@@ -610,6 +611,12 @@
+         }
+     }
+-
++
++    // An editor can dismiss itself on Enter-down. Its orphan key-up is not a map zoom.
++    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++        if (keyCode == KeyEvent.KEYCODE_ENTER && !event.isTracking) return false
++        return super.onKeyUp(keyCode, event)
++    }
++
+     @SuppressLint("ClickableViewAccessibility")
+     override fun onTouchEvent(ev: MotionEvent?): Boolean {
+         val result = super.onTouchEvent(ev)
+diff --git a/android/src/main/java/org/maplibre/reactnative/modules/MLRNLogModule.kt b/android/src/main/java/org/maplibre/reactnative/modules/MLRNLogModule.kt
+--- a/android/src/main/java/org/maplibre/reactnative/modules/MLRNLogModule.kt
++++ b/android/src/main/java/org/maplibre/reactnative/modules/MLRNLogModule.kt
+@@ -6,6 +6,7 @@
+ import com.facebook.react.module.annotations.ReactModule
+ import org.maplibre.android.log.Logger
+ import org.maplibre.android.log.LoggerDefinition
++import org.maplibre.reactnative.BuildConfig
+ import org.maplibre.reactnative.NativeLogModuleSpec
+-
++
+ @ReactModule(name = MLRNLogModule.NAME)
+@@ -18,6 +19,12 @@
+         const val NAME: String = "MLRNLogModule"
+     }
+-
++
++    // A tile number identifies a viewed area. Filter before both Logcat
++    // and the React Native event, even when JS logging is disabled.
++    private fun privateLog(tag: String, message: String): Boolean =
++        !BuildConfig.DEBUG && (tag.contains("http", ignoreCase = true) ||
++            message.contains("tile", ignoreCase = true) || message.contains("://"))
++
+     override fun getName() = NAME
+-
++
+     init {
+@@ -29,6 +36,7 @@
+                     tag: String,
+                     msg: String,
+                 ) {
++                    if (privateLog(tag, msg)) return
+                     Log.v(tag, msg)
+                     onLog("verbose", tag, msg)
+                 }
+@@ -38,6 +46,7 @@
+                     msg: String,
+                     tr: Throwable,
+                 ) {
++                    if (!BuildConfig.DEBUG) return v(tag, msg)
+                     Log.v(tag, msg, tr)
+                     onLog("verbose", tag, msg)
+                 }
+@@ -46,6 +55,7 @@
+                     tag: String,
+                     msg: String,
+                 ) {
++                    if (privateLog(tag, msg)) return
+                     Log.d(tag, msg)
+                     onLog("debug", tag, msg)
+                 }
+@@ -55,6 +65,7 @@
+                     msg: String,
+                     tr: Throwable,
+                 ) {
++                    if (!BuildConfig.DEBUG) return d(tag, msg)
+                     Log.d(tag, msg, tr)
+                     onLog("debug", tag, msg)
+                 }
+@@ -63,6 +74,7 @@
+                     tag: String,
+                     msg: String,
+                 ) {
++                    if (privateLog(tag, msg)) return
+                     Log.i(tag, msg)
+                     onLog("info", tag, msg)
+                 }
+@@ -72,6 +84,7 @@
+                     msg: String,
+                     tr: Throwable,
+                 ) {
++                    if (!BuildConfig.DEBUG) return i(tag, msg)
+                     Log.i(tag, msg, tr)
+                     onLog("info", tag, msg)
+                 }
+@@ -80,6 +93,7 @@
+                     tag: String,
+                     msg: String,
+                 ) {
++                    if (privateLog(tag, msg)) return
+                     Log.w(tag, msg)
+                     onLog("warn", tag, msg)
+                 }
+@@ -89,6 +103,7 @@
+                     msg: String,
+                     tr: Throwable,
+                 ) {
++                    if (!BuildConfig.DEBUG) return w(tag, msg)
+                     Log.w(tag, msg, tr)
+                     onLog("warn", tag, msg)
+                 }
+@@ -97,6 +112,7 @@
+                     tag: String,
+                     msg: String,
+                 ) {
++                    if (privateLog(tag, msg)) return
+                     Log.e(tag, msg)
+                     onLog("error", tag, msg)
+                 }
+@@ -106,6 +122,7 @@
+                     msg: String,
+                     tr: Throwable,
+                 ) {
++                    if (!BuildConfig.DEBUG) return e(tag, msg)
+                     Log.e(tag, msg, tr)
+                     onLog("error", tag, msg)
+                 }

@@ -87,5 +87,9 @@
         ]
       }
     }
+  },
+  "patchedDependencies": {
+    "@gorhom/bottom-sheet@5.2.14": "patches/@gorhom%2Fbottom-sheet@5.2.14.patch",
+    "@maplibre/maplibre-react-native@11.5.0": "patches/@maplibre%2Fmaplibre-react-native@11.5.0.patch"
   }
 }

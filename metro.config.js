@@ -5,6 +5,8 @@ const config = getDefaultConfig(__dirname);
 // crash Metro with ENOENT and they contain no JavaScript source.
 config.resolver.blockList = [
   ...[config.resolver.blockList ?? []].flat(),
+  // Private test runs and local working notes are never app sources.
+  /[/\\]\.local[/\\]/,
   /[/\\]android[/\\](?:app[/\\])?(?:build|\.gradle|\.cxx)(?:[/\\]|$)/,
 ];
 // The bundled GTT timetable ships as a file asset (read once for import), not as a JS module.
