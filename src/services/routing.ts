@@ -4,14 +4,14 @@ import { nativeRoadRouting } from '../platform/road-routing';
 import type { RoadMode, RoadRouteResponse, RoadRoutingTransport } from '../platform/road-routing.types';
 import { diagnostics, type DiagnosticInput } from './diagnostics';
 import { decodePolyline, validCoordinate } from './geo';
+import { matoGraphqlUrl, providerUrl } from './endpoints';
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from './network';
 import { resolveTransitTime } from './transit-time';
 export { resolveTransitTime, romeDateTime } from './transit-time';
 const transitRequest = requestQueue(2000);
 export const ROAD_PROFILES = { walk: 'routed-foot', bicycle: 'routed-bike', car: 'routed-car' } as const;
-export const MATO_ENDPOINT = 'https://mapi.5t.torino.it/routing/v1/routers/mat/index/graphql';
 export function roadRouteURL(from: Coordinate, to: Coordinate, mode: Exclude<TravelMode, 'transit'>): string {
-  return `https://routing.openstreetmap.de/${ROAD_PROFILES[mode]}/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=geojson&alternatives=false`;
+  return providerUrl('fossgis', `/${ROAD_PROFILES[mode]}/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=geojson&alternatives=false`);
 }
 interface OSRMStep { name: string; distance: number; driving_side?: string; maneuver: { type: string; modifier?: string; location: [number, number]; exit?: number } }
 interface OSRMResponse { code: string; routes?: { distance: number; duration: number; geometry: string | { coordinates: [number, number][] }; legs: { steps: OSRMStep[] }[] }[] }
@@ -311,7 +311,7 @@ export async function planRoutes(options: PlanRouteOptions): Promise<RoutePlan[]
   }
   const { date, time, arriveBy } = resolveTransitTime(options.transitTime);
   const query = `query { plan(from:{lat:${from.latitude},lon:${from.longitude}},to:{lat:${to.latitude},lon:${to.longitude}},date:"${date}",time:"${time}",arriveBy:${arriveBy},numItineraries:2) { itineraries { duration startTime endTime walkTime walkDistance waitingTime legs { mode transitLeg duration distance realTime realtimeState interlineWithPreviousLeg startTime endTime departureDelay arrivalDelay serviceDate route { shortName longName } trip { gtfsId tripHeadsign } from { name lat lon stop { gtfsId name code platformCode } } to { name lat lon stop { gtfsId name code platformCode } } intermediatePlaces { name arrivalTime lat lon stop { gtfsId name code platformCode lat lon } } legGeometry { points } } } } }`;
-  const response = await transitRequest(() => fetchJSON<MatoResponse>(MATO_ENDPOINT, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) }, 'mato'), signal);
+  const response = await transitRequest(() => fetchJSON<MatoResponse>(matoGraphqlUrl(), { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) }, 'mato'), signal);
   return parseServiceData('mato', () => parseTransitRoutes(response));
 }
 export async function planRoute(options: PlanRouteOptions): Promise<RoutePlan> { return (await planRoutes(options))[0]!; }

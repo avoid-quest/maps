@@ -11,6 +11,8 @@
     "typecheck": "bun check",
     "test": "bun test",
     "build:android": "bash scripts/build-android.sh",
+    "build:android:qa": "bash scripts/build-android.sh --qa",
+    "qa:mock": "bun tests/android-qa/mock/server.ts",
     "export:web": "expo export --platform web",
     "ios": "expo run:ios",
     "postinstall": "node scripts/prepare-web-assets.mjs",

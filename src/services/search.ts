@@ -1,6 +1,7 @@
 import type { Coordinate, Place, PlaceKind, SearchOptions, SearchPolicy, SearchResult } from "../domain/types";
 import { distanceMeters, normalize, validCoordinate } from "./geo";
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from "./network";
+import { providerUrl } from "./endpoints";
 import { getPlaceCoverage, LOCAL_SEARCH_RADIUS_METERS, localSearchCoverage } from "./place-coverage";
 import { categoryRadius, matchesCity, titleInCity } from "./search-areas";
 import { italianTown, sameTown, townPlace } from './italian-towns';
@@ -748,7 +749,7 @@ async function photon(text: string, bias: Coordinate, signal?: AbortSignal): Pro
   if (cached && performance.now() - cached.at < PHOTON_CACHE_MS) return cached.places;
   const params = new URLSearchParams({ q: text, lat: String(bias.latitude), lon: String(bias.longitude), limit: "12" });
   const result = await request(
-    () => fetchJSON<PhotonResponse>(`https://photon.komoot.io/api/?${params}`, { signal }, 'photon'),
+    () => fetchJSON<PhotonResponse>(providerUrl('photon', `/api/?${params}`), { signal }, 'photon'),
     signal,
   );
   const places = parseServiceData('photon', () => {

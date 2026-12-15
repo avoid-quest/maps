@@ -3,6 +3,7 @@ import type {
   TransitTimeBasis, TransitTripDetails, TransitTripStop, TransitUpstreamSource,
 } from '../domain/types';
 import { distanceMeters, validCoordinate } from './geo';
+import { providerUrl } from './endpoints';
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from './network';
 import type { RailPilotStation } from './transitous-stations';
 
@@ -15,7 +16,6 @@ import type { RailPilotStation } from './transitous-stations';
  * plus fixed parameters identical for every user. No device location, no language or device headers.
  * Requests are issued only by explicit calls; nothing here polls.
  */
-export const TRANSITOUS_API = 'https://api.transitous.org';
 export const TRANSITOUS_SOURCES_URL = 'https://transitous.org/sources/';
 export const TRANSITOUS_PRIVACY_URL = 'https://transitous.org/privacy/';
 export const TRANSITOUS_CONTACT_URL = 'https://github.com/avoid-quest/maps';
@@ -334,7 +334,7 @@ export function createTransitousClient(options: TransitousClientOptions) {
   async function request<T>(path: string, params: [string, string][], ttl: number, parse: (json: unknown, retrievedAt: number) => T, signal?: AbortSignal, notFound = 'Fermata non trovata su Transitous.'): Promise<T> {
     checkAbort(signal);
     const query = params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
-    const url = `${TRANSITOUS_API}${path}?${query}`;
+    const url = providerUrl('transitous', `${path}?${query}`);
     const cached = fresh(url);
     if (cached) return cached.value as T;
     return queue(async () => {

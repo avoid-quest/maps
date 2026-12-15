@@ -41,6 +41,8 @@ Set `AVOID_MAPS_SIGNING_PROPERTIES` to use a different properties file with `sto
 
 `bun run build:android` produces `artifacts/avoid-maps.apk` and its SHA-256 file. The script verifies APK signatures and 16 KB zip alignment. The default is arm64; `AVOID_MAPS_ARCH=x86_64` selects an emulator build.
 
+`bun run build:android:qa` produces `artifacts/avoid-maps-qa-x86_64.apk`, a separately packaged **avoid maps qa** (`quest.avoid.maps.qa`). It sends every online provider request to a local mock reached at `10.0.2.2`, where cleartext is allowed to that address only. The release build unsets the QA variable and keeps the public provider URLs. See [deterministic provider tests](../../tests/android-qa/README.md).
+
 Install by copying the APK to the Android device and opening it in Files, or use `adb install -r artifacts/avoid-maps.apk` with USB debugging authorized. Grant the installer permission to install unknown apps when Android requests it. App id: `quest.avoid.maps`.
 
 Public release downloads need no GitHub account or token. In Obtainium, add `https://github.com/avoid-quest/maps` as a GitHub source and select `avoid-maps.apk` if needed. Keep the existing installation when updating: compatible signing preserves favourites. Obtainium access and upgrade preservation require a device test.

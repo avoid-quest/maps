@@ -13,6 +13,7 @@ import type { RouteInfo, TimetableReader } from '../transit-data/reader';
 import { remapService, timetableService } from '../transit-data/runtime';
 import { adoptCatalog, catalogStop, catalogStopRoutes, catalogStops, catalogVersion } from '../transit-data/stop-catalog';
 import { distanceMeters } from './geo';
+import { providerUrl } from './endpoints';
 import { checkAbort, fetchResponse, requestQueue, ServiceError } from './network';
 import { webAddress } from './place-contacts';
 import { decodeUtf8 } from './utf8';
@@ -21,7 +22,6 @@ import { samePlatform } from './transit-stop-matching';
 export type { RTFeed } from '../transit-data/realtime';
 
 const Feed = Root.fromJSON(schema).lookupType('transit_realtime.FeedMessage');
-const GTT = 'https://percorsieorari.gtt.to.it/das_gtfsrt/';
 const queue = requestQueue(1500);
 /** Arrival boards poll the shared citywide feed at this cadence, only while a board is visible. */
 export const ARRIVALS_REFRESH_MS = 30_000;
@@ -72,7 +72,7 @@ async function fetchFeed(file: string, maxAge: number, signal?: AbortSignal): Pr
     const current = cache.get(file); const now = Date.now();
     if (current && now >= current.fetchedAt && now - current.fetchedAt < maxAge) return current;
     const provider = file === 'trip_update.aspx' ? 'gtt-arrivals' : file === 'alerts.aspx' ? 'gtt-alerts' : 'other';
-    const response = await fetchResponse(`${GTT}${file}`, { signal }, provider);
+    const response = await fetchResponse(providerUrl('gtt', `/das_gtfsrt/${file}`), { signal }, provider);
     try {
       const decoded = Feed.decode(new Uint8Array(await response.arrayBuffer()));
       checkAbort(signal);

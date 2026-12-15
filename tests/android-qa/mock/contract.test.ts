@@ -1,0 +1,179 @@
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import type { RoutePlan } from '../../../src/domain/types';
+import { overrideEndpoints, providerUrl } from '../../../src/services/endpoints';
+import { fetchJSON, ServiceError } from '../../../src/services/network';
+import { parseRoadRoute, planRoutes } from '../../../src/services/routing';
+import { searchPlaces } from '../../../src/services/search';
+import { createTransitousClient, transitousUserAgent } from '../../../src/services/transitous';
+import { getRailPilotStation } from '../../../src/services/transitous-stations';
+import { startMockServer, type MockServer } from './mock';
+import type { ScenarioRequest } from './scenarios';
+import { advanceMonotonicClock } from './test-clock';
+import { addDays, romeEpoch, romeParts } from './time';
+
+/**
+ * The app's real clients, pointed at the mock through the endpoint seam: proves the fixtures match
+ * the parsers, and pins the user-visible outcome of each scenario.
+ */
+let mock: MockServer;
+let restoreEndpoints: () => void;
+before(async () => { mock = await startMockServer({ slowMs: 50, hangMs: 100 }); restoreEndpoints = overrideEndpoints(mock.url); });
+after(async () => { restoreEndpoints(); await mock.close(); });
+
+function scenario(request: ScenarioRequest) { mock.setScenario(request); advanceMonotonicClock(); }
+const CASTELLO = { latitude: 45.0703, longitude: 7.6869 };
+const FROM = { latitude: 45.0621, longitude: 7.6782 };
+const TO = { latitude: 45.0712, longitude: 7.6857 };
+const serviceError = (kind: ServiceError['kind'], message?: RegExp) => (error: unknown) =>
+  error instanceof ServiceError && error.kind === kind && (!message || message.test(error.message));
+
+test('Photon fixtures reach search results and merge with the same local OSM objects', async () => {
+  scenario({ name: 'normal' });
+  const address = await searchPlaces('Via Nizza 224', { center: CASTELLO });
+  assert.equal(address.places[0]?.id, 'osm:N:4735799592');
+  assert.equal(address.places[0]?.kind, 'address');
+  assert.match(address.places[0]!.source, /OpenStreetMap locale \+ Photon \/ OpenStreetMap/);
+  const [request] = mock.requests('photon');
+  // Same path and query as production, under the provider prefix.
+  assert.deepEqual([request?.path, request?.query], ['/api/', '?q=Via+Nizza+224&lat=45.07&lon=7.69&limit=12']);
+
+  scenario({ name: 'normal' });
+  const towns = await searchPlaces('San Mauro', { center: CASTELLO });
+  const ids = towns.places.map(place => place.id);
+  assert.ok(ids.indexOf('osm:N:63630397') >= 0 && ids.indexOf('osm:N:63630397') < ids.indexOf('osm:R:990000000006'), 'the nearby town ranks before its distant namesake');
+  assert.equal(towns.places.find(place => place.id === 'osm:R:990000000006')?.address, '47030, Emilia-Romagna, Italia');
+
+  scenario({ name: 'normal' });
+  const street = await searchPlaces('Via Roma', { center: CASTELLO });
+  assert.deepEqual([street.places[0]?.id, street.places[0]?.kind], ['osm:W:22907794', 'street']);
+});
+
+test('Photon failures keep local results and say that online search is unavailable', async () => {
+  for (const mode of ['error', 'malformed', 'rate-limit'] as const) {
+    scenario({ name: `photon-${mode}` });
+    const result = await searchPlaces('Museo Egizio', { center: CASTELLO });
+    assert.deepEqual(result.warnings, ['Ricerca online non disponibile. Solo risultati locali.'], mode);
+    assert.equal(result.places[0]?.name, 'Museo Egizio');
+    assert.doesNotMatch(result.source, /Photon/);
+  }
+  scenario({ name: 'photon-empty' });
+  const empty = await searchPlaces('Museo Egizio', { center: CASTELLO });
+  assert.deepEqual(empty.warnings, []);
+  assert.doesNotMatch(empty.source, /Photon/);
+  scenario({ name: 'photon-slow' });
+  assert.match((await searchPlaces('Museo Egizio', { center: CASTELLO })).source, /Photon/);
+});
+
+test('OSRM fixtures give walk, bike and car previews with Italian maneuvers', async () => {
+  const durations: number[] = [];
+  for (const [mode, profile] of [['walk', 'routed-foot'], ['bicycle', 'routed-bike'], ['car', 'routed-car']] as const) {
+    scenario({ name: 'normal' });
+    const [plan] = await planRoutes({ from: FROM, to: TO, mode });
+    assert.deepEqual(plan!.legs[0]!.steps.map(step => step.instruction), ['Parti su Via di prova Est', 'Svolta a sinistra su Corso di prova Nord', 'Arrivo a destinazione']);
+    assert.equal(plan!.source, 'FOSSGIS / OpenStreetMap');
+    assert.ok(plan!.geometry.length > 10 && Math.abs(plan!.distanceMeters - 1601) < 5);
+    durations.push(plan!.durationSeconds);
+    const request = mock.requests('osrm').at(-1)!;
+    assert.deepEqual([request.path, request.query], [`/${profile}/route/v1/driving/7.6782,45.0621;7.6857,45.0712`, '?steps=true&overview=full&geometries=geojson&alternatives=false']);
+  }
+  assert.ok(durations[0]! > durations[1]! && durations[1]! > durations[2]!, 'walking is slowest, driving fastest');
+
+  // The Android module requests polyline6 (RoadRequestCoordinator.kt); it decodes to the same route.
+  type Step = { geometry: unknown; intersections: unknown; duration: unknown; maneuver: { bearing_before: unknown; bearing_after: unknown } };
+  const native = await fetchJSON<{ code: string; routes: { legs: { steps: Step[] }[] }[] }>(
+    providerUrl('fossgis', '/routed-foot/route/v1/driving/7.6782,45.0621;7.6857,45.0712?steps=true&overview=full&geometries=polyline6&alternatives=false'), {}, 'fossgis');
+  const geojson = await fetchJSON<Parameters<typeof parseRoadRoute>[0]>(providerUrl('fossgis', '/routed-foot/route/v1/driving/7.6782,45.0621;7.6857,45.0712?geometries=geojson'), {}, 'fossgis');
+  const decoded = parseRoadRoute(native as unknown as Parameters<typeof parseRoadRoute>[0], 'walk').geometry; const expected = parseRoadRoute(geojson, 'walk').geometry;
+  assert.equal(decoded.length, expected.length);
+  assert.ok(decoded.every((point, index) => Math.abs(point.latitude - expected[index]!.latitude) < 1e-6 && Math.abs(point.longitude - expected[index]!.longitude) < 1e-6));
+  // Fields Ferrostar's OSRM parser requires on every step.
+  for (const step of native.routes[0]!.legs[0]!.steps) {
+    assert.ok(typeof step.geometry === 'string' && step.geometry.length > 0 && Array.isArray(step.intersections) && typeof step.duration === 'number');
+    assert.ok(Number.isInteger(step.maneuver.bearing_before) && Number.isInteger(step.maneuver.bearing_after));
+  }
+});
+
+test('OSRM failures become the app’s retryable route errors', async () => {
+  const cases = [['no-route', 'unavailable', /HTTP 400/], ['error', 'unavailable', /HTTP 500/], ['malformed', 'invalid', /non validi/],
+    ['rate-limit', 'rate-limit', /limitato/], ['hang', 'network', /Connessione/]] as const;
+  for (const [mode, kind, message] of cases) {
+    scenario({ name: `osrm-${mode}` });
+    await assert.rejects(planRoutes({ from: FROM, to: TO, mode: 'walk' }), serviceError(kind, message), mode);
+  }
+});
+
+test('MATO plan fixtures give a direct and a one-transfer journey on GTT lines', async () => {
+  scenario({ name: 'normal' });
+  const started = Date.now();
+  const [direct, transfer] = await planRoutes({ from: FROM, to: TO, mode: 'transit' });
+  assert.deepEqual(mock.requests('mato').at(-1)?.operations, ['plan']);
+  const transit = (plan: RoutePlan) => plan.legs.filter(leg => leg.transitLeg);
+  assert.deepEqual([direct!.transferCount, transit(direct!).map(leg => [leg.line, leg.mode, leg.timingStatus])], [0, [['4', 'tram', 'prediction']]]);
+  assert.deepEqual([transit(direct!)[0]!.fromStop?.id, transit(direct!)[0]!.toStop?.id, transit(direct!)[0]!.headsign], ['mato:gtt:1687', 'mato:gtt:1626', 'FALCHERA']);
+  assert.equal(transit(direct!)[0]!.departureAt! - transit(direct!)[0]!.scheduledDepartureAt!, 60_000);
+  assert.deepEqual([transfer!.transferCount, transit(transfer!).map(leg => [leg.line, leg.timingStatus])], [1, [['M1', 'scheduled'], ['13', 'prediction']]]);
+  assert.deepEqual(transit(transfer!)[1]!.intermediateStops?.map(stop => stop.name), ['Fermata 467 - SICCARDI', 'Fermata 469 - BERTOLA']);
+  assert.ok(transfer!.warnings.includes('Alcune tratte usano orari programmati, senza previsione in tempo reale. Verifica le partenze prima di viaggiare.'));
+  for (const plan of [direct!, transfer!]) assert.ok(plan.departureAt! >= started - 1_000 && plan.departureAt! < started + 30 * 60_000, 'journeys start from the current time');
+
+  scenario({ name: 'plan-delayed' });
+  for (const leg of (await planRoutes({ from: FROM, to: TO, mode: 'transit' })).flatMap(plan => plan.legs).filter(leg => leg.line && leg.line !== 'M1')) {
+    assert.equal(leg.departureAt! - leg.scheduledDepartureAt!, 180_000);
+  }
+  scenario({ name: 'plan-cancelled' });
+  const [cancelled] = await planRoutes({ from: FROM, to: TO, mode: 'transit' });
+  assert.equal(transit(cancelled!)[0]!.timingStatus, 'cancelled');
+  assert.ok(cancelled!.warnings.includes('Il viaggio include una corsa cancellata. Scegli un’altra alternativa o aggiorna il percorso.'));
+  scenario({ name: 'plan-missed-connection' });
+  const missed = await planRoutes({ from: FROM, to: TO, mode: 'transit' });
+  assert.deepEqual(missed.map(plan => plan.transferCount), [0], 'the unreachable connection is discarded');
+  assert.ok(missed[0]!.warnings.includes('Alcune alternative contenevano dati non validi e non sono disponibili.'));
+
+  const tomorrow = addDays(romeParts(Date.now()).date, 1);
+  scenario({ name: 'normal' });
+  const arriving = await planRoutes({ from: FROM, to: TO, mode: 'transit', transitTime: { kind: 'arrive-by', date: tomorrow, time: '10:00' } });
+  const deadline = romeEpoch(tomorrow, 10 * 3600);
+  for (const plan of arriving) assert.ok(plan.arrivalAt! <= deadline && plan.arrivalAt! > deadline - 15 * 60_000, 'arrive-by journeys end just before the requested time');
+});
+
+test('MATO plan failures become the app’s journey errors', async () => {
+  const cases = [['empty', 'unavailable', /Nessun viaggio trovato/], ['error', 'unavailable', /HTTP 500/], ['graphql-error', 'unavailable', /MATO non riesce/],
+    ['malformed', 'invalid', /non validi/]] as const;
+  for (const [mode, kind, message] of cases) {
+    scenario({ name: `plan-${mode}` });
+    await assert.rejects(planRoutes({ from: FROM, to: TO, mode: 'transit' }), serviceError(kind, message), mode);
+  }
+});
+
+test('Transitous fixtures give rail boards with tracks, a platform change and one cancellation', async () => {
+  scenario({ name: 'normal' });
+  const client = createTransitousClient({ userAgent: transitousUserAgent('0.0.0-qa'), queue: request => request() });
+  const station = getRailPilotStation('torino-porta-susa')!;
+  const board = await client.getRailStationBoard(station);
+  assert.equal(board.rows.length, 12);
+  assert.ok(board.rows.every(row => row.platform?.current && row.event === 'departure' && row.provider === 'transitous'));
+  assert.equal(board.rows.filter(row => row.realtimeState === 'cancelled' && row.tripCancelled).length, 1);
+  assert.equal(board.rows.filter(row => row.platform?.changed).length, 1);
+  assert.ok(board.rows.some(row => row.realtimeState === 'declared-realtime-no-source-time') && board.rows.some(row => row.realtimeState === 'scheduled'));
+  assert.ok(board.attributions.includes('BusOne (https://busone.app) and Trenitalia'));
+  const details = await client.getTripDetails(board.rows[0]!.tripRef!);
+  assert.deepEqual(details.stops.map(stop => stop.name), ['TORINO PORTA SUSA', board.rows[0]!.headsign]);
+
+  const arrivals = await client.getRailStationBoard(station, { event: 'arrival' });
+  assert.ok(arrivals.rows.length && arrivals.rows.every(row => row.event === 'arrival'));
+  const lingotto = await client.getRailStationBoard(getRailPilotStation('torino-lingotto')!);
+  assert.ok(lingotto.rows.some(row => row.headsign === 'Ciriè' && row.headsignAsSupplied === 'Ciri'), 'the published "Ciri" spelling is corrected');
+
+  const fallback = await client.getGttStopFallbackBoard({ id: '3019', code: '472', name: 'Fermata 472 - CASTELLO', coordinate: { latitude: 45.07063, longitude: 7.68494 } });
+  assert.ok(fallback.rows.length > 0 && fallback.rows.every(row => row.stop.id === 'it-Piemonte-Gruppo-Torinese-Trasporti_3019'));
+  assert.ok(fallback.rows.some(row => row.line === '13'));
+  assert.ok((await client.searchStops('Lingotto')).some(match => match.stopId === 'it-trenitalia_00452'));
+
+  scenario({ name: 'transitous-empty' }); client.clearCache();
+  assert.deepEqual((await client.getRailStationBoard(station)).warnings, ['Transitous non ha restituito corse per questa fermata. Non significa che non ci siano corse.']);
+  scenario({ name: 'transitous-not-found' }); client.clearCache();
+  await assert.rejects(client.getRailStationBoard(station), serviceError('unavailable', /Stazione non trovata su Transitous/));
+  scenario({ name: 'transitous-error' }); client.clearCache();
+  await assert.rejects(client.getRailStationBoard(station), serviceError('unavailable', /HTTP 500/));
+});
