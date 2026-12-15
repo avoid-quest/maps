@@ -2,6 +2,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/toolchain-env.sh
+# --qa: a separately packaged QA build whose online providers are the local mock (tests/android-qa).
+QA=0
+if [[ "${1:-}" == "--qa" ]]; then QA=1; shift; fi
+if [[ $# -gt 0 ]]; then echo "Usage: scripts/build-android.sh [--qa]" >&2; exit 2; fi
+if [[ "$QA" == 1 ]]; then
+  export AVOID_MAPS_QA_ENDPOINT="${AVOID_MAPS_QA_ENDPOINT:-http://10.0.2.2:8787}"
+  export AVOID_MAPS_ARCH="${AVOID_MAPS_ARCH:-x86_64}"
+else
+  # A release never inherits a QA endpoint or the guidance trace from the calling shell.
+  unset AVOID_MAPS_QA_ENDPOINT AVOID_MAPS_GUIDANCE_TRACE
+fi
 export AVOID_MAPS_VARIANT=production
 export AVOID_MAPS_SIGNING_PROPERTIES="${AVOID_MAPS_SIGNING_PROPERTIES:-$HOME/.local/share/avoid-maps/signing/release.properties}"
 if [[ ! -f "$AVOID_MAPS_SIGNING_PROPERTIES" ]]; then
@@ -44,6 +55,7 @@ GRADLE
 mkdir -p artifacts
 APK_PATH="artifacts/avoid-maps.apk"
 if [[ "${AVOID_MAPS_ARCH:-arm64-v8a}" != "arm64-v8a" ]]; then APK_PATH="artifacts/avoid-maps-${AVOID_MAPS_ARCH}.apk"; fi
+if [[ "$QA" == 1 ]]; then APK_PATH="artifacts/avoid-maps-qa-${AVOID_MAPS_ARCH:-arm64-v8a}.apk"; fi
 cp android/app/build/outputs/apk/release/app-release.apk "$APK_PATH"
 (cd artifacts && sha256sum "$(basename "$APK_PATH")") > "$APK_PATH.sha256"
 "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$APK_PATH"

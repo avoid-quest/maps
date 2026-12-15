@@ -9,18 +9,17 @@ import portaSusaArrivals from '../../tests/fixtures/transitous/stoptimes-porta-s
 import unknownStop from '../../tests/fixtures/transitous/error-unknown-stop.json';
 import geocodeLingotto from '../../tests/fixtures/transitous/geocode-lingotto.json';
 import mapStopsPortaSusa from '../../tests/fixtures/transitous/map-stops-porta-susa.json';
-import type { Stop, TransitBoardRow } from '../domain/types';
+import type { TransitBoardRow } from '../domain/types';
 import { boardTime, delayMinutes, realtimeStateLabel } from '../domain/transit-board';
 import { TURIN_CENTER, distanceMeters } from './geo';
 import { ServiceError } from './network';
 import {
   classifyEvent, createTransitousClient, parseStopMatches, parseStopTimes, parseTrip, TRANSITOUS_MIN_REFRESH_MS,
-  TRANSITOUS_PRIVACY_NOTES, transitousGttStopId, transitousUserAgent,
+  TRANSITOUS_PRIVACY_NOTES, transitousUserAgent,
 } from './transitous';
 import { getRailPilotStation, nearestRailPilotStations, RAIL_PILOT_DATA, RAIL_PILOT_STATIONS } from './transitous-stations';
 
 const UA = transitousUserAgent('0.1.9');
-const QUESTURA: Stop = { id: '2198', code: '30', name: 'Fermata 30 - QUESTURA', coordinate: { latitude: 45.07123, longitude: 7.66921 }, lines: [] };
 const PORTA_SUSA = getRailPilotStation('torino-porta-susa')!;
 const direct = <T>(request: () => Promise<T>) => request();
 const clone = <T>(value: T): T => structuredClone(value);
@@ -141,16 +140,7 @@ test('arrivals ask for upcoming events and the board keeps only the current wind
   });
 });
 
-test('each event must be at the requested stop or an accepted station equivalent', async () => {
-  const wrongPole = clone(gttQuestura);
-  wrongPole.stopTimes[1]!.place.stopId = 'it-Piemonte-Gruppo-Torinese-Trasporti_2199';
-  Object.assign(wrongPole.stopTimes[2]!.place, { lat: 45.08, lon: 7.66921 });
-  await withFetch(() => json(wrongPole), async () => {
-    const board = await clientAt(GTT_AT).getGttStopFallbackBoard(QUESTURA);
-    assert.equal(board.rows.length, 6);
-    assert.ok(board.rows.every(r => r.stop.id === 'it-Piemonte-Gruppo-Torinese-Trasporti_2198'));
-    assert.ok(board.warnings.includes('2 corse scartate perché riferite a un’altra fermata.'));
-  });
+test('each event must be at the requested station or an accepted equivalent', async () => {
   const elsewhere = clone(portaSusa);
   Object.assign(elsewhere.stopTimes[1]!.place, { stopId: 'it-trenitalia_00452', name: 'TORINO LINGOTTO', lat: 45.026604, lon: 7.65747 });
   await withFetch(() => json(elsewhere), async () => {
@@ -176,32 +166,15 @@ test('a claimed prediction with an unreadable time is unknown, not a silent time
   assert.equal(noSchedule!.scheduledAt, undefined); assert.equal(delayMinutes(noSchedule!), undefined);
 });
 
-test('GTT fallback derives the Transitous ID, restricts to the pole and labels inconsistent realtime as unknown', async () => {
-  await withFetch(() => json(gttQuestura), async calls => {
-    const board = await clientAt(GTT_AT).getGttStopFallbackBoard(QUESTURA);
-    assert.equal(calls[0]!.url, 'https://api.transitous.org/api/v6/stoptimes?stopId=it-Piemonte-Gruppo-Torinese-Trasporti_2198&n=10&radius=0&exactRadius=true');
-    assert.equal(board.stop.id, '2198');
-    assert.ok(board.warnings[0]!.startsWith('Fonte: Transitous (dati GTT tramite BusOne)'));
-    assert.deepEqual(board.attributions, ['Transitous (https://transitous.org/sources/)', 'BusOne (https://busone.app) and GTT']);
-    const inconsistent = board.rows.find(r => r.timeBasis === 'inconsistent')!;
-    assert.equal(inconsistent.line, '19'); assert.equal(inconsistent.mode, 'bus');
-    assert.equal(inconsistent.realtimeState, 'unknown'); assert.equal(inconsistent.predictedAt, undefined);
-    assert.equal(inconsistent.scheduledAt, at('2026-11-01T19:05:00Z')); assert.equal(inconsistent.providerTimeAt, at('2026-11-01T19:10:00Z'));
-    assert.equal(realtimeStateLabel(inconsistent), 'Dati in tempo reale incoerenti · orario non confermato');
-    const tram = board.rows.find(r => r.line === '9' && r.realtimeState === 'declared-realtime-no-source-time')!;
-    assert.equal(tram.mode, 'tram'); assert.equal(tram.upstream.operator, 'GTT Servizio Urbano'); assert.equal(tram.tripNumber, undefined);
-  });
-});
-
-test('GTT fallback refuses a response that cannot be joined to the selected stop', async () => {
-  await withFetch(() => json(gttQuestura), async () => {
-    const client = createTransitousClient({ userAgent: UA, queue: direct });
-    await assert.rejects(client.getGttStopFallbackBoard({ ...QUESTURA, coordinate: { latitude: 45.08, longitude: 7.66921 } }), (error: unknown) => error instanceof ServiceError && error.kind === 'invalid');
-    client.clearCache();
-    await assert.rejects(client.getGttStopFallbackBoard({ ...QUESTURA, code: '31' }), { kind: 'invalid' });
-  });
-  assert.throws(() => transitousGttStopId('2198&center=45,7'), { kind: 'invalid' });
-  assert.equal(transitousGttStopId('6'), 'it-Piemonte-Gruppo-Torinese-Trasporti_6');
+test('inconsistent realtime in a recorded GTT stop board is unknown, never a confirmed time', () => {
+  const rows = parseStopTimes(gttQuestura, { event: 'departure', retrievedAt: GTT_AT }).rows;
+  const inconsistent = rows.find(r => r.timeBasis === 'inconsistent')!;
+  assert.equal(inconsistent.line, '19'); assert.equal(inconsistent.mode, 'bus');
+  assert.equal(inconsistent.realtimeState, 'unknown'); assert.equal(inconsistent.predictedAt, undefined);
+  assert.equal(inconsistent.scheduledAt, at('2026-11-01T19:05:00Z')); assert.equal(inconsistent.providerTimeAt, at('2026-11-01T19:10:00Z'));
+  assert.equal(realtimeStateLabel(inconsistent), 'Dati in tempo reale incoerenti · orario non confermato');
+  const tram = rows.find(r => r.line === '9' && r.realtimeState === 'declared-realtime-no-source-time')!;
+  assert.equal(tram.mode, 'tram'); assert.equal(tram.upstream.operator, 'GTT Servizio Urbano'); assert.equal(tram.tripNumber, undefined);
 });
 
 test('rail board refuses a station that drifted from the verified mapping', async () => {
@@ -323,7 +296,7 @@ test('provider errors map to rate-limit and not-found service errors and are not
     const client = createTransitousClient({ userAgent: UA, queue: direct });
     await assert.rejects(client.getRailStationBoard(PORTA_SUSA), (error: unknown) => error instanceof ServiceError && error.kind === 'rate-limit');
     status = 404;
-    await assert.rejects(client.getGttStopFallbackBoard(QUESTURA), (error: unknown) => error instanceof ServiceError && error.status === 404 && error.message === 'Fermata non trovata su Transitous.');
+    await assert.rejects(client.getRailStationBoard(PORTA_SUSA), (error: unknown) => error instanceof ServiceError && error.status === 404 && error.message === 'Stazione non trovata su Transitous.');
     status = 200;
     await client.getRailStationBoard(PORTA_SUSA);
     assert.equal(calls.length, 3);
@@ -355,7 +328,7 @@ test('the default queue spaces requests to the provider', async () => {
   const starts: number[] = [];
   await withFetch(() => { starts.push(performance.now()); return json(portaSusa); }, async () => {
     const client = createTransitousClient({ userAgent: UA });
-    await Promise.all([client.getRailStationBoard(PORTA_SUSA), client.getGttStopFallbackBoard(QUESTURA).catch(() => undefined)]);
+    await Promise.all([client.getRailStationBoard(PORTA_SUSA), client.getRailStationBoard(PORTA_SUSA, { event: 'arrival' })]);
   });
   assert.equal(starts.length, 2); assert.ok(starts[1]! - starts[0]! >= 990, `spacing ${starts[1]! - starts[0]!}`);
 });
@@ -375,10 +348,8 @@ test('rail pilot mapping is small, unique, Turin-area and looked up locally', ()
 });
 
 test('privacy notes describe exactly what each request sends', () => {
-  assert.match(TRANSITOUS_PRIVACY_NOTES.stopFallback, /solo il codice della fermata selezionata/);
-  assert.match(TRANSITOUS_PRIVACY_NOTES.stopFallback, /posizione non viene inviata/);
-  assert.match(TRANSITOUS_PRIVACY_NOTES.stopFallback, /indirizzo IP, ora e nome e versione dell’app/);
-  assert.match(TRANSITOUS_PRIVACY_NOTES.stopFallback, /2 giorni/);
+  assert.match(TRANSITOUS_PRIVACY_NOTES.railBoard, /indirizzo IP, ora, nome e versione dell’app/);
+  assert.match(TRANSITOUS_PRIVACY_NOTES.railBoard, /2 giorni/);
   assert.match(TRANSITOUS_PRIVACY_NOTES.railBoard, /codice della stazione/);
   assert.match(TRANSITOUS_PRIVACY_NOTES.stopSearch, /testo digitato e un riquadro fisso/);
 });

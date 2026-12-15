@@ -1,9 +1,16 @@
-import BottomSheet, { BottomSheetFlatList, BottomSheetFooter, BottomSheetScrollView, type BottomSheetFooterProps } from "@gorhom/bottom-sheet";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
-import { StyleSheet, View, type AccessibilityActionEvent } from "react-native";
+import BottomSheet, { BottomSheetFlatList, BottomSheetFooter, BottomSheetScrollView, SCROLLABLE_STATUS, useBottomSheetInternal, type BottomSheetBackgroundProps, type BottomSheetFooterProps } from "@gorhom/bottom-sheet";
+import { requireNativeView } from "expo";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { FlatList, Platform, ScrollView, StyleSheet, View, type AccessibilityActionEvent, type FlatListProps, type ViewProps } from "react-native";
+import Animated, { useAnimatedReaction, useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { useThemeColors } from "../theme/ThemeProvider";
 import { Divider } from "./Divider";
+import { createScrollRestore, type SheetPosition as ListPosition } from "./sheet-position";
 import { distinctSnap, logicalSnapAt, physicalIndex, physicalSnaps, SHEET_SNAP_LABELS, type SheetHeights, type SheetSnap } from "./sheet-snaps";
+import { SHEET_HANDLE_HEIGHT, sheetBodyHeight } from "./sheet-viewport";
+
+const SheetViewport = Platform.OS === "android" ? requireNativeView<ViewProps>("AvoidSheetViewport") : View;
 
 /**
  * The app's one sheet interface. Features describe content and a snap; the gesture library stays
@@ -11,8 +18,12 @@ import { distinctSnap, logicalSnapAt, physicalIndex, physicalSnaps, SHEET_SNAP_L
  * Heights are fixed per task and window so asynchronous content never moves the sheet; drag, the
  * header control, the adjustable handle and Android Back all move between the same three snaps.
  */
-export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHeight = 0, children, testID, bottomInset = 8, horizontalInset = 12 }: {
+export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHeight = 0, children, testID, bottomInset = 8, horizontalInset = 12, windowHeight, width, listKey, scroll }: {
   snap: SheetSnap;
+  windowHeight: number;
+  width: number;
+  listKey: string;
+  scroll: ListPosition;
   heights: SheetHeights;
   /** Reports a snap the sheet is moving to (gesture or programmatic), as soon as the move starts. */
   onSnapChange: (snap: SheetSnap) => void;
@@ -26,18 +37,29 @@ export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHe
   horizontalInset?: number;
 }) {
   const colors = useThemeColors();
-  const sheet = useRef<BottomSheet>(null);
+  // The host fills this window minus its bottom inset. Start with that
+  // height, then let the library update it on actual layout and resize.
+  const containerLayout = useSharedValue({
+    height: windowHeight - bottomInset,
+    offset: { top: 0, right: 0, bottom: bottomInset, left: 0 },
+  });
+  // On Android the library's full-screen gesture host can consume taps on the
+  // uncovered map. Clip it at the moving handle; keep its own layout constant.
+  const position = useSharedValue(windowHeight - heights[snap] - bottomInset);
+  const touchRegion = useAnimatedStyle(() => {
+    const top = Math.max(0, Math.min(windowHeight - bottomInset - 1, position.value - 2));
+    return { top, height: windowHeight - bottomInset - top };
+  }, [windowHeight, bottomInset]);
+  const bodyRegion = useAnimatedStyle(() => ({
+    maxHeight: sheetBodyHeight(windowHeight, bottomInset, position.value),
+  }), [windowHeight, bottomInset]);
   // Gorhom resolves positions with indexOf, so it gets unique physical heights; logical snaps map onto them.
   const { peek, half, full } = heights;
   const snapPoints = useMemo(() => physicalSnaps({ peek, half, full }), [peek, half, full]);
   const index = physicalIndex(heights, snap);
   const current = useRef(index);
   const latest = useRef({ onSnapChange, snap, heights }); latest.current = { onSnapChange, snap, heights };
-  useEffect(() => {
-    if (current.current === index) return;
-    current.current = index;
-    sheet.current?.snapToIndex(index);
-  }, [index, snapPoints]);
+  useEffect(() => { current.current = index; }, [index]);
   const report = useCallback((next: number) => {
     if (next < 0 || current.current === next) return;
     current.current = next;
@@ -53,38 +75,51 @@ export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHe
   const chrome = useMemo(() => ({ snap, step, footer, footerHeight, handleColor: colors.textSecondary, surface: colors.surface }), [snap, step, footer, footerHeight, colors.textSecondary, colors.surface]);
   return (
     <SheetChromeContext.Provider value={chrome}>
+    <Animated.View testID="sheet-window" collapsable={false} pointerEvents="box-none" style={[{ position: "absolute", width, left: 0, overflow: "hidden" }, touchRegion]}>
+    <View pointerEvents="box-none" style={{ position: "absolute", bottom: -bottomInset, left: 0, right: 0, height: windowHeight }}>
     <BottomSheet
-      ref={sheet}
+      containerLayoutState={containerLayout}
+      animatedPosition={position}
       index={index}
       snapPoints={snapPoints}
       enableDynamicSizing={false}
       enablePanDownToClose={false}
-      animateOnMount
+      animateOnMount={false}
       detached
       bottomInset={bottomInset}
       style={{ marginHorizontal: horizontalInset }}
+      backgroundComponent={SheetBackground}
       backgroundStyle={{ backgroundColor: colors.surface, borderColor: colors.divider, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20 }}
       handleComponent={SheetHandle}
       footerComponent={footer ? SheetFooter : undefined}
       onAnimate={(_from, to) => report(to)}
       onChange={report}
-      keyboardBehavior="interactive"
-      keyboardBlurBehavior="restore"
-      android_keyboardInputMode="adjustResize"
       // The library's default makes the whole sheet one adjustable element, hiding its content from
       // TalkBack. Content stays individually reachable; the handle is the adjustable control.
       accessible={false}
       accessibilityLabel=""
       accessibilityRole="none"
     >
-      <View testID={testID} style={[SHRINKING_FILL, { paddingBottom: footerHeight }]}>
-        {header}
-        <Divider />
-        {children}
-      </View>
+      <Animated.View style={[SHRINKING_FILL, bodyRegion]}>
+        <View testID={testID} style={[SHRINKING_FILL, { paddingBottom: footerHeight }]}>
+          {header}
+          <Divider />
+          <SheetViewport style={SHRINKING_FILL}>
+            <ListPositionContext.Provider value={{ listKey, scroll }}>{children}</ListPositionContext.Provider>
+          </SheetViewport>
+        </View>
+      </Animated.View>
     </BottomSheet>
+    </View>
+    </Animated.View>
     </SheetChromeContext.Provider>
   );
+}
+
+// Gorhom marks the decorative background as a second adjustable control.
+// Only the handle actually implements the accessibility actions.
+function SheetBackground({ style, pointerEvents }: BottomSheetBackgroundProps) {
+  return <View style={style} pointerEvents={pointerEvents} accessible={false} importantForAccessibility="no" />;
 }
 
 /**
@@ -107,7 +142,8 @@ function SheetHandle() {
       accessibilityValue={{ text: SHEET_SNAP_LABELS[snap] }}
       accessibilityActions={[{ name: "increment", label: "Espandi" }, { name: "decrement", label: "Riduci" }]}
       onAccessibilityAction={(event: AccessibilityActionEvent) => step(event.nativeEvent.actionName === "increment" ? 1 : -1)}
-      className="h-5 items-center justify-center"
+      style={{ height: SHEET_HANDLE_HEIGHT }}
+      className="items-center justify-center"
     >
       <View style={{ backgroundColor: handleColor }} className="h-1 w-9 rounded-full opacity-60" />
     </View>
@@ -129,10 +165,85 @@ function SheetFooter(props: BottomSheetFooterProps) {
  */
 export const SHRINKING_FILL = { flexGrow: 1, flexShrink: 1, flexBasis: 0, minHeight: 0 } as const;
 
-/** Scrolling content that cooperates with sheet dragging; fills and scrolls the space left in the sheet. */
-export function SheetScrollView({ children }: { children: ReactNode }) {
-  return <BottomSheetScrollView style={SHRINKING_FILL} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>{children}</BottomSheetScrollView>;
+/** A clipped sliver of an external link must not respond to a tap on the
+ * empty space below the primary actions. Reveal the rows during the drag. */
+export function SheetDetails({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+  const index = useBottomSheetInternal(true)?.animatedIndex;
+  const reveal = useAnimatedStyle(() => ({
+    opacity: index ? Math.min(1, Math.max(0, index.value * 5)) : collapsed ? 0 : 1,
+  }), [index, collapsed]);
+  return (
+    <Animated.View style={reveal} pointerEvents={collapsed ? "none" : "auto"}
+      accessibilityElementsHidden={collapsed} importantForAccessibility={collapsed ? "no-hide-descendants" : "auto"}>
+      {children}
+    </Animated.View>
+  );
 }
 
-/** A virtualized list inside the sheet; use for results, stops and saved items. Taps work with the keyboard open. */
-export const SheetFlatList = ((props: Parameters<typeof BottomSheetFlatList>[0]) => <BottomSheetFlatList keyboardShouldPersistTaps="handled" {...props} style={[SHRINKING_FILL, props.style]} />) as typeof BottomSheetFlatList;
+/** Scrolling content that cooperates with sheet dragging. */
+export function SheetScrollView({ children }: { children: ReactNode }) {
+  const ref = useRef<Pick<ScrollView, "scrollTo"> | null>(null);
+  const move = useCallback((y: number) => ref.current?.scrollTo({ y, animated: false }), []);
+  const position = useScrollPosition(move);
+  if (position.fixed) return <ScrollView ref={node => { ref.current = node; }} {...position.events} scrollEventThrottle={32} style={SHRINKING_FILL} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 16 }}>{children}</ScrollView>;
+  return (
+    <BottomSheetScrollView style={SHRINKING_FILL} ref={node => { ref.current = node; }} {...position.events}
+      keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 24 }}>
+      {children}
+    </BottomSheetScrollView>
+  );
+}
+
+const ListPositionContext = createContext<{ listKey: string; scroll: ListPosition; fixed?: boolean } | null>(null);
+
+/**
+ * Editors have one unambiguous height, from the field to the keyboard.
+ * Keeping them out of the draggable host avoids racing an animation against
+ * Android window resizing or remounting an input as its keyboard closes.
+ */
+export function EditingSheet({ top, width, windowHeight, listKey, scroll, children }: {
+  top: number; width: number; windowHeight: number; listKey: string; scroll: ListPosition; children: ReactNode;
+}) {
+  const colors = useThemeColors();
+  return (
+    <View testID="map-sheet" style={{
+      position: "absolute", left: 12, top, width: width - 24, height: Math.max(0, windowHeight - top - 8),
+      backgroundColor: colors.surface, borderRadius: 20, borderColor: colors.divider, borderWidth: StyleSheet.hairlineWidth, overflow: "hidden",
+    }}>
+      <SheetViewport style={SHRINKING_FILL}>
+        <ListPositionContext.Provider value={{ listKey, scroll, fixed: true }}>{children}</ListPositionContext.Provider>
+      </SheetViewport>
+    </View>
+  );
+}
+
+/** Tie both restoration and explicit jumps to the library's real scroll lock. */
+function useScrollPosition(move: (offset: number) => void) {
+  const memory = useContext(ListPositionContext);
+  const status = useBottomSheetInternal(true)?.animatedScrollableStatus;
+  const { scroll, listKey } = memory ?? {};
+  const restore = useMemo(() => createScrollRestore(scroll ?? { current: 0 }, listKey ?? "", move), [scroll, listKey, move]);
+  useLayoutEffect(() => restore.attach(), [restore]);
+  const { setUnlocked } = restore;
+  useAnimatedReaction(() => !status || status.value === SCROLLABLE_STATUS.UNLOCKED, (ready, previous) => {
+    if (ready !== previous) scheduleOnRN(setUnlocked, ready);
+  }, [status, setUnlocked]);
+  return {
+    fixed: memory?.fixed,
+    events: {
+      onLayout: restore.layout, onContentSizeChange: restore.layout, onScrollBeginDrag: restore.drag,
+      onScroll: ({ nativeEvent }: { nativeEvent: { contentOffset: { y: number } } }) => restore.record(nativeEvent.contentOffset.y),
+    },
+  };
+}
+
+/** Re-enter a list at the row the user just opened. Editing the query or area starts a new list. */
+export function SheetFlatList<T>(props: FlatListProps<T>) {
+  const ref = useRef<Pick<FlatList<T>, "scrollToOffset"> | null>(null);
+  const move = useCallback((offset: number) => ref.current?.scrollToOffset({ offset, animated: false }), []);
+  const position = useScrollPosition(move);
+  if (position.fixed) return <FlatList keyboardShouldPersistTaps="handled" {...props} style={[SHRINKING_FILL, props.style]}
+    ref={node => { ref.current = node; }} {...position.events} scrollEventThrottle={32} />;
+  return <BottomSheetFlatList keyboardShouldPersistTaps="handled" {...props} style={[SHRINKING_FILL, props.style]}
+    ref={node => { ref.current = node; }} {...position.events} />;
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Place, Stop } from '../../domain/types';
-import { defaultSnap, dismissesKeyboard, nextSnapDown, nextSnapUp, peekContentHeight, sheetBackStep, sheetHeaderNavigation, sheetHeights, SHEET_TOP_RESERVE, toggledSnap } from './sheet-model';
+import { defaultSnap, dismissesKeyboard, nextSnapDown, nextSnapUp, peekContentHeight, sheetBackStep, sheetHeaderNavigation, sheetHeights, SHEET_TOP_RESERVE, stopBoardHeight, toggledSnap } from './sheet-model';
 import { initialTaskState, taskReducer, type TaskAction, type TaskState } from './task-model';
 
 const place: Place = { id: 'p', name: 'Mole Antonelliana', coordinate: { latitude: 45.069, longitude: 7.693 }, source: 'Test', attributions: [] };
@@ -17,16 +17,52 @@ test('snap heights are ordered, fixed per window and leave the search bar visibl
   }
   const keyboard = sheetHeights({ availableHeight: 380, fontScale: 1, peekContent: 220 });
   assert.equal(keyboard.full, 304, 'a keyboard-shrunk window lowers the full snap rather than covering the search bar');
-  assert.equal(keyboard.peek, 220);
+  assert.ok(keyboard.peek <= 220);
 });
 
 test('each task opens at a resting height that shows its primary content', () => {
-  assert.equal(defaultSnap(run({ type: 'focusSearch' }), false), 'peek', 'empty search shows its shortcut row');
-  assert.equal(peekContentHeight(run({ type: 'focusSearch' }), false), 152);
-  assert.equal(defaultSnap(run({ type: 'editQuery' }), true), 'half', 'results share the screen with their pins');
-  assert.equal(defaultSnap(run({ type: 'openPlace', place }), false), 'peek');
-  assert.equal(defaultSnap(run({ type: 'openTab', tab: 'transit' }, { type: 'openStop', stop }), false), 'half', 'departures are above the fold');
-  assert.equal(defaultSnap(run({ type: 'toggleSettings' }), false), 'full');
+  assert.equal(defaultSnap(run({ type: 'focusSearch' })), 'half', 'hiding the keyboard exposes the grid of shortcuts');
+  assert.equal(peekContentHeight(run({ type: 'focusSearch' }), false, 360, 1), 152);
+  assert.equal(defaultSnap(run({ type: 'editQuery' })), 'half', 'results share the screen with their pins');
+  assert.equal(defaultSnap(run({ type: 'openPlace', place })), 'peek');
+  assert.equal(defaultSnap(run({ type: 'openPlace', place: { ...place, category: 'subway_entrance' } })), 'half',
+    'let people see nearby platform choices when the tapped symbol is an entrance');
+  assert.equal(defaultSnap(run({ type: 'openTab', tab: 'transit' }, { type: 'openStop', stop })), 'half', 'departures are above the fold');
+  assert.equal(defaultSnap(run({ type: 'toggleSettings' })), 'full');
+});
+
+test('a title below the place header leaves room for the actions and a separate position warning', () => {
+  const opened = (name: string) => run({ type: 'openTab', tab: 'saved' }, { type: 'openPlace', place: { ...place, name } });
+  const long = opened('Carrefour Express Via Bertola 15/B - TORINO (TO)');
+  assert.equal(peekContentHeight(opened('Mole'), false, 400, 1), 220);
+  for (const [width, fontScale] of [[400, 1], [360, 1], [320, 1.5], [320, 2]] as const) {
+    const peekContent = peekContentHeight(long, false, width, fontScale);
+    const heights = sheetHeights({ availableHeight: 604, fontScale, peekContent, searchBar: false });
+    assert.ok(heights.peek >= 252 * Math.min(fontScale, 1.5));
+    assert.ok(heights.peek < heights.half && heights.half < heights.full);
+  }
+});
+
+test('a keyboard reserves the whole visible list without snapping through invisible heights', () => {
+  const keyboard = { availableHeight: 342, fontScale: 1, peekContent: 220 };
+  assert.equal(sheetHeights(keyboard).full, 266);
+  assert.equal(sheetHeights({ ...keyboard, searchBar: false }).full, 326);
+  for (const availableHeight of [140, 212, 275, 300, 342, 380, 604, 815, 910]) {
+    for (const fontScale of [1, 1.3, 2]) {
+      const { peek, half, full } = sheetHeights({ ...keyboard, availableHeight, fontScale });
+      assert.ok(peek < half && half < full, "Enter can never target an index that did not exist before the keyboard closed");
+    }
+  }
+});
+
+test('a compact stop board leaves room for the first direction and its platform marker at large text sizes', () => {
+  for (const availableHeight of [530, 604, 720, 853]) for (const fontScale of [1, 1.35, 1.5, 2]) {
+    const { half, full, peek } = sheetHeights({ availableHeight, fontScale, peekContent: 220, searchBar: false,
+      minimumHalf: stopBoardHeight(availableHeight, fontScale) });
+    assert.ok(half >= Math.min(availableHeight - 124, 320 + (fontScale - 1) * 160));
+    assert.ok(half <= availableHeight - 124);
+    assert.ok(peek < half && half < full);
+  }
 });
 
 test('the expand control steps up and returns to the resting height from full', () => {
@@ -58,8 +94,7 @@ test('the header shows Back only when it leads somewhere other than the map', ()
 
 test('a short window with shared heights keeps logical snaps, camera padding and controls consistent', async () => {
   const { logicalSnapAt, physicalIndex, physicalSnaps } = await import('../../ui/sheet-snaps');
-  const keyboard = sheetHeights({ availableHeight: 380, fontScale: 1, peekContent: 220 });
-  assert.deepEqual(keyboard, { peek: 220, half: 220, full: 304 });
+  const keyboard = { peek: 220, half: 220, full: 304 };
   assert.deepEqual(physicalSnaps(keyboard), [220, 304], 'the gesture library never sees duplicate detents');
   assert.equal(physicalIndex(keyboard, 'half'), 0);
   assert.equal(physicalIndex(keyboard, 'peek'), 0);

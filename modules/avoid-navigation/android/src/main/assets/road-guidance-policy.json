@@ -10,21 +10,25 @@
   "startTimeoutMillis": 30000,
   "duplicateSampleWindowMillis": 200,
   "walk": {
+    "finalPromptMeters": 25,
     "strategy": "entry-snapped-exit", "entryRadiusMeters": 20, "exitDistanceMeters": 3,
     "startAccuracyMeters": 35, "normalGuidanceAccuracyMeters": 35,
     "recoverAfterAcceptedFixes": 1, "maximumRouteDeviationMeters": 50
   },
   "bicycle": {
+    "finalPromptMeters": 40,
     "strategy": "entry-snapped-exit", "entryRadiusMeters": 30, "exitDistanceMeters": 5,
     "startAccuracyMeters": 30, "normalGuidanceAccuracyMeters": 25,
     "recoverAfterAcceptedFixes": 1, "maximumRouteDeviationMeters": 45
   },
   "car": {
+    "finalPromptMeters": 85,
     "strategy": "entry-snapped-exit", "entryRadiusMeters": 30, "exitDistanceMeters": 5,
     "startAccuracyMeters": 30, "normalGuidanceAccuracyMeters": 25,
     "recoverAfterAcceptedFixes": 2, "maximumRouteDeviationMeters": 45
   },
   "transit": {
+    "maximumFixAgeMillis": 3000,
     "startAccuracyMeters": 35, "normalGuidanceAccuracyMeters": 35,
     "recoverAfterAcceptedFixes": 1
   }

@@ -13,6 +13,7 @@ internal class RoadRequestGate(
   initialCooldownMs: Long = 0,
   private val started: () -> Unit = {},
   private val blocked: (Long) -> Unit = {},
+  private val beforeStart: () -> Unit = {},
 ) {
   private val mutex = Mutex()
   private var nextStart = deadline(now(), initialSpacingMs)
@@ -27,6 +28,8 @@ internal class RoadRequestGate(
     while (true) {
       currentCoroutineContext().ensureActive()
       if (blockedUntil > now()) throw RoadCooldown()
+      // Check again after waiting. A lost network must not spend a provider request slot.
+      beforeStart()
       val remaining = nextStart - now()
       if (remaining <= 0) break
       wait(remaining)

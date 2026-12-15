@@ -1,13 +1,15 @@
 import { requireOptionalNativeModule } from 'expo';
 import { PermissionsAndroid, Platform } from 'react-native';
-import type { NavigationPlatform, NavigationSnapshot, NavigationStart, TransitConfirmation, TransitNavigationStart } from '../domain/navigation';
+import type { NavigationPlatform, NavigationSnapshot, NavigationStart, TransitAction, TransitNavigationStart } from '../domain/navigation';
 import { idleNavigation } from '../domain/navigation';
+import { prepareNavigation } from '../domain/navigation-permissions';
 import { nativeRoadStart, nativeTransitStart } from '../domain/navigation-payload';
 
 interface NativeNavigation {
+  getLocationProviderStatus?(): Promise<{ guidanceEnabled: boolean }>;
   startNavigation(options: ReturnType<typeof nativeRoadStart>): Promise<NavigationSnapshot>;
   startTransitNavigation(options: ReturnType<typeof nativeTransitStart>): Promise<NavigationSnapshot>;
-  confirmTransitStep(sessionId: string, action: TransitConfirmation): Promise<NavigationSnapshot>;
+  confirmTransitStep(sessionId: string, action: TransitAction): Promise<NavigationSnapshot>;
   stopNavigation(sessionId: string | null): Promise<NavigationSnapshot>;
   retryNavigation(sessionId: string): Promise<NavigationSnapshot>;
   setMuted(sessionId: string, muted: boolean): Promise<NavigationSnapshot>;
@@ -18,14 +20,19 @@ const native = Platform.OS === 'android' ? requireOptionalNativeModule<NativeNav
 const unavailable = () => Promise.reject(new Error('navigation-unavailable'));
 export const navigationPlatform: NavigationPlatform = {
   supported: native !== null,
-  async prepareStart() {
+  async prepareStart(options, current) {
     if (!native) throw new Error('navigation-unavailable');
-    const result = await PermissionsAndroid.requestMultiple([
-      PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
-      PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-    ]);
-    if (result[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('location-permission');
-    if (Number(Platform.Version) >= 33) await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+    const fine = PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION;
+    await prepareNavigation(options, current, {
+      precise: () => PermissionsAndroid.check(fine),
+      requestPrecise: async () => {
+        const result = await PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION, fine]);
+        return result[fine] === PermissionsAndroid.RESULTS.GRANTED;
+      },
+      positioningAvailable: async () => (await native.getLocationProviderStatus?.().catch(() => null))?.guidanceEnabled === true,
+      requestNotifications: Number(Platform.Version) >= 33
+        ? () => PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS) : undefined,
+    });
   },
   // Explicit, bridge-safe payloads: the native bridge rejects nested undefined/null before Kotlin runs.
   startNavigation: async (options: NavigationStart) => native ? native.startNavigation(nativeRoadStart(options)) : unavailable(),

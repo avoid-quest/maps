@@ -33,9 +33,10 @@ export interface CameraProfile {
   /** Aim at Ferrostar's snapped position while alignment is credible. */
   snapToRoute: boolean;
   routeLookAhead: number;
-  /** Bearing smoothing per fix (0..1) and dead band (degrees). */
+  /** Bearing smoothing per fix (0..1), dead band and largest rotation per fix (degrees). */
   bearingGain: number;
   bearingDeadBand: number;
+  maxRotation: number;
 }
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * Math.min(1, Math.max(0, t));
@@ -43,17 +44,17 @@ export const CAMERA_PROFILES: Record<CameraMode, CameraProfile> = {
   walk: {
     pitch: 34, cruiseZoom: () => 18.3, minZoom: 16.9, anchor: 0.67, anticipationSeconds: 8, outgoingMeters: 30,
     courseSpeed: 0.8, holdSpeed: 0.35, typicalSpeed: 1.3, extrapolate: false, snapToRoute: false, routeLookAhead: 20,
-    bearingGain: 0.5, bearingDeadBand: 4,
+    bearingGain: 0.5, bearingDeadBand: 4, maxRotation: 45,
   },
   bicycle: {
     pitch: 42, cruiseZoom: speed => lerp(18, 17.1, (speed - 3) / 5), minZoom: 16.6, anchor: 0.715, anticipationSeconds: 10,
     outgoingMeters: 45, courseSpeed: 1.6, holdSpeed: 0.8, typicalSpeed: 4.5, extrapolate: true, snapToRoute: true,
-    routeLookAhead: 25, bearingGain: 0.62, bearingDeadBand: 3,
+    routeLookAhead: 25, bearingGain: 0.62, bearingDeadBand: 3, maxRotation: 40,
   },
   car: {
     pitch: 48, cruiseZoom: speed => lerp(17.7, 15.7, (speed - 6) / 19), minZoom: 15.4, anchor: 0.735, anticipationSeconds: 12,
     outgoingMeters: 70, courseSpeed: 2.5, holdSpeed: 1.2, typicalSpeed: 9, extrapolate: true, snapToRoute: true,
-    routeLookAhead: 35, bearingGain: 0.7, bearingDeadBand: 2.5,
+    routeLookAhead: 35, bearingGain: 0.7, bearingDeadBand: 2.5, maxRotation: 30,
   },
 };
 
@@ -70,6 +71,8 @@ export interface CameraInput {
   usable: boolean;
   route: RouteMeasure | null;
   routeRevision?: number;
+  /** The selected point can be offset from the end of the road. */
+  destination?: Coordinate;
   progress?: RouteProgress;
   alignment?: 'aligned' | 'deviating' | 'unknown';
   snapped?: Coordinate;
@@ -79,6 +82,10 @@ export interface CameraInput {
   viewport: GuidanceViewport;
   /** Transit walks: walking camera on the supplied trace, never turn framing. */
   traceOnly?: boolean;
+  /** Keep the start of a walking route visible while the user moves away from it. */
+  walkingAway?: boolean;
+  /** North-up: the map keeps north at the top, flat, with the puck nearer the centre; the puck shows the course. */
+  northUp?: boolean;
 }
 
 export type PuckKind = 'wedge' | 'dot' | 'retained';
@@ -99,9 +106,17 @@ export interface CameraFrame {
   framing: { maneuverId: string; points: Coordinate[] } | null;
   /** Lead added ahead of the accepted fix (presentation only, metres). */
   leadMeters: number;
+  /** A retained position can move the camera only on an explicit recenter request. */
+  recenterRetained?: boolean;
 }
 
+/** Fixes in a row whose course contradicts the route before the camera follows the course instead. */
+const CONTRADICTIONS_BEFORE_COURSE = 3;
+/** Native judges the corridor; this only guards against a snap from an unrelated stretch. */
+const SNAP_SANITY_METERS = 60;
+const NORTH_UP = { pitch: 0, anchor: 0.58 } as const;
 const median = (values: number[]) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.floor(sorted.length / 2)] ?? 1000; };
+const DEPARTURE_VIEW_METERS = 90;
 const TURN_FREE_TYPES = new Set(['arrive', 'depart']);
 const STRAIGHT_TYPES = new Set(['continue', 'new name', 'notification', 'use lane']);
 /** Whether a maneuver changes direction enough to deserve framing. */
@@ -129,6 +144,7 @@ export class GuidanceCamera {
   private intervals: number[] = [];
   private bearing: number | null = null;
   private bearingTrusted = false;
+  private stationaryRevision: number | null = null;
   /** Converging after leaving the dead band; stops once within half a degree (no residual tilt). */
   private rotating = false;
   private zoom: number | null = null;
@@ -137,8 +153,13 @@ export class GuidanceCamera {
   private latchedManeuver: string | null = null;
   private mode: CameraMode | null = null;
   private viewportKey = '';
+  private routeKey = '';
   private recenters = 0;
   private motion = new MotionEstimator();
+  /** Consecutive fixes whose course contradicts the route; one noisy course must not turn the map. */
+  private contradictions = 0;
+  /** Lead of the last frame (metres), so it grows back gradually. */
+  private lead = 0;
 
   get current() { return this.frame; }
   get expectedIntervalMs() { return this.intervals.length ? Math.min(2000, Math.max(600, median(this.intervals))) : 1000; }
@@ -147,7 +168,8 @@ export class GuidanceCamera {
   recenter(): CameraFrame | null {
     if (!this.frame) return null;
     this.recenters += 1;
-    this.frame = { ...this.frame, key: `${this.frame.key}#r${this.recenters}`, durationMs: 500, easing: 'ease' };
+    this.frame = { ...this.frame, key: `${this.frame.key}#r${this.recenters}`, durationMs: 500, easing: 'ease',
+      ...(this.frame.puck.kind === 'retained' ? { center: this.frame.puck.coordinate, leadMeters: 0, recenterRetained: true } : {}) };
     return this.frame;
   }
 
@@ -168,24 +190,33 @@ export class GuidanceCamera {
   update(input: CameraInput): CameraFrame | null {
     const profile = CAMERA_PROFILES[input.mode];
     if (!input.fix) return this.frame;
-    const fix = this.withKinematics(input.fix);
+    const fix = input.usable ? this.withKinematics(input.fix) : input.fix;
     const fixMs = fix.elapsedMs ?? fix.timestamp;
     const { viewport } = input;
-    const viewportKey = `${viewport.width}x${viewport.height}:${viewport.top}:${viewport.bottom}:${viewport.left}:${viewport.right}`;
+    // The orientation is part of the layout: switching it eases to the new pose instead of gliding.
+    const viewportKey = `${viewport.width}x${viewport.height}:${viewport.top}:${viewport.bottom}:${viewport.left}:${viewport.right}:${input.northUp ? 'n' : 'c'}`;
     const modeChanged = this.mode !== input.mode;
     const layoutChanged = viewportKey !== this.viewportKey;
-    // Duplicate or re-delivered samples (GPS + fused, a re-published snapshot) never move the camera.
-    if (this.frame && fixMs === this.lastFixMs && !modeChanged && !layoutChanged) {
-      const wasUsable = this.frame.puck.kind !== 'retained';
-      if (wasUsable === input.usable) return this.frame;
-      // Usability changed without a new fix: the camera holds still (no lead is taken back); only
-      // the puck changes, drawn at the last accepted position.
-      const coordinate = { latitude: fix.latitude, longitude: fix.longitude };
-      this.frame = { ...this.frame, puck: { ...this.frame.puck, coordinate, kind: !input.usable ? 'retained' : this.bearingTrusted ? 'wedge' : 'dot' } };
-      return this.frame;
+    // A reroute can install (or withdraw) a maneuver without a new position.
+    const walkingAway = input.walkingAway && input.mode === 'walk' && input.usable;
+    const routeKey = `${input.routeRevision ?? 0}:${input.route ? 1 : 0}:${input.upcoming?.id ?? ''}:${input.alignment ?? ''}:${walkingAway ? 1 : 0}`;
+    const routeChanged = this.routeKey !== routeKey;
+    if (this.frame && !modeChanged && !layoutChanged) {
+      // A suspended session can still receive accepted positions for an explicit Retry.
+      // Keep that point inspectable, without issuing a new camera move or repeating a lead.
+      if (!input.usable) {
+        const coordinate = { latitude: fix.latitude, longitude: fix.longitude };
+        const last = this.frame.puck;
+        if (last.kind !== 'retained' || last.coordinate.latitude !== coordinate.latitude || last.coordinate.longitude !== coordinate.longitude) {
+          this.frame = { ...this.frame, framing: null, recenterRetained: false, puck: { coordinate, heading: null, kind: 'retained' } };
+        }
+        return this.frame;
+      }
+      if (fixMs === this.lastFixMs && !routeChanged && this.frame.puck.kind !== 'retained') return this.frame;
     }
     if (modeChanged) { this.mode = input.mode; this.cruise = null; this.zoom = null; }
     this.viewportKey = viewportKey;
+    if (routeChanged) { this.routeKey = routeKey; this.latchedManeuver = null; }
 
     let gapMs = 0;
     if (this.lastFixMs !== null && fixMs > this.lastFixMs) {
@@ -196,61 +227,84 @@ export class GuidanceCamera {
     this.lastFixMs = fixMs;
     const interval = this.expectedIntervalMs;
     // A first fix, a fix after a long gap or a layout change eases instead of gliding.
-    const recovering = this.frame === null || gapMs > 2.5 * interval || layoutChanged || modeChanged;
+    const recovering = this.frame === null || this.frame.puck.kind === 'retained' || gapMs > 2.5 * interval || layoutChanged || modeChanged || (routeChanged && !fresh);
 
     if (fresh && fix.speedMps !== undefined) this.speed = this.speed * 0.6 + fix.speedMps * 0.4;
     const speed = fix.speedMps ?? this.speed;
     const route = input.route;
     const traveled = input.progress?.traveledMeters;
-    const aligned = input.alignment === 'aligned' && route !== null && traveled !== undefined;
+    const aligned = !walkingAway && input.alignment === 'aligned' && route !== null && traveled !== undefined;
     const maneuverOffset = route && input.upcoming ? offsetOfIndex(route, input.upcoming.geometryIndex) : undefined;
 
-    // Position: route-snapped only for cycling/driving while alignment is credible.
-    const useSnapped = profile.snapToRoute && aligned && input.snapped !== undefined
-      && distanceMeters(input.snapped, fix) <= Math.max(15, fix.accuracyMeters);
-    const base: Coordinate = useSnapped ? input.snapped! : { latitude: fix.latitude, longitude: fix.longitude };
-
     // Course-up bearing, circularly filtered; held when slow or untrustworthy.
-    const moving = fix.speedMps === undefined ? true : fix.speedMps >= profile.holdSpeed;
+    const moving = speed >= (this.bearingTrusted ? profile.holdSpeed : profile.courseSpeed);
     if (!moving) this.rotating = false;
     const courseOk = fix.course !== undefined && (fix.speedMps ?? 0) >= profile.courseSpeed
       && (fix.courseAccuracyDegrees === undefined || fix.courseAccuracyDegrees <= 35);
-    let target: number | null = null;
-    if (input.usable && moving) {
-      const routeBearing = aligned && !input.traceOnly
-        ? routeBearingAt(route!, traveled!, profile.routeLookAhead, maneuverOffset ?? Infinity) : null;
-      if (routeBearing !== null && courseOk && Math.abs(angleDelta(routeBearing, fix.course!)) > 45) target = fix.course!;
-      else target = routeBearing ?? (courseOk ? fix.course! : null);
-    }
-    if (target !== null) {
-      if (this.bearing === null) this.bearing = target;
+    const routeBearing = aligned && !input.traceOnly
+      ? routeBearingAt(route!, traveled!, profile.routeLookAhead, maneuverOffset ?? Infinity) : null;
+    // A course across the route needs a few fixes before it turns the map; travelling against the
+    // route, or the first course after a stationary start, is never a noise artefact and wins at once.
+    // Without a credible route bearing the held map bearing is the reference, with the same patience.
+    const reference = routeBearing ?? (this.bearingTrusted && this.bearing !== null ? normalizeBearing(this.bearing) : null);
+    const contradiction = reference !== null && courseOk ? Math.abs(angleDelta(reference, fix.course!)) : 0;
+    if (fresh) this.contradictions = contradiction > 45 ? this.contradictions + 1 : 0;
+    const persistent = !this.bearingTrusted || this.contradictions >= CONTRADICTIONS_BEFORE_COURSE;
+    const diverging = routeBearing !== null && contradiction > 45 && (contradiction >= 120 || persistent);
+    const courseTarget = courseOk && (contradiction <= 45 || persistent) ? fix.course! : null;
+    const target = !input.usable || !moving ? null : diverging ? fix.course! : routeBearing ?? courseTarget;
+    // At rest a low, north-up puck hides most southbound departures behind the strip.
+    // Orient once per aligned route. This describes the line, so the puck stays a dot
+    // and the first observed course is free to contradict it.
+    const revision = input.routeRevision ?? 0;
+    const firstAlignment = input.usable && !moving && !this.bearingTrusted && routeBearing !== null && this.stationaryRevision !== revision;
+    if (firstAlignment) {
+      this.stationaryRevision = revision;
+      this.bearing = routeBearing;
+    } else if (target !== null) {
+      if (!this.bearingTrusted || this.bearing === null) this.bearing = target;
       else {
         const delta = angleDelta(normalizeBearing(this.bearing), target);
         if (Math.abs(delta) > profile.bearingDeadBand) this.rotating = true;
         else if (Math.abs(delta) < 0.5) this.rotating = false;
-        if (this.rotating) this.bearing += delta * (recovering ? 1 : profile.bearingGain);
+        // A rate limit turns a bend or a junction into a steady rotation instead of a swing.
+        const step = recovering ? delta : Math.max(-profile.maxRotation, Math.min(profile.maxRotation, delta * profile.bearingGain));
+        if (this.rotating) this.bearing += step;
       }
       this.bearingTrusted = true;
     }
     const bearing = this.bearing ?? 0;
 
+    // Position: route-snapped for cycling/driving while native reports the filtered estimate inside the
+    // corridor. A coarse fix keeps the puck on the road instead of alternating between road and fix.
+    const useSnapped = input.usable && profile.snapToRoute && aligned && !diverging && input.snapped !== undefined
+      && distanceMeters(input.snapped, fix) <= SNAP_SANITY_METERS;
+    const base: Coordinate = useSnapped ? input.snapped! : { latitude: fix.latitude, longitude: fix.longitude };
+
     // Presentation-only lead: bounded to one interval, never through the upcoming maneuver,
     // never on a degraded, recovering or late fix. It never feeds navigation state.
     let center = base;
     let lead = 0;
-    if (profile.extrapolate && input.usable && !recovering && !input.traceOnly && speed >= profile.courseSpeed) {
-      lead = Math.min(30, speed * interval / 1000);
+    if (profile.extrapolate && input.usable && aligned && !diverging && !recovering && !input.traceOnly && speed >= profile.courseSpeed) {
+      // The smoothed speed, and at most a third of a full lead more per fix: after a stop or a turn
+      // (where the lead shrank to the junction) the lead returns gradually instead of as a leap.
+      const full = Math.min(30, this.speed * interval / 1000);
+      lead = Math.min(full, this.lead + Math.max(2, full / 3));
       if (useSnapped && route && traveled !== undefined) {
         if (maneuverOffset !== undefined) lead = Math.max(0, Math.min(lead, maneuverOffset - traveled - 3));
         center = pointAt(route, traveled + lead);
       } else if (courseOk) center = offsetCoordinate(base, fix.course!, lead);
       else lead = 0;
     }
+    if (fresh || recovering) this.lead = lead;
 
     // Zoom: speed-aware cruise with hysteresis; turn framing pulls it out, release eases it back.
     const cruiseNow = profile.cruiseZoom(this.speed);
     if (this.cruise === null || Math.abs(cruiseNow - this.cruise) >= 0.3) this.cruise = cruiseNow;
-    const anchorY = viewport.top + profile.anchor * Math.max(0, viewport.bottom - viewport.top);
+    const northUp = input.northUp === true;
+    const pitch = northUp ? NORTH_UP.pitch : profile.pitch;
+    const cameraBearing = northUp ? 0 : normalizeBearing(bearing);
+    const anchorY = viewport.top + (northUp ? NORTH_UP.anchor : profile.anchor) * Math.max(0, viewport.bottom - viewport.top);
     const anchorX = (viewport.left + viewport.right) / 2;
     const padding = paddingForAnchor(viewport, anchorY, anchorX);
     const size = { width: viewport.width, height: viewport.height };
@@ -259,7 +313,12 @@ export class GuidanceCamera {
     let framing: CameraFrame['framing'] = null;
     let targetZoom = this.cruise;
     const upcoming = input.upcoming;
-    if (upcoming && input.usable && !input.traceOnly && route && maneuverOffset !== undefined && traveled !== undefined && framesManeuver(upcoming)) {
+    if (walkingAway && route) {
+      // Include a little of the line beyond the pin. This is a framing hint
+      // in follow mode only, never a line through an unverified shortcut.
+      targetZoom = solveZoom({ center, bearing: cameraBearing, pitch, padding, zoom: this.cruise }, size, rect,
+        [pointAt(route, 0), pointAt(route, 15)], 15);
+    } else if (upcoming && input.usable && input.alignment !== 'deviating' && !input.traceOnly && route && maneuverOffset !== undefined && traveled !== undefined && framesManeuver(upcoming)) {
       const toManeuver = input.distanceToManeuverMeters ?? Math.max(0, maneuverOffset - traveled);
       const seconds = toManeuver / Math.max(speed, profile.courseSpeed);
       if (this.latchedManeuver !== upcoming.id && seconds <= profile.anticipationSeconds) this.latchedManeuver = upcoming.id;
@@ -271,10 +330,23 @@ export class GuidanceCamera {
           points.push(...sample(sliceRoute(route, followingOffset, followingOffset + profile.outgoingMeters * 0.6), 6));
         }
         framing = { maneuverId: upcoming.id, points };
-        targetZoom = solveZoom({ center, bearing: normalizeBearing(bearing), pitch: profile.pitch, padding, zoom: this.cruise }, size, rect, points, profile.minZoom);
+        targetZoom = solveZoom({ center, bearing: cameraBearing, pitch, padding, zoom: this.cruise }, size, rect, points, profile.minZoom);
       }
     }
-    if (this.zoom === null || recovering) this.zoom = targetZoom;
+    // On a short screen even a straight start can disappear under the banner. Fit
+    // the first stretch and keep a nearby arrival visible as the person sets off.
+    // An actual turn always takes priority. Never draw a turn arrow for this fit.
+    if (!framing && input.usable && !diverging && routeBearing !== null && route && traveled !== undefined &&
+      (!this.bearingTrusted || (upcoming?.type === 'arrive' && route.length - traveled <= DEPARTURE_VIEW_METERS))) {
+      const points = sample(sliceRoute(route, traveled, traveled + DEPARTURE_VIEW_METERS), 8);
+      if (input.destination && route.length - traveled <= DEPARTURE_VIEW_METERS
+        && distanceMeters(input.destination, route.points.at(-1)!) <= 30) points.push(input.destination);
+      const departureRect = { ...rect, top: viewport.top + 20, bottom: viewport.bottom - 20 };
+      targetZoom = solveZoom({ center, bearing: cameraBearing, pitch, padding, zoom: this.cruise }, size, departureRect, points, 15);
+      // Stationary position noise should not alternate between adjacent zoom levels.
+      if (!this.bearingTrusted && !firstAlignment && !layoutChanged && this.zoom !== null) targetZoom = Math.min(this.zoom, targetZoom);
+    }
+    if (this.zoom === null || recovering || firstAlignment) this.zoom = targetZoom;
     else {
       const seconds = Math.max(0.5, Math.min(2, interval / 1000));
       const delta = targetZoom - this.zoom;
@@ -283,13 +355,13 @@ export class GuidanceCamera {
       if (Math.abs(delta) >= 0.05) this.zoom += Math.max(-limit, Math.min(limit, delta));
     }
 
-    const kind: PuckKind = !input.usable ? 'retained' : this.bearingTrusted ? 'wedge' : 'dot';
+    const kind: PuckKind = !input.usable ? 'retained' : this.bearingTrusted && (!walkingAway || courseOk) ? 'wedge' : 'dot';
     this.frame = {
-      key: `${fixMs}:${input.routeRevision ?? 0}:${input.mode}:${viewportKey}:${input.usable ? 1 : 0}`,
-      center, bearing: normalizeBearing(bearing), pitch: profile.pitch, zoom: round(this.zoom, 3), padding,
+      key: `${fixMs}:${routeKey}:${input.mode}:${viewportKey}:${input.usable ? 1 : 0}`,
+      center, bearing: cameraBearing, pitch, zoom: round(this.zoom, 3), padding,
       durationMs: recovering ? 500 : interval, easing: recovering ? 'ease' : 'linear',
       anchor: { x: anchorX, y: anchorY },
-      puck: { coordinate: base, heading: this.bearingTrusted ? normalizeBearing(bearing) : null, kind },
+      puck: { coordinate: base, heading: kind === 'wedge' ? normalizeBearing(bearing) : null, kind },
       framing, leadMeters: round(lead, 1),
     };
     return this.frame;
@@ -313,9 +385,10 @@ export function solveZoom(pose: CameraPose, size: { width: number; height: numbe
 }
 
 /** Overview: the remaining route, north-up and flat, framed once. */
-export function overviewBounds(route: RouteMeasure, traveled: number, position?: Coordinate): [number, number, number, number] | null {
+export function overviewBounds(route: RouteMeasure, traveled: number, position?: Coordinate, destination?: Coordinate): [number, number, number, number] | null {
   const points = sliceRoute(route, traveled, route.length);
   if (position) points.push(position);
+  if (destination) points.push(destination);
   if (points.length === 0) return null;
   let [west, south, east, north] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const point of points) {

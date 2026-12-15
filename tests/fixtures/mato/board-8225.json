@@ -1,0 +1,158 @@
+{
+ "data": {
+  "stop": {
+   "gtfsId": "gtt:8225",
+   "code": null,
+   "name": "METRO MARCONI",
+   "lat": 45.05713,
+   "lon": 7.67693,
+   "routes": [
+    {
+     "shortName": "M1",
+     "mode": "SUBWAY",
+     "color": "FF0000",
+     "textColor": "FFFFFF",
+     "agency": {
+      "name": "GTT Servizio Urbano"
+     },
+     "alerts": []
+    }
+   ],
+   "alerts": [],
+   "stoptimesForPatterns": [
+    {
+     "pattern": {
+      "code": "gtt:METROU:1:01",
+      "route": {
+       "shortName": "M1",
+       "mode": "SUBWAY"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 20700,
+       "realtimeDeparture": 20700,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO BENGASI",
+       "trip": {
+        "gtfsId": "gtt:28516273U"
+       }
+      },
+      {
+       "scheduledDeparture": 20940,
+       "realtimeDeparture": 20940,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO BENGASI",
+       "trip": {
+        "gtfsId": "gtt:28516274U"
+       }
+      },
+      {
+       "scheduledDeparture": 21180,
+       "realtimeDeparture": 21180,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO BENGASI",
+       "trip": {
+        "gtfsId": "gtt:28516275U"
+       }
+      },
+      {
+       "scheduledDeparture": 21420,
+       "realtimeDeparture": 21420,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO BENGASI",
+       "trip": {
+        "gtfsId": "gtt:28516276U"
+       }
+      },
+      {
+       "scheduledDeparture": 21660,
+       "realtimeDeparture": 21660,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO BENGASI",
+       "trip": {
+        "gtfsId": "gtt:28516277U"
+       }
+      }
+     ]
+    },
+    {
+     "pattern": {
+      "code": "gtt:METROU:0:01",
+      "route": {
+       "shortName": "M1",
+       "mode": "SUBWAY"
+      }
+     },
+     "stoptimes": [
+      {
+       "scheduledDeparture": 19980,
+       "realtimeDeparture": 19980,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO FERMI",
+       "trip": {
+        "gtfsId": "gtt:28516567U"
+       }
+      },
+      {
+       "scheduledDeparture": 20220,
+       "realtimeDeparture": 20220,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO FERMI",
+       "trip": {
+        "gtfsId": "gtt:28516568U"
+       }
+      },
+      {
+       "scheduledDeparture": 20460,
+       "realtimeDeparture": 20460,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO FERMI",
+       "trip": {
+        "gtfsId": "gtt:28516569U"
+       }
+      },
+      {
+       "scheduledDeparture": 20700,
+       "realtimeDeparture": 20700,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO FERMI",
+       "trip": {
+        "gtfsId": "gtt:28516570U"
+       }
+      },
+      {
+       "scheduledDeparture": 20940,
+       "realtimeDeparture": 20940,
+       "realtime": false,
+       "realtimeState": "SCHEDULED",
+       "serviceDay": 1797289200,
+       "headsign": "METRO FERMI",
+       "trip": {
+        "gtfsId": "gtt:28516571U"
+       }
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 import { AA_NON_TEXT, AA_TEXT, contrastRatio } from '../theme/contrast';
 import { palettes } from '../theme/palette';
 import { buttonColors, chipColors, floatingControlColors, rowDividerColors, segmentColors, switchColors } from './control-styles';

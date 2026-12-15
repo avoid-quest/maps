@@ -8,9 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 
-from test_gtt_package import synthetic_zip
 from place_package import (
     COLUMNS, INPUT_SCHEMA, LICENSES, MAIN_CATEGORIES, ValidationError, compact_places,
     apply_exclusions, apply_phone_overrides, decode_package, encoded, extraction_sql, merge_places, normalize_raw, prepare_places,
@@ -338,27 +336,19 @@ class PlacePackageTests(unittest.TestCase):
                                "--places-metadata", str(folder / "source.json"), *extra],
                               text=True, capture_output=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
 
-    def test_cli_place_only_is_deterministic_and_does_not_touch_gtt(self):
+    def test_cli_place_only_is_deterministic_and_keeps_other_manifest_sections(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = pathlib.Path(directory); fixture(folder)
             output = folder / "output"; output.mkdir()
-            gtt = {"version": "fixture", "sha256": "unchanged"}
-            (output / "manifest.json").write_bytes(encoded({"gtt": gtt, "preparedAt": "old transit preparation"}))
-            (output / "gtt-stops.json").write_bytes(b"stops must remain byte-identical\n")
-            (output / "gtt-trips.json").write_bytes(b"trips must remain byte-identical\n")
-            snapshots = {file.name: (file.read_bytes(), file.stat().st_mtime_ns)
-                         for file in output.glob("gtt-*.json")}
+            other = {"version": "fixture", "sha256": "unchanged"}
+            (output / "manifest.json").write_bytes(encoded({"other": other}))
             args = ("--places", str(folder / "raw.json"), "--output", str(output))
             result = self.cli(folder, *args)
             self.assertEqual(result.returncode, 0, result.stderr)
             first = {file.name: file.read_bytes() for file in output.iterdir()}
             self.assertEqual(self.cli(folder, *args).returncode, 0)
             self.assertEqual(first, {file.name: file.read_bytes() for file in output.iterdir()})
-            self.assertEqual(read_json(output / "manifest.json")["gtt"], gtt)
-            self.assertEqual(read_json(output / "manifest.json")["preparedAt"], "old transit preparation")
-            for name, (payload, modified) in snapshots.items():
-                self.assertEqual((output / name).read_bytes(), payload)
-                self.assertEqual((output / name).stat().st_mtime_ns, modified)
+            self.assertEqual(read_json(output / "manifest.json")["other"], other)
 
     def test_cli_validate_only_does_not_create_output(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -380,29 +370,6 @@ class PlacePackageTests(unittest.TestCase):
             self.assertIn("outside declared bounds", result.stderr)
             self.assertEqual(sentinel.read_bytes(), b"keep this package\n")
             self.assertEqual(list(output.iterdir()), [sentinel])
-
-    def test_gtfs_only_preserves_place_package_and_builds_timetable_package(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = pathlib.Path(directory); output = folder / "output"; output.mkdir()
-            place_meta = {"release": "fixture", "count": 2}
-            (output / "manifest.json").write_bytes(encoded({"places": place_meta}))
-            (output / "places.compact.json").write_bytes(b"do not regenerate places")
-            (output / "gtt-trips.json").write_bytes(b"obsolete lookup")
-            archive = synthetic_zip(folder / "gtfs.zip")
-            result = self.cli(folder, "--gtfs", str(archive), "--output", str(output))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((output / "places.compact.json").read_bytes(), b"do not regenerate places")
-            manifest = read_json(output / "manifest.json")
-            self.assertEqual(manifest["places"], place_meta)
-            payload = (output / "gtt-timetable.gttpkg").read_bytes()
-            self.assertEqual(manifest["gtt"]["packageSha256"], sha256(payload))
-            self.assertEqual(read_json(output / "gtt-stops.json")["package_hash"], sha256(payload))
-            self.assertFalse((output / "gtt-trips.json").exists())
-            timetable_manifest = read_json(output / "gtt-timetable.manifest.json")
-            self.assertIsNone(timetable_manifest["upstream_checked_at"], "a local ZIP is not an upstream check")
-            result = self.cli(folder, "--gtfs", str(archive), "--gtfs-checked-at", "2026-10-21T03:15:00Z", "--output", str(output))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(read_json(output / "gtt-timetable.manifest.json")["upstream_checked_at"], "2026-10-21T03:15:00Z")
 
     def test_shipped_package_hash_sources_licenses_and_baseline(self):
         data = ROOT / "src/data"

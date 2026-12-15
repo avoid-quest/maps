@@ -94,6 +94,12 @@ export function sliceRoute(route: RouteMeasure, from: number, to: number): Coord
  */
 export function routeBearingAt(route: RouteMeasure, offset: number, lookAhead: number, limit = Infinity): number | null {
   if (route.points.length < 2) return null;
+  // At the end of the current step (where the snap rests until the step advances) the line ahead is
+  // the next street, not yet taken: keep the incoming direction.
+  if (Number.isFinite(limit) && limit > 0 && offset > limit - 3) {
+    const a = pointAt(route, Math.max(0, limit - 10)); const b = pointAt(route, limit);
+    return distanceMeters(a, b) < 0.5 ? null : bearingDegrees(a, b);
+  }
   const end = Math.min(route.length, offset + lookAhead, Math.max(offset + 2, limit));
   const start = Math.max(0, Math.min(offset, end - 2));
   const a = pointAt(route, start); const b = pointAt(route, end);

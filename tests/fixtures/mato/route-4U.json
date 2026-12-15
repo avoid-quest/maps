@@ -1,0 +1,651 @@
+{
+ "data": {
+  "route": {
+   "gtfsId": "gtt:4U",
+   "shortName": "4",
+   "mode": "TRAM",
+   "patterns": [
+    {
+     "directionId": 1,
+     "headsign": "LEPANTO",
+     "stops": [
+      {
+       "gtfsId": "gtt:200",
+       "code": "200",
+       "name": "PORTA PALAZZO SUD",
+       "lat": 45.07609,
+       "lon": 7.68313
+      },
+      {
+       "gtfsId": "gtt:242",
+       "code": "242",
+       "name": "CORTE D'APPELLO",
+       "lat": 45.07372,
+       "lon": 7.6816
+      },
+      {
+       "gtfsId": "gtt:244",
+       "code": "244",
+       "name": "MONTE DI PIETÀ",
+       "lat": 45.07144,
+       "lon": 7.67996
+      },
+      {
+       "gtfsId": "gtt:246",
+       "code": "246",
+       "name": "BERTOLA",
+       "lat": 45.06957,
+       "lon": 7.68076
+      },
+      {
+       "gtfsId": "gtt:248",
+       "code": "248",
+       "name": "ARCIVESCOVADO",
+       "lat": 45.06749,
+       "lon": 7.67922
+      },
+      {
+       "gtfsId": "gtt:250",
+       "code": "250",
+       "name": "SAN QUINTINO",
+       "lat": 45.06476,
+       "lon": 7.67725
+      },
+      {
+       "gtfsId": "gtt:3492",
+       "code": "3492",
+       "name": "PORTA NUOVA",
+       "lat": 45.06237,
+       "lon": 7.67718
+      },
+      {
+       "gtfsId": "gtt:1915",
+       "code": "1915",
+       "name": "STATI UNITI",
+       "lat": 45.06026,
+       "lon": 7.6756
+      },
+      {
+       "gtfsId": "gtt:1220",
+       "code": "1220",
+       "name": "PASTRENGO",
+       "lat": 45.05808,
+       "lon": 7.67406
+      },
+      {
+       "gtfsId": "gtt:1914",
+       "code": "1914",
+       "name": "SOMMEILLER",
+       "lat": 45.05538,
+       "lon": 7.67178
+      },
+      {
+       "gtfsId": "gtt:1913",
+       "code": "1913",
+       "name": "VESPUCCI",
+       "lat": 45.05322,
+       "lon": 7.66924
+      },
+      {
+       "gtfsId": "gtt:2523",
+       "code": "2523",
+       "name": "OSPEDALE MAURIZIANO",
+       "lat": 45.05012,
+       "lon": 7.66578
+      },
+      {
+       "gtfsId": "gtt:1105",
+       "code": "1105",
+       "name": "LEPANTO",
+       "lat": 45.04706,
+       "lon": 7.66236
+      }
+     ]
+    },
+    {
+     "directionId": 1,
+     "headsign": "PORTA NUOVA",
+     "stops": [
+      {
+       "gtfsId": "gtt:3219",
+       "code": "3219",
+       "name": "FALCHERA CAP",
+       "lat": 45.12898,
+       "lon": 7.70815
+      },
+      {
+       "gtfsId": "gtt:3240",
+       "code": "3240",
+       "name": "ABETI",
+       "lat": 45.12859,
+       "lon": 7.71054
+      },
+      {
+       "gtfsId": "gtt:3238",
+       "code": "3238",
+       "name": "ULIVI",
+       "lat": 45.12705,
+       "lon": 7.71453
+      },
+      {
+       "gtfsId": "gtt:3234",
+       "code": "3234",
+       "name": "STAZIONE STURA",
+       "lat": 45.121,
+       "lon": 7.71197
+      },
+      {
+       "gtfsId": "gtt:3229",
+       "code": "3229",
+       "name": "CASCINETTE",
+       "lat": 45.11572,
+       "lon": 7.70904
+      },
+      {
+       "gtfsId": "gtt:3227",
+       "code": "3227",
+       "name": "IVREA",
+       "lat": 45.1128,
+       "lon": 7.70712
+      },
+      {
+       "gtfsId": "gtt:3225",
+       "code": "3225",
+       "name": "SCOTELLARO",
+       "lat": 45.10847,
+       "lon": 7.70427
+      },
+      {
+       "gtfsId": "gtt:3223",
+       "code": "3223",
+       "name": "OXILIA",
+       "lat": 45.10412,
+       "lon": 7.70145
+      },
+      {
+       "gtfsId": "gtt:3217",
+       "code": "3217",
+       "name": "DERNA",
+       "lat": 45.10064,
+       "lon": 7.69916
+      },
+      {
+       "gtfsId": "gtt:3218",
+       "code": "3218",
+       "name": "GOTTARDO",
+       "lat": 45.09784,
+       "lon": 7.69737
+      },
+      {
+       "gtfsId": "gtt:237",
+       "code": "237",
+       "name": "LAURO ROSSI",
+       "lat": 45.094,
+       "lon": 7.69483
+      },
+      {
+       "gtfsId": "gtt:232",
+       "code": "232",
+       "name": "PALERMO",
+       "lat": 45.09076,
+       "lon": 7.69271
+      },
+      {
+       "gtfsId": "gtt:234",
+       "code": "234",
+       "name": "NOVARA",
+       "lat": 45.0872,
+       "lon": 7.6904
+      },
+      {
+       "gtfsId": "gtt:239",
+       "code": "239",
+       "name": "CARMAGNOLA",
+       "lat": 45.08437,
+       "lon": 7.68854
+      },
+      {
+       "gtfsId": "gtt:1216",
+       "code": "1216",
+       "name": "EMILIA",
+       "lat": 45.08175,
+       "lon": 7.68682
+      },
+      {
+       "gtfsId": "gtt:240",
+       "code": "240",
+       "name": "BORGO DORA",
+       "lat": 45.07943,
+       "lon": 7.68527
+      },
+      {
+       "gtfsId": "gtt:200",
+       "code": "200",
+       "name": "PORTA PALAZZO SUD",
+       "lat": 45.07609,
+       "lon": 7.68313
+      },
+      {
+       "gtfsId": "gtt:242",
+       "code": "242",
+       "name": "CORTE D'APPELLO",
+       "lat": 45.07372,
+       "lon": 7.6816
+      },
+      {
+       "gtfsId": "gtt:244",
+       "code": "244",
+       "name": "MONTE DI PIETÀ",
+       "lat": 45.07144,
+       "lon": 7.67996
+      },
+      {
+       "gtfsId": "gtt:246",
+       "code": "246",
+       "name": "BERTOLA",
+       "lat": 45.06957,
+       "lon": 7.68076
+      },
+      {
+       "gtfsId": "gtt:248",
+       "code": "248",
+       "name": "ARCIVESCOVADO",
+       "lat": 45.06749,
+       "lon": 7.67922
+      },
+      {
+       "gtfsId": "gtt:250",
+       "code": "250",
+       "name": "SAN QUINTINO",
+       "lat": 45.06476,
+       "lon": 7.67725
+      },
+      {
+       "gtfsId": "gtt:3492",
+       "code": "3492",
+       "name": "PORTA NUOVA",
+       "lat": 45.06237,
+       "lon": 7.67718
+      }
+     ]
+    },
+    {
+     "directionId": 0,
+     "headsign": "FALCHERA",
+     "stops": [
+      {
+       "gtfsId": "gtt:1105",
+       "code": "1105",
+       "name": "LEPANTO",
+       "lat": 45.04706,
+       "lon": 7.66236
+      },
+      {
+       "gtfsId": "gtt:267",
+       "code": "267",
+       "name": "TIRRENO",
+       "lat": 45.04945,
+       "lon": 7.66112
+      },
+      {
+       "gtfsId": "gtt:265",
+       "code": "265",
+       "name": "OSPEDALE MAURIZIANO",
+       "lat": 45.0517,
+       "lon": 7.66366
+      },
+      {
+       "gtfsId": "gtt:263",
+       "code": "263",
+       "name": "VESPUCCI",
+       "lat": 45.05423,
+       "lon": 7.66648
+      },
+      {
+       "gtfsId": "gtt:261",
+       "code": "261",
+       "name": "SOMMEILLER",
+       "lat": 45.05676,
+       "lon": 7.6686
+      },
+      {
+       "gtfsId": "gtt:256",
+       "code": "256",
+       "name": "LEGNANO",
+       "lat": 45.06073,
+       "lon": 7.67144
+      },
+      {
+       "gtfsId": "gtt:253",
+       "code": "253",
+       "name": "PORTA NUOVA",
+       "lat": 45.06263,
+       "lon": 7.6775
+      },
+      {
+       "gtfsId": "gtt:249",
+       "code": "249",
+       "name": "ARCIVESCOVADO",
+       "lat": 45.0668,
+       "lon": 7.68037
+      },
+      {
+       "gtfsId": "gtt:247",
+       "code": "247",
+       "name": "BERTOLA",
+       "lat": 45.06945,
+       "lon": 7.68216
+      },
+      {
+       "gtfsId": "gtt:245",
+       "code": "245",
+       "name": "GARIBALDI",
+       "lat": 45.07188,
+       "lon": 7.68373
+      },
+      {
+       "gtfsId": "gtt:243",
+       "code": "243",
+       "name": "DUOMO - MUSEI REALI",
+       "lat": 45.07432,
+       "lon": 7.6853
+      },
+      {
+       "gtfsId": "gtt:84",
+       "code": "84",
+       "name": "PORTA PALAZZO NORD",
+       "lat": 45.07737,
+       "lon": 7.68407
+      },
+      {
+       "gtfsId": "gtt:241",
+       "code": "241",
+       "name": "BORGO DORA",
+       "lat": 45.08011,
+       "lon": 7.68594
+      },
+      {
+       "gtfsId": "gtt:236",
+       "code": "236",
+       "name": "EMILIA",
+       "lat": 45.08197,
+       "lon": 7.68709
+      },
+      {
+       "gtfsId": "gtt:238",
+       "code": "238",
+       "name": "CARMAGNOLA",
+       "lat": 45.08513,
+       "lon": 7.68914
+      },
+      {
+       "gtfsId": "gtt:235",
+       "code": "235",
+       "name": "NOVARA",
+       "lat": 45.0884,
+       "lon": 7.69128
+      },
+      {
+       "gtfsId": "gtt:233",
+       "code": "233",
+       "name": "PALERMO",
+       "lat": 45.09161,
+       "lon": 7.69338
+      },
+      {
+       "gtfsId": "gtt:231",
+       "code": "231",
+       "name": "LAURO ROSSI",
+       "lat": 45.0948,
+       "lon": 7.69546
+      },
+      {
+       "gtfsId": "gtt:1285",
+       "code": "1285",
+       "name": "GOTTARDO",
+       "lat": 45.09706,
+       "lon": 7.69694
+      },
+      {
+       "gtfsId": "gtt:3216",
+       "code": "3216",
+       "name": "DERNA",
+       "lat": 45.10085,
+       "lon": 7.69938
+      },
+      {
+       "gtfsId": "gtt:3222",
+       "code": "3222",
+       "name": "OXILIA",
+       "lat": 45.10436,
+       "lon": 7.70169
+      },
+      {
+       "gtfsId": "gtt:3224",
+       "code": "3224",
+       "name": "SCOTELLARO",
+       "lat": 45.10869,
+       "lon": 7.70455
+      },
+      {
+       "gtfsId": "gtt:3226",
+       "code": "3226",
+       "name": "STURA LAZIO",
+       "lat": 45.11305,
+       "lon": 7.70738
+      },
+      {
+       "gtfsId": "gtt:3228",
+       "code": "3228",
+       "name": "CASCINETTE",
+       "lat": 45.11597,
+       "lon": 7.70929
+      },
+      {
+       "gtfsId": "gtt:3233",
+       "code": "3233",
+       "name": "STAZIONE STURA",
+       "lat": 45.12128,
+       "lon": 7.71224
+      },
+      {
+       "gtfsId": "gtt:3237",
+       "code": "3237",
+       "name": "ULIVI",
+       "lat": 45.12714,
+       "lon": 7.71417
+      },
+      {
+       "gtfsId": "gtt:3239",
+       "code": "3239",
+       "name": "ABETI",
+       "lat": 45.12879,
+       "lon": 7.71028
+      },
+      {
+       "gtfsId": "gtt:3241",
+       "code": "3241",
+       "name": "TIGLI",
+       "lat": 45.129,
+       "lon": 7.70739
+      },
+      {
+       "gtfsId": "gtt:3219",
+       "code": "3219",
+       "name": "FALCHERA CAP",
+       "lat": 45.12898,
+       "lon": 7.70815
+      }
+     ]
+    },
+    {
+     "directionId": 0,
+     "headsign": "FALCHERA",
+     "stops": [
+      {
+       "gtfsId": "gtt:253",
+       "code": "253",
+       "name": "PORTA NUOVA",
+       "lat": 45.06263,
+       "lon": 7.6775
+      },
+      {
+       "gtfsId": "gtt:249",
+       "code": "249",
+       "name": "ARCIVESCOVADO",
+       "lat": 45.0668,
+       "lon": 7.68037
+      },
+      {
+       "gtfsId": "gtt:247",
+       "code": "247",
+       "name": "BERTOLA",
+       "lat": 45.06945,
+       "lon": 7.68216
+      },
+      {
+       "gtfsId": "gtt:245",
+       "code": "245",
+       "name": "GARIBALDI",
+       "lat": 45.07188,
+       "lon": 7.68373
+      },
+      {
+       "gtfsId": "gtt:243",
+       "code": "243",
+       "name": "DUOMO - MUSEI REALI",
+       "lat": 45.07432,
+       "lon": 7.6853
+      },
+      {
+       "gtfsId": "gtt:84",
+       "code": "84",
+       "name": "PORTA PALAZZO NORD",
+       "lat": 45.07737,
+       "lon": 7.68407
+      },
+      {
+       "gtfsId": "gtt:241",
+       "code": "241",
+       "name": "BORGO DORA",
+       "lat": 45.08011,
+       "lon": 7.68594
+      },
+      {
+       "gtfsId": "gtt:236",
+       "code": "236",
+       "name": "EMILIA",
+       "lat": 45.08197,
+       "lon": 7.68709
+      },
+      {
+       "gtfsId": "gtt:238",
+       "code": "238",
+       "name": "CARMAGNOLA",
+       "lat": 45.08513,
+       "lon": 7.68914
+      },
+      {
+       "gtfsId": "gtt:235",
+       "code": "235",
+       "name": "NOVARA",
+       "lat": 45.0884,
+       "lon": 7.69128
+      },
+      {
+       "gtfsId": "gtt:233",
+       "code": "233",
+       "name": "PALERMO",
+       "lat": 45.09161,
+       "lon": 7.69338
+      },
+      {
+       "gtfsId": "gtt:231",
+       "code": "231",
+       "name": "LAURO ROSSI",
+       "lat": 45.0948,
+       "lon": 7.69546
+      },
+      {
+       "gtfsId": "gtt:1285",
+       "code": "1285",
+       "name": "GOTTARDO",
+       "lat": 45.09706,
+       "lon": 7.69694
+      },
+      {
+       "gtfsId": "gtt:3216",
+       "code": "3216",
+       "name": "DERNA",
+       "lat": 45.10085,
+       "lon": 7.69938
+      },
+      {
+       "gtfsId": "gtt:3222",
+       "code": "3222",
+       "name": "OXILIA",
+       "lat": 45.10436,
+       "lon": 7.70169
+      },
+      {
+       "gtfsId": "gtt:3224",
+       "code": "3224",
+       "name": "SCOTELLARO",
+       "lat": 45.10869,
+       "lon": 7.70455
+      },
+      {
+       "gtfsId": "gtt:3226",
+       "code": "3226",
+       "name": "STURA LAZIO",
+       "lat": 45.11305,
+       "lon": 7.70738
+      },
+      {
+       "gtfsId": "gtt:3228",
+       "code": "3228",
+       "name": "CASCINETTE",
+       "lat": 45.11597,
+       "lon": 7.70929
+      },
+      {
+       "gtfsId": "gtt:3233",
+       "code": "3233",
+       "name": "STAZIONE STURA",
+       "lat": 45.12128,
+       "lon": 7.71224
+      },
+      {
+       "gtfsId": "gtt:3237",
+       "code": "3237",
+       "name": "ULIVI",
+       "lat": 45.12714,
+       "lon": 7.71417
+      },
+      {
+       "gtfsId": "gtt:3239",
+       "code": "3239",
+       "name": "ABETI",
+       "lat": 45.12879,
+       "lon": 7.71028
+      },
+      {
+       "gtfsId": "gtt:3241",
+       "code": "3241",
+       "name": "TIGLI",
+       "lat": 45.129,
+       "lon": 7.70739
+      },
+      {
+       "gtfsId": "gtt:3219",
+       "code": "3219",
+       "name": "FALCHERA CAP",
+       "lat": 45.12898,
+       "lon": 7.70815
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

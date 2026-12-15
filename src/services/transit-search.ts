@@ -1,77 +1,327 @@
-import type { Coordinate, Place, Stop } from '../domain/types';
-import { catalogStops } from '../transit-data/stop-catalog';
+import type { Coordinate, Place, Stop, StopMode } from '../domain/types';
 import { distanceMeters, normalize } from './geo';
+import { MATO_SOURCE, MATO_URL, type LineStops } from './mato-transit';
+import { RAIL_PILOT_DATA, type RailPilotStation } from './transitous-stations';
 
-/** Stops and lines named by a search, from the bundled GTT stop catalog (no request leaves the device). */
+/**
+ * What a typed query asks of public transport, read from its words alone. Stop codes, lines and
+ * stop names are then looked up on MATO; the typed text itself is never sent there.
+ */
+export interface TransitIntent {
+  /** Transport words or a code/line-shaped query: answered only by transport lookups, never a geocoder. */
+  only: boolean;
+  /** The query asked for transport explicitly ("fermata …", "linea …"), so stops lead the results. */
+  explicit: boolean;
+  /** A public stop code; its stop must also carry every word in `words`. */
+  code?: { value: string; words: string[] };
+  /** A line by public name, qualified by a direction (headsign) or by stop names. */
+  line?: { name: string; words: string[]; direction: boolean };
+  /** Stops named by every word, among one line's stops or the stops around the map centre. */
+  named?: { words: string[]; mode?: StopMode; line?: string };
+  /** Limit results to about 1.8 km ("vicino a me", "in zona"). */
+  nearby: boolean;
+  /** A bare short number: lead with the line and keep the stop code below it. */
+  preferLine?: boolean;
+  /** "metro Torino": the line anywhere, not only near the map. */
+  citywide?: boolean;
+}
+
+/** Stops and lines named by a search, resolved from MATO answers. */
 export interface TransitSearch {
   /** The stop whose code was typed ("472", "fermata 472"). */
   code: Stop | null;
   /** A line typed by name ("15", "M1", "linea 4") and its stops nearest the reference point. */
-  line: { name: string; stops: Stop[] } | null;
+  line: { name: string; mode?: StopMode; stops: Stop[] } | null;
   /** Stops whose names contain every typed word, nearest first. */
   named: Stop[];
-  /** The query asked for transport explicitly ("fermata …", "linea …"), so these lead the results. */
   explicit: boolean;
+  preferLine?: boolean;
 }
-
 export const EMPTY_TRANSIT_SEARCH: TransitSearch = { code: null, line: null, named: [], explicit: false };
+
 const STOP_WORDS = new Set(['fermata', 'fermate', 'stop']);
-const LINE_WORDS = new Set(['linea', 'linee', 'line', 'bus', 'tram', 'metro']);
-/** Nearby stops offered for a line. */
+const METRO_WORDS = new Set(['metro', 'metropolitana', 'm1']);
+const MODE_WORDS: Record<string, StopMode> = { bus: 'bus', autobus: 'bus', tram: 'tram', metro: 'metro', metropolitana: 'metro', m1: 'metro' };
+const LINE_WORDS = new Set(['linea', 'linee', 'line', ...Object.keys(MODE_WORDS)]);
+const DIRECTION_WORDS = new Set(['verso', 'direzione', 'direz', 'dir', 'per']);
+const LINKING = new Set(['di', 'del', 'della', 'dell', 'dello', 'dei', 'degli', 'delle', 'gtt', 'n', 'num', 'numero']);
+const NEARBY_METERS = 1800;
+/** Generic metro requests should not send users to another metropolitan area. */
+export const STATION_SEARCH_RADIUS_METERS = 30_000;
 export const LINE_STOP_LIMIT = 3;
 const NAMED_LIMIT = 3;
 
-const CODE_OR_LINE = /^(?:\d{1,5}|[a-z]{1,2}\d{1,4}[a-z]?|\d{1,4}[a-z])$/;
-/**
- * The query asks for transport and is answered only from the bundled catalog: it starts with a stop
- * or line word ("fermata", "stop", "linea", "bus", "tram", "metro", …) or is one code-or-line-shaped
- * token ("472", "M1", "10N"). Such text never goes to an online geocoder.
- */
-export function isTransitQuery(query: string): boolean {
-  const tokens = normalize(query).split(' ').filter(Boolean);
-  if (!tokens.length) return false;
-  return STOP_WORDS.has(tokens[0]!) || LINE_WORDS.has(tokens[0]!) || (tokens.length === 1 && CODE_OR_LINE.test(tokens[0]!));
+const CODE_OR_LINE = /^(?:\d{1,5}|[a-z]{1,2}\d{1,4}[a-z]?|\d{1,4}[a-z]|spx|vex)$/;
+const COMPOUND_LINE = /^(?:star ?[12]|16 ?c[ds])$/;
+const STOP_NUMBER = /^\d{1,6}$/;
+const NEARBY = /(?:^| )(?:(?:piu )?vicin[aoei](?: a me| qui)?|qui(?: vicin[aoei]| intorno)?|nelle vicinanze|nei (?:dintorni|pressi)|in (?:questa )?zona|intorno a me|near me)$/;
+const CITY = /(?:^| )(?:a |di )?torino$/;
+// GTFS publishes distinct routes "13" vs "13+" and "58" vs "58/".
+const lineSuffix = (query: string) => query.match(/\d([+/])(?=\s|[-=]?>|[→➜]|$)/)?.[1] ?? '';
+
+// Asking for times can identify a boarding point. Only an explicit board action fetches departures.
+const BOARD_REQUEST = '(?:(?:orario?|tabellone)(?: (?:di )?(?:partenz[ae]|arriv[oi]))?|partenz[ae]|arriv[oi]|binario?)';
+const BOARD_PREFIX = new RegExp('^' + BOARD_REQUEST + '(?: (?:di|dei|degli|del|della|delle))?(?: |$)');
+const BOARD_SUFFIX = new RegExp(' ' + BOARD_REQUEST + '$');
+export function timetableTarget(text: string) {
+  return text.replace(BOARD_PREFIX, '').replace(BOARD_SUFFIX, '');
 }
 
-const nameWords = (stop: Stop) => normalize(stop.name.replace(/^Fermata\s+\d+\s*-\s*/i, '')).split(' ').filter(Boolean);
-const nearest = (stops: readonly Stop[], center: Coordinate, limit: number) => stops
-  .map(stop => ({ stop, distance: distanceMeters(center, stop.coordinate) }))
-  .sort((a, b) => a.distance - b.distance || a.stop.id.localeCompare(b.stop.id)).slice(0, limit).map(item => item.stop);
+/** A pasted public label such as "Fermata 472 - CASTELLO". */
+export function isPublishedStopLabel(query: string): boolean {
+  const label = /^(?:fermata\s+)?(\d{1,6})\s*[-–—]\s*(.+)$/i.exec(query.trim());
+  return !!label && /[a-z]/i.test(label[2]!) && !/\/\/|www\.|@/i.test(label[2]!);
+}
 
-export function searchTransit(query: string, center: Coordinate, stops: readonly Stop[] = catalogStops()): TransitSearch {
-  const tokens = normalize(query).split(' ').filter(Boolean);
-  if (!tokens.length) return EMPTY_TRANSIT_SEARCH;
-  const askedStop = STOP_WORDS.has(tokens[0]!);
-  const askedLine = LINE_WORDS.has(tokens[0]!);
-  const rest = askedStop || askedLine ? tokens.slice(1) : tokens;
-  const text = rest.join(' ');
-  if (!text) return EMPTY_TRANSIT_SEARCH;
-  const code = !askedLine && /^\d{1,5}$/.test(text) ? stops.find(stop => stop.code === text) ?? null : null;
-  let line: TransitSearch['line'] = null;
-  if (!askedStop && text.length <= 8) {
-    const serving = stops.filter(stop => stop.lines.some(name => normalize(name) === text));
-    const name = serving[0]?.lines.find(item => normalize(item) === text);
-    if (name) line = { name, stops: nearest(serving, center, LINE_STOP_LIMIT) };
+// Only rewrite these spellings within a metro request. A number in an ordinary address must survive.
+const metroSpelling = (words: string[]) => words.join(' ').replace(/\b18 dicembre\b/, 'xviii dicembre')
+  .replace(/\bitalia 61\b/, 'italia61').replace(/\bprincipi d(?:i)? acaja\b/, 'principi acaja').split(' ').filter(Boolean);
+const meaningful = (words: string[]) => words.filter(word => !LINKING.has(word));
+
+function lineToken(words: string[], query: string) {
+  const pair = words.slice(0, 2).join(' ');
+  const size = COMPOUND_LINE.test(pair) ? 2 : CODE_OR_LINE.test(words[0] ?? '') ? 1 : 0;
+  return size ? { name: words.slice(0, size).join(size === 2 ? ' ' : '') + lineSuffix(query), size } : undefined;
+}
+
+/** A line followed by a direction or a stop name; anything else is not a line request. */
+function qualifiedLine(name: string, rest: string[]): TransitIntent['line'] | undefined {
+  let words = rest;
+  if ((words[0] === 'in' || LINE_WORDS.has(words[0] ?? '')) && DIRECTION_WORDS.has(words[1] ?? '')) words = words.slice(1);
+  if (DIRECTION_WORDS.has(words[0] ?? '')) return { name, words: meaningful(words.slice(1)), direction: true };
+  if (STOP_WORDS.has(words[0] ?? '')) return { name, words: meaningful(words.slice(1)), direction: false };
+  return undefined;
+}
+
+function metroIntent(rest: string[], base: Omit<TransitIntent, 'only' | 'explicit'>): TransitIntent {
+  let words = rest;
+  if (words[0] === 'm1' || words[0] === '1') words = words.slice(1);
+  if (DIRECTION_WORDS.has(words[0] ?? '') || (words[0] === 'in' && DIRECTION_WORDS.has(words[1] ?? ''))) {
+    return { ...base, only: true, explicit: true, line: qualifiedLine('M1', words)! };
   }
-  // A bare number is a code or a line, never a fragment of a stop name.
-  const named = /^\d+$/.test(text) || text.length < 3 || askedLine ? [] : nearest(stops.filter(stop => {
-    const words = nameWords(stop);
-    return rest.every(token => words.some(word => word.startsWith(token)));
-  }), center, NAMED_LIMIT).filter(stop => stop.id !== code?.id);
-  return { code, line, named, explicit: askedStop || askedLine };
+  words = meaningful(words.filter(word => word !== 'stazione' && word !== 'stazioni' && word !== 'fermata'));
+  if (!words.length) return { ...base, only: true, explicit: true, line: { name: 'M1', words: [], direction: false } };
+  return { ...base, only: true, explicit: true, named: { words: metroSpelling(words), mode: 'metro', line: 'M1' } };
 }
 
-/** A stop as a route endpoint (the planner plans to and from places). */
-export function stopAsPlace(stop: Stop): Place {
+/**
+ * Read a query's transport intent without any data. Returns null when the text cannot name a
+ * stop or line at all. `only` keeps transport requests away from the online geocoder.
+ */
+export function parseTransitQuery(query: string): TransitIntent | null {
+  let text = normalize(query.replace(/[-=]?>|[→➜]/g, ' verso '))
+    .replace(/\bin direzione\b/g, 'direzione')
+    .replace(/^((?:(?:piu )?vicin[aoei]|intorno) a me|near me) (.+)$/, '$2 $1');
+  if (!text) return null;
+  const target = timetableTarget(text);
+  const timetable = target !== text;
+  text = target;
+  const nearbyMatch = NEARBY.exec(text);
+  const nearby = !!nearbyMatch && nearbyMatch.index > 0;
+  if (nearby) text = text.slice(0, nearbyMatch!.index).trim();
+  else if (nearbyMatch) return { only: true, explicit: true, nearby: true, named: { words: [] } };
+  const city = CITY.exec(text);
+  const citywide = !!city && city.index > 0;
+  if (citywide) text = text.slice(0, city!.index).trim();
+  let words = text.split(' ').filter(Boolean);
+  // The operator's name alone asks for its stops nearby.
+  if (words[0] === 'gtt' && words.length === 1) return { only: true, explicit: true, nearby, named: { words: [] } };
+  if (words[0] === 'gtt') words = words.slice(1);
+  // "stazione (della) metro Marconi", "linea della metropolitana".
+  if (/^(?:staz(?:ione|ioni)?|line[ae])$/.test(words[0] ?? '')) {
+    const next = /^(?:di|del|della)$/.test(words[1] ?? '') ? 2 : 1;
+    if (METRO_WORDS.has(words[next] ?? '')) words = words.slice(next);
+  }
+  if (words[0] === 'mezzi') {
+    const rest = words.slice(words[1] === 'pubblici' ? 2 : 1);
+    if (!rest.length) return { only: true, explicit: true, nearby, named: { words: [] } };
+  }
+  const base = { nearby, ...(citywide ? { citywide } : {}) };
+  const first = words[0] ?? '';
+  if (!first) return nearby ? { ...base, only: true, explicit: true, named: { words: [] } } : null;
+
+  if (STOP_WORDS.has(first)) {
+    let rest = words.slice(1);
+    if (/^(?:del|della|dell)$/.test(rest[0] ?? '')) rest = rest.slice(1);
+    const plural = first === 'fermate';
+    const mode = MODE_WORDS[rest[0] ?? ''];
+    if (mode === 'metro') return metroIntent(rest.slice(1), base);
+    if (mode || rest[0] === 'linea') {
+      const line = lineToken(rest.slice(1), query);
+      if (line) return { ...base, only: true, explicit: true, line: { name: line.name, words: [], direction: false } };
+      return { ...base, only: true, explicit: true, named: { words: meaningful(rest.slice(1)), ...(mode ? { mode } : {}) } };
+    }
+    rest = rest.filter(word => !LINKING.has(word));
+    const index = rest.findIndex(word => STOP_NUMBER.test(word));
+    const number = rest[index];
+    if (!number) return { ...base, only: true, explicit: true, named: { words: rest } };
+    const others = rest.filter((_, position) => position !== index);
+    const line = plural && /^\d{1,2}$/.test(number) && !others.length ? { name: number, words: [], direction: false } : undefined;
+    // "fermata Casale N.472" and "fermata 66 Martiri" also name stops: try the words as a name too.
+    return {
+      ...base, only: true, explicit: true, code: { value: number, words: others },
+      ...(others.length ? { named: { words: rest } } : {}), ...(line ? { line, preferLine: true } : {}),
+    };
+  }
+
+  if (LINE_WORDS.has(first)) {
+    const mode = MODE_WORDS[first];
+    let rest = words.slice(1);
+    if (mode === 'metro') return metroIntent(rest, base);
+    if (/^(?:del|della|dell)$/.test(rest[0] ?? '')) rest = rest.slice(1);
+    const line = lineToken(rest, query);
+    if (!line) return { ...base, only: true, explicit: true, named: { words: meaningful(rest), ...(mode ? { mode } : {}) } };
+    const after = rest.slice(line.size);
+    const qualified = after.length ? qualifiedLine(line.name, after) ?? { name: line.name, words: meaningful(after), direction: false } : undefined;
+    return { ...base, only: true, explicit: true, line: qualified ?? { name: line.name, words: [], direction: false } };
+  }
+
+  // "Marconi M1" names a metro station; "Porta Susa metro" may also be a business called Metro.
+  const last = words.at(-1)!;
+  if (words.length > 1 && METRO_WORDS.has(last)) {
+    const intent = metroIntent(words.slice(0, -1), base);
+    const station = last === 'm1' || words.includes('stazione') || words.includes('fermata');
+    return station ? intent : { ...intent, only: false, explicit: false };
+  }
+
+  const line = lineToken(words, query);
+  if (line) {
+    const after = words.slice(line.size);
+    const number = /^\d{1,6}$/.test(words[0]!) ? words[0]! : undefined;
+    if (!after.length) {
+      // Two published GTT stops have six-digit codes; a lone six-digit number is more often a postcode.
+      if (number && number.length === 6) return timetable ? { ...base, only: true, explicit: true, code: { value: number, words: [] } } : null;
+      const code = number && !lineSuffix(query) ? { value: number, words: [] } : undefined;
+      const short = !!number && number.length <= 2;
+      // GTT also publishes four-digit lines (e.g. 3990); MATO answers which one exists.
+      const asLine = !number || number.length <= 4 || !!lineSuffix(query);
+      // "U2 vicino a me" is more often a shop than a line: look it up without hiding the shop.
+      const only = !nearby || !!number || /^m\d/.test(words[0]!);
+      return {
+        ...base, only, explicit: only && (nearby || timetable),
+        ...(code ? { code } : {}), ...(asLine ? { line: { name: line.name, words: [], direction: false } } : {}),
+        ...(short && code && asLine ? { preferLine: true } : {}),
+      };
+    }
+    const qualified = qualifiedLine(line.name, after);
+    if (qualified) return { ...base, only: true, explicit: true, line: qualified };
+    // "472 Castello" can be a public label; "15 marzo" or "2 Via del Porto" usually is not.
+    if (number && /[a-z]/.test(after.join(''))) {
+      return { ...base, only: isPublishedStopLabel(query), explicit: false, code: { value: number, words: meaningful(after) } };
+    }
+    return null;
+  }
+  if (text.length < 3 || /^\d+$/.test(text)) return null;
+  return { ...base, only: false, explicit: false, named: { words: meaningful(words) } };
+}
+
+/** Text answered by transport lookups alone; it never goes to an online geocoder. */
+export function isTransitQuery(query: string): boolean {
+  return parseTransitQuery(query)?.only === true;
+}
+
+/** What to fetch for an intent: a stop code, a line, and whether stops around the centre are needed. */
+export function transitLookups(intent: TransitIntent | null) {
   return {
-    id: `stop:${stop.id}`, name: stop.name, coordinate: { ...stop.coordinate }, category: 'Fermata GTT',
-    address: `Fermata ${stop.code}${stop.lines.length ? ` · linee ${stop.lines.slice(0, 6).join(', ')}` : ''}`,
-    source: 'GTT', attributions: ['Dati GTT'],
+    code: intent?.code?.value,
+    line: intent?.line?.name ?? intent?.named?.line,
+    area: !!intent?.named && !intent.named.line,
   };
 }
 
-/** Stops a search offers as route endpoints: the typed code, the line's nearest stops, then name matches. */
+/** Remove the operator's prefix only when its code is displayed separately. */
+export function stopTitle(stop: Pick<Stop, 'name' | 'code'>): string {
+  const match = /^fermata\s+(\d+)\s*-\s*(.+)$/i.exec(stop.name.trim());
+  return match && match[1] === stop.code ? match[2]! : stop.name;
+}
+
+const titleWords = (stop: Stop) => normalize(stopTitle(stop)).replace(/^metro /, '').split(' ');
+const matchesWords = (query: string[], words: string[]) =>
+  query.every(token => /^\d+$/.test(token) ? words.includes(token) : words.some(word => word.startsWith(token)));
+const byDistance = (stops: readonly Stop[], center: Coordinate) => stops
+  .map(stop => ({ stop, distance: distanceMeters(center, stop.coordinate) }))
+  .sort((a, b) => a.distance - b.distance || a.stop.id.localeCompare(b.stop.id));
+
+/** Three nearest stops, reserving one for a nearby stop in another direction. */
+function lineStops(line: LineStops, stops: LineStops['stops'], center: Coordinate): Stop[] {
+  const sorted = byDistance(stops.map(item => item.stop), center);
+  const nearest = sorted.slice(0, LINE_STOP_LIMIT);
+  const directions = (stop: Stop) => line.stops.find(item => item.stop.id === stop.id)?.directions.map(item => item.direction) ?? [];
+  const offered = new Set(nearest.flatMap(item => directions(item.stop)));
+  if (offered.size === 1) {
+    const alternative = sorted.slice(LINE_STOP_LIMIT).find(item => item.distance <= 1000 &&
+      directions(item.stop).some(direction => !offered.has(direction)));
+    if (alternative) nearest[nearest.length - 1] = alternative;
+  }
+  return nearest.map(item => item.stop);
+}
+
+/** Directions name a published headsign; other words name the boarding stop. */
+function resolveLine(intent: NonNullable<TransitIntent['line']>, line: LineStops, center: Coordinate) {
+  const words = intent.direction ? metroSpelling(intent.words) : intent.words;
+  const stops = !words.length ? line.stops : line.stops.filter(item => intent.direction
+    ? item.directions.some(({ headsign }) => matchesWords(words, normalize(headsign).replace(/^metro /, '').split(' ')))
+    : matchesWords(words, titleWords(item.stop)));
+  return stops.length ? { name: line.name, ...(line.mode ? { mode: line.mode } : {}), stops: lineStops(line, stops, center) } : null;
+}
+
+/** Combine the MATO answers for an intent. Missing answers leave their part empty. */
+export interface TransitAnswers { code?: Stop | null; line?: LineStops | null; area?: readonly Stop[] }
+export function resolveTransitSearch(intent: TransitIntent | null, data: TransitAnswers, center: Coordinate): TransitSearch {
+  if (!intent) return EMPTY_TRANSIT_SEARCH;
+  const within = (stop: Stop, meters: number) => distanceMeters(center, stop.coordinate) <= meters;
+  let code = intent.code && data.code && (!intent.code.words.length || matchesWords(intent.code.words, titleWords(data.code))) ? data.code : null;
+  if (code && intent.nearby && !within(code, NEARBY_METERS)) code = null;
+  let line = intent.line && data.line ? resolveLine(intent.line, data.line, center) : null;
+  if (line && (intent.nearby || (line.name === 'M1' && !intent.line!.words.length && !intent.citywide))) {
+    const radius = intent.nearby ? NEARBY_METERS : STATION_SEARCH_RADIUS_METERS;
+    const stops = line.stops.filter(stop => within(stop, radius));
+    line = stops.length ? { ...line, stops } : null;
+  }
+  let named: Stop[] = [];
+  if (intent.named && !code) {
+    const { words, mode } = intent.named;
+    const source = intent.named.line ? data.line?.stops.map(item => item.stop) ?? [] : data.area ?? [];
+    const generic = !words.length;
+    named = byDistance(source.filter(stop => (!mode || stop.mode === mode || (mode === 'metro' && stop.lines.includes('M1')))
+      && (generic || matchesWords(words, titleWords(stop)))), center)
+      .filter(item => !(generic || intent.nearby) || item.distance <= NEARBY_METERS)
+      .slice(0, NAMED_LIMIT).map(item => item.stop);
+  }
+  const preferLine = !!line && !!code && !!intent.preferLine;
+  return { code, line, named, explicit: intent.explicit, ...(preferLine ? { preferLine } : {}) };
+}
+
+/** A station can be a route endpoint without opening its online board. */
+export function stationAsPlace(station: RailPilotStation): Place {
+  return {
+    id: `rail:${station.key}`, name: station.name, kind: 'place', category: 'station',
+    coordinate: { ...station.coordinate }, source: 'Transitous',
+    attributions: [
+      `${RAIL_PILOT_DATA.attribution} · ${RAIL_PILOT_DATA.sourcesUrl}`,
+      `Stazione verificata il ${RAIL_PILOT_DATA.verifiedAt}`,
+    ],
+  };
+}
+
+/** The planner, saved trips and spoken endpoint labels use just the title.
+ * Put the public code first so it survives truncation on narrow screens. */
+export function stopAsPlace(stop: Stop, requestedLine?: string): Place {
+  const line = requestedLine && stop.lines.includes(requestedLine) ? requestedLine : undefined;
+  const title = stopTitle(stop);
+  return {
+    id: `stop:${stop.id}`, name: stop.code ? `${stop.code} · ${title}` : title, coordinate: { ...stop.coordinate }, category: 'Fermata',
+    address: line ? `Linea ${line}` : stop.lines.length ? `Linee ${stop.lines.slice(0, 6).join(', ')}` : undefined,
+    source: MATO_SOURCE, attributions: [`${MATO_SOURCE} (${MATO_URL})`],
+  };
+}
+
+/** Keep endpoint order consistent with the search results, including ambiguous short line numbers. */
 export function endpointStops(transit: TransitSearch): Stop[] {
-  const stops = [...(transit.code ? [transit.code] : []), ...(transit.line?.stops ?? []), ...transit.named];
+  const code = transit.code ? [transit.code] : [];
+  const line = transit.line?.stops ?? [];
+  const stops = transit.preferLine ? [...line, ...code, ...transit.named] : [...code, ...line, ...transit.named];
   return stops.filter((stop, index) => stops.findIndex(other => other.id === stop.id) === index);
 }
+
+

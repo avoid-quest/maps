@@ -16,6 +16,7 @@ test('travelled fraction uses the native progress on the same geometry, clamped'
 
 test('the remaining gradient is transparent before the cut and the route colour after it', () => {
   assert.deepEqual(remainingGradient('#000', 0), ['interpolate', ['linear'], ['line-progress'], 0, '#000', 1, '#000']);
+  assert.deepEqual(remainingGradient('#000', 1), ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(0,0,0,0)', 1, 'rgba(0,0,0,0)']);
   const cut = remainingGradient('#000', 0.25);
   assert.deepEqual(cut.slice(3), [0, 'rgba(0,0,0,0)', 0.25, 'rgba(0,0,0,0)', 0.250001, '#000', 1, '#000']);
   const stops = cut.slice(3).filter((_, i) => i % 2 === 0) as number[];

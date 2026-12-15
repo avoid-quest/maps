@@ -11,7 +11,9 @@ export function useNavigation(active: boolean) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useEffect(() => controller.connect(), [controller]);
   useEffect(() => { if (active && !wasActive.current) void controller.refresh(); wasActive.current = active; }, [active, controller]);
-  return { ...state, supported: controller.supported, visible: state.busy === 'start' || state.busy === 'stop' || navigationVisible(state.snapshot),
+  // The native stopped event can precede the Stop acknowledgement. It has
+  // already cleared the mode and should reveal the planner immediately.
+  return { ...state, supported: controller.supported, visible: state.busy === 'start' || navigationVisible(state.snapshot),
     dismissError: controller.dismissError, start: controller.start, startTransit: controller.startTransit, stop: controller.stop, back: controller.back, retry: controller.retry, toggleMuted: controller.toggleMuted, confirmTransit: controller.confirmTransit };
 }
 

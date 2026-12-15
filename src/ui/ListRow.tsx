@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StyleSheet, View } from "react-native";
+import { StyleSheet, useWindowDimensions, View } from "react-native";
 import { useThemeColors } from "../theme/ThemeProvider";
 import { rowDividerColors } from "./control-styles";
 import { Icon, type IconName } from "./Icon";
@@ -12,8 +12,9 @@ import { Num, Text } from "./Text";
  * beneath it. Rows are separated by hairlines, not cards. The divider colour is inline from the
  * resolved palette so a live theme switch repaints it (see control-styles.ts).
  */
-export function ListRow({ title, subtitle, subtitleLines = 2, detail, meta, metaNote, icon, leading, trailing, onPress, kind = "navigate", accessibilityLabel, accessibilityHint, divider = true }: {
+export function ListRow({ title, titleLines = 2, subtitle, subtitleLines = 2, detail, meta, metaNote, icon, leading, trailing, onPress, kind = "navigate", accessibilityLabel, accessibilityHint, divider = true }: {
   title: string;
+  titleLines?: number;
   subtitle?: string;
   /** Lines shown before truncation; 0 shows the whole text (disclosures, notices). */
   subtitleLines?: number;
@@ -34,14 +35,20 @@ export function ListRow({ title, subtitle, subtitleLines = 2, detail, meta, meta
   divider?: boolean;
 }) {
   const colors = useThemeColors();
+  const { width, fontScale } = useWindowDimensions();
+  const room = Math.min(width, 434) - (trailing ? 28 : 0) - (onPress && kind !== "none" ? 30 : 0);
+  const stackMeta = !!meta && room < 305 * fontScale;
   const content = <>
-    {leading ?? (icon ? <View className="w-7 items-center"><Icon name={icon} size={20} color={colors.textSecondary} /></View> : null)}
+    {leading ?? (icon && !stackMeta ? <View className="w-7 items-center"><Icon name={icon} size={20} color={colors.textSecondary} /></View> : null)}
     <View className="min-w-0 flex-1 gap-0.5">
-      <Text className="text-base font-medium leading-6 text-primary" numberOfLines={2}>{title}</Text>
+      <Text className="text-base font-medium leading-6 text-primary" numberOfLines={titleLines || undefined}>{title}</Text>
       {subtitle ? <Text className="text-sm leading-5 text-secondary" numberOfLines={subtitleLines || undefined}>{subtitle}</Text> : null}
-      {detail ? <Text className="text-sm leading-5 text-secondary" numberOfLines={1}>{detail}</Text> : null}
+      {detail ? <Text className="text-sm leading-5 text-secondary" numberOfLines={stackMeta ? 2 : 1}>{detail}</Text> : null}
+      {stackMeta ? <Text className="text-sm leading-5 text-secondary">
+        <Num className="text-sm text-primary">{meta}</Num>{metaNote ? " " + metaNote : ""}
+      </Text> : null}
     </View>
-    {meta ? <View className="max-w-[40%] shrink-0 items-end">
+    {meta && !stackMeta ? <View className="max-w-[40%] shrink-0 items-end">
       <Num numberOfLines={1} className="text-base text-primary">{meta}</Num>
       {metaNote ? <Text numberOfLines={1} className="text-xs text-secondary">{metaNote}</Text> : null}
     </View> : null}

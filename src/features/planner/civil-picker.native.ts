@@ -1,5 +1,5 @@
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import { pickedCivil, type CivilChoice } from './transit-time-control';
+import { androidPickerValue, pickedCivil, type CivilChoice } from './transit-time-control';
 
 /**
  * Android's own date or time dialog, shown and read in Europe/Rome whatever the device zone.
@@ -8,7 +8,8 @@ import { pickedCivil, type CivilChoice } from './transit-time-control';
 export function openCivilPicker(mode: 'date' | 'time', value: Date): Promise<CivilChoice | null> {
   return new Promise(resolve => {
     DateTimePickerAndroid.open({
-      value, mode, is24Hour: true, timeZoneName: 'Europe/Rome',
+      value: androidPickerValue(mode, value), mode, is24Hour: true, timeZoneName: 'Europe/Rome',
+      onError: () => resolve(null),
       onChange: (event, date) => {
         if (event.type !== 'set' || !date) { resolve(null); return; }
         const civil = pickedCivil(date);

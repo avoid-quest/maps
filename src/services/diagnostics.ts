@@ -13,13 +13,12 @@ const states = {
   clipboard: ['copied', 'failed'],
   service: ['invalid', 'unavailable', 'network', 'rate-limit'],
   request: ['ok', 'network', 'timeout', 'cancelled', 'rate-limit', 'unavailable', 'invalid'],
-  timetable: ['installed', 'current', 'failed', 'rejected', 'rolled-back', 'realtime-unmatched', 'realtime-partial', 'realtime-identity', 'remap-updated', 'remap-current', 'remap-failed'],
 } as const;
-const providers = ['photon', 'fossgis', 'mato', 'gtt-arrivals', 'gtt-alerts', 'gtt-stop', 'gtt-static', 'transitous', 'other'] as const;
+const providers = ['photon', 'fossgis', 'mato', 'mato-stops', 'transitous', 'other'] as const;
 export type DiagnosticProvider = (typeof providers)[number];
 export type DiagnosticInput = {
   [K in keyof typeof states]: { type: K; state: (typeof states)[K][number] }
-}[keyof typeof states] & { provider?: DiagnosticProvider; durationMs?: number; httpStatus?: number; count?: number };
+}[keyof typeof states] & { provider?: DiagnosticProvider; durationMs?: number; httpStatus?: number };
 export type DiagnosticEvent = DiagnosticInput & { at: number };
 export interface DiagnosticStorage {
   getItem(key: string): Promise<string | null>;
@@ -51,8 +50,6 @@ function sanitizeEvent(value: unknown, at?: number): DiagnosticEvent | undefined
     if (typeof value.durationMs === 'number' && Number.isFinite(value.durationMs)) clean.durationMs = Math.round(Math.max(0, Math.min(value.durationMs, 120_000)) / 10) * 10;
     if (integer(value.httpStatus, 100, 599)) clean.httpStatus = value.httpStatus;
   }
-  // Realtime join diagnostics carry only a bounded count (for example unmatched trip updates).
-  if (type === 'timetable' && integer(value.count, 0, 100_000)) clean.count = value.count;
   return clean;
 }
 
@@ -161,8 +158,6 @@ export interface DiagnosticMetadata {
   revision?: unknown;
   platform?: unknown;
   osVersion?: unknown;
-  gttVersion?: unknown;
-  gttValidTo?: unknown;
   placesRelease?: unknown;
 }
 export function createDiagnosticReport(snapshot: DiagnosticSnapshot, metadata: DiagnosticMetadata, now = Date.now()): string {
@@ -175,7 +170,6 @@ export function createDiagnosticReport(snapshot: DiagnosticSnapshot, metadata: D
   const platform = typeof metadata.platform === 'string' && ['android', 'ios', 'web'].includes(metadata.platform) ? metadata.platform : 'unknown';
   const osVersion = integer(metadata.osVersion, 1, 999) ? metadata.osVersion : 'unknown';
   const build = integer(metadata.build, 1, 999999999) ? metadata.build : 'unknown';
-  const dateId = (value: unknown) => typeof value === 'string' && /^20\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/.test(value) ? value : 'unknown';
   const placesRelease = typeof metadata.placesRelease === 'string' && /^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])\.\d{1,3}$/.test(metadata.placesRelease) ? metadata.placesRelease : 'unknown';
   const events = bounded(snapshot.events);
   const lines = events.map(event => {
@@ -183,14 +177,13 @@ export function createDiagnosticReport(snapshot: DiagnosticSnapshot, metadata: D
     if (event.provider) fields.push(`provider=${event.provider}`);
     if (event.durationMs !== undefined) fields.push(`durationMs=${event.durationMs}`);
     if (event.httpStatus !== undefined) fields.push(`http=${event.httpStatus}`);
-    if (event.count !== undefined) fields.push(`count=${event.count}`);
     return fields.join(' ');
   });
   return [
     'Avoid Maps — diagnostica locale v1',
     `App: ${version} | build: ${build} | revision: ${revision}`,
     `Platform: ${platform} | OS API/version: ${osVersion}`,
-    `Bundled data: GTT ${dateId(metadata.gttVersion)} validTo=${dateId(metadata.gttValidTo)} | Overture ${placesRelease}`,
+    `Bundled data: Overture ${placesRelease}`,
     `Created: ${timestamp(now) ? new Date(now).toISOString() : 'unknown'}`,
     `Recording: ${snapshot.enabled === true ? 'enabled' : 'disabled'} | storage: ${snapshot.storage === 'local' ? 'local' : snapshot.storage === 'memory' ? 'memory' : 'unavailable'}`,
     `Events: ${events.length}/${MAX_DIAGNOSTIC_EVENTS} (oldest first)`,

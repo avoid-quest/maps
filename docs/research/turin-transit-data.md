@@ -2,11 +2,15 @@
 
 Research date: **2026-10-11**. Endpoint probes were bounded anonymous HTTPS requests; the three GTT real-time feeds were sampled once at about **13:29 UTC / 15:29 Europe/Rome**. Counts below describe that snapshot, not guaranteed coverage, uptime or prediction accuracy. Large downloads stayed outside the repository. This note evaluates regional transit sources for an Android application with local data processing and direct public-data access; each source retains its documented usage terms.
 
-Update 2026-11-01: Transitous (MOTIS) returned Trenitalia SFM/regional departures with declared realtime for Turin stations and GTT stop times with realtime via BusOne. A services-layer adapter is prepared as the online provider for a bounded rail-station pilot and as an explicitly invoked fallback for GTT stop boards; both are reachable in the interface only through explicit actions, and MATO is not used for these. Endpoints, policy, identifiers and interpretation rules are in [online services](online-services.md#transitous-rail-station-boards-and-explicit-stop-fallback).
+## Update 2026-12-15: MATO on demand
+
+The app no longer bundles or downloads a transit timetable. Turin stops, departures, lines and service alerts come from MATO's GraphQL endpoint on demand; pilot rail station boards stay on Transitous. Requests, privacy, caching and board rules are in [online services](online-services.md#mato-stops-departures-and-alerts), and the probe findings in [MATO stop and board probes](#mato-stop-and-board-probes-2026-12-15). Removed: the bundled GTT timetable package with its manifest, publication pipeline and SQLite import; ranged reads of GTT's static ZIP; the GTFS-Realtime feeds with trip-identity joins; GTT's per-stop `palina` endpoint; and the Transitous fallback for GTT stop boards. MATO is now the single source for stop boards, although its reuse terms, quota and SLA remain unverified (see the classification below). The GTT research that follows remains dated evidence; statements that the app ships a package or joins GTT feeds are superseded.
+
+Update 2026-11-01: Transitous (MOTIS) returned Trenitalia SFM/regional departures with declared realtime for Turin stations and GTT stop times with realtime via BusOne. A services-layer adapter became the online provider for a bounded rail-station pilot and, until 2026-12-15, an explicitly invoked fallback for GTT stop boards; both were reachable only through explicit actions. Endpoints, policy, identifiers and interpretation rules are in [online services](online-services.md#transitous-rail-station-boards).
 
 ## Update 2026-11-01: rotating trip IDs, delay-only predictions and the timetable package
 
-A second bounded probe on **2026-11-01** (static ZIP at 19:07 UTC; TripUpdates header 2026-11-01 19:07:24 UTC) changed the static-data design.
+Superseded on 2026-12-15 for the app's design (see above); the observations remain. A second bounded probe on **2026-11-01** (static ZIP at 19:07 UTC; TripUpdates header 2026-11-01 19:07:24 UTC) changed the static-data design.
 
 - **Trip IDs rotate; stop IDs are stable.** None of 257 live trip IDs matched the 20261011 package bundled earlier, while all **230/230** TripUpdates in the later sample matched the same day's ZIP (feed version **20261101**). A static lookup shipped inside an APK therefore stops joining within days. Stop IDs and public codes were unchanged (for example `stop_id=3019` is public stop **472 – Castello**).
 - **Predictions are mostly delay-only.** Of 1,434 StopTimeUpdates, **1,035 (72%)** carried only `arrival.delay` with `stop_sequence` (no `time`, no `stop_id`, no departure event) and 399 carried only `arrival.time`. A consumer that reads absolute times only discards most predictions. Every trip descriptor carried `start_date` and `start_time`; all 230 `start_time` values equalled the static first-stop time. Two trips were `CANCELED`; no `route_id`s were present.
@@ -21,7 +25,7 @@ Further probes the same evening:
 - **Ranged reads.** GTT's ZIP server answers `Range` (including suffix ranges) with 206, `ETag`/`Last-Modified` and `If-None-Match` 304s. The central directory is about 1.7 KB; `trips.txt` is 376 KB compressed, `calendar_dates.txt` 34 KB, `calendar.txt` 3 KB, `routes.txt` 12 KB.
 - **Per-stop endpoint.** `https://www.gtt.to.it/cms/index.php?option=com_gtt&task=palina.getTransitiOld&palina=<public code>&bacino=U&realtime=true&get_param=value` returns, per line, `Linea`, `Direzione`, `Bacino`, minute-precision realtime `PassaggiRT` and scheduled `PassaggiPR`/`Passaggi` (served as `text/html`), with no trip IDs, source timestamps or cancellations; `Linea` + `Bacino` equals the GTFS `route_id` (`ST2` + `U` = `ST2U`). Responses set session cookies. Metro rows carried no realtime passages; an extraurban stop queried with `bacino=U` returned extraurban rows.
 
-The app now ships a validated timetable package and checks a small published manifest for newer **hashed** (not signed) packages; boards render scheduled departures first and join GTT TripUpdates by exact trip ID and service date, or — for trip IDs GTT has re-issued — by schedule identity (route, direction, shape, first departure) on the descriptor's service date. See [data preparation](../development/data.md#gtt-timetable-package). Licence and attribution terms below are unchanged: the package is a modified (compacted) redistribution under GTT's non-commercial licence with the required attribution and link.
+From 2026-11-01 until 2026-12-15 the app shipped a validated timetable package, checked a published manifest for newer **hashed** (not signed) packages and joined GTT TripUpdates by exact trip ID and service date, or, for re-issued trip IDs, by schedule identity (route, direction, shape, first departure). That package, the manifest checks and the identity remap were removed in favour of MATO on demand.
 
 ## Findings that affect the decision
 
@@ -144,6 +148,20 @@ The [BusTO source][busto-mato] implements stops, patterns, lines, scheduled/real
 
 **Classification:** a publicly callable first-party application backend, with a working open-source consumer, but no independently verified general-purpose public API contract, quota, SLA or reuse license located here. It is a useful optional adapter/fallback and a reference oracle; it is a weaker foundation for guaranteed reliability than a documented feed contract. Availability, licensing and dependence on upstream implementation must be resolved before making it the sole route-planning system. Sending origin/destination to MATO discloses them to 5T; city-wide GTT downloads do not need to contain those coordinates.
 
+### MATO stop and board probes (2026-12-15)
+
+Bounded anonymous requests on 2026-12-15, around 00:15–00:30 UTC. At that hour no realtime rows were present, so realtime handling is covered by tests derived from the recorded response shape. The recorded fixtures live in `tests/fixtures/mato/`.
+
+- `stopsByRadius` reports a walking `distance` and can list one stop twice.
+- GTT stop `gtfsId`s are `gtt:<public code>` (for example `gtt:472` = CASTELLO). Metro stations have `code: null`; the `gtfsId` suffix (for example 8225 for METRO MARCONI) is GTT's own numbering.
+- `stops(name:)` matches only exact codes, across feeds (`472` → `gtt:472` and `4:472`). `stopsByName` failed server-side with a Lucene query-parser error.
+- `routes(name:)` is a case-insensitive prefix match on the short name (`4` → 27 routes).
+- `alerts(feeds: ["gtt"])` returned no alerts at probe time.
+- The live schema defaults `omitCanceled` to `true` for `stoptimesForPatterns` and `stoptimesWithoutPatterns`, so a board must pass `omitCanceled: false` to see cancelled trips. `cancelledTripTimes(feeds: ["gtt"])` returned none during the probe, so MATO's answer for an actual cancellation was not observed.
+- A later run of the app's own client (about 01:35 UTC) returned 50 nearby stops, a 58-row board for `gtt:472` (21 shown in the all-lines window), `gtt:8225` for code 8225 and line `13+` with 17 stops.
+- Stop times are seconds since `serviceDay` (the service-day start, Europe/Rome) and can exceed 24 h for after-midnight trips.
+- Responses were not compressed (Content-Length only) and took 0.13–0.39 s. A busy stop's board was about 15 KB; 50 nearby stops about 17 KB.
+
 ### The published 5T “open data” page is not a transit license blanket
 
 The official [Muoversi a Torino open-data page][mato-open] says the listed city datasets are IODL v2.0 and currently lists parking availability, traffic flows and ZTL boundaries/access times. It reserves the right to change/suspend service. **Do not apply that page's license automatically to the separate GraphQL/MQTT transit backend.** It can nevertheless support future parking/traffic/ZTL features when their individual schemas and coverage are assessed.
@@ -224,7 +242,7 @@ No first-party freely reusable nationwide **live rail** API/GTFS-RT/SIRI endpoin
 
 These are engineering recommendations derived from the observations, not guarantees from providers.
 
-1. **Build the first Turin feed path around GTT GTFS + GTFS-RT.** Implemented as a compact package prepared in CI and imported transactionally on device, keeping the last known-good schedule (see the 2026-11-01 update). Namespace IDs per provider, pin real-time joins to a known static revision, and update static data when matching deteriorates.
+1. **Build the first Turin feed path around GTT GTFS + GTFS-RT.** Implemented in 2026-11 as a compact package imported transactionally on device; superseded on 2026-12-15 by MATO on demand (see the updates above). Namespace IDs per provider, pin real-time joins to a known static revision, and update static data when matching deteriorates.
 2. **Keep all ordinary user state local.** Search history, saved locations and favorite stops need no account or analytics. Whole-city realtime downloads reveal IP and access time to GTT, but require neither GPS coordinates nor destination. Direct third-party routing queries reveal more; make that tradeoff explicit in settings.
 3. **Represent scheduled, predicted, stale and unavailable separately.** No realtime entity means “no prediction,” not “on time” and not “cancelled.” Do not turn a bus's coordinates into a certified arrival estimate. Unmatched data must degrade visibly and safely.
 4. **Separate vehicle positions, arrival predictions, alerts and route geometry.** Textual diversions do not automatically provide a replacement route geometry suitable for navigation. Do not redraw a detour by guessing.

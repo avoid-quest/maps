@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { createActiveRefresh, REFRESH_INTERVALS, type RefreshResult } from './active-refresh';
 import { FakeClock, deferred, flush } from './active-refresh.test-support';
 
-function harness(intervalMs: number | null = REFRESH_INTERVALS.arrivals, clock = new FakeClock()) {
+function harness(intervalMs: number | null = 60_000, clock = new FakeClock()) {
   const requests: { at: number; signal: AbortSignal; result: ReturnType<typeof deferred<RefreshResult<string>>> }[] = [];
-  const successes: string[] = []; const errors: unknown[] = []; const loading: boolean[] = [];
+  const successes: string[] = []; const errors: unknown[] = []; const loading: boolean[] = []; const delayed: number[] = [];
   const control = createActiveRefresh({ intervalMs, timing: clock,
     load: signal => { const result = deferred<RefreshResult<string>>(); requests.push({ at: clock.mono, signal, result }); return result.promise; },
     onSuccess: value => successes.push(value), onError: error => errors.push(error), onLoadingChange: value => loading.push(value),
+    onRetryDelayed: seconds => delayed.push(seconds),
   });
   return {
-    clock, control, requests, successes, errors, loading,
+    clock, control, requests, successes, errors, loading, delayed,
     async success(value = 'current', fetchedAt = clock.wall) { requests.at(-1)!.result.resolve({ value, fetchedAt }); await flush(); },
     async fail(error: unknown = { kind: 'network' }) { requests.at(-1)!.result.reject(error); await flush(); },
     open() { control.setActive(true); control.refresh(); },
@@ -31,7 +32,7 @@ test('saved restore stays unarmed through visible, privacy and background transi
 
 test('arrivals, alerts and transit use independent 60/300/120 second deadlines', async () => {
   const clock = new FakeClock();
-  const resources = Object.values(REFRESH_INTERVALS).map(interval => harness(interval, clock));
+  const resources = [60_000, 300_000, REFRESH_INTERVALS.transit].map(interval => harness(interval, clock));
   resources.forEach(h => h.open()); await Promise.all(resources.map(h => h.success()));
   clock.advance(59_999); assert.deepEqual(resources.map(h => h.requests.length), [1, 1, 1]);
   clock.advance(1); assert.deepEqual(resources.map(h => h.requests.length), [2, 1, 1]);
@@ -90,6 +91,7 @@ test('429 starts cooldown at failure completion and manual/visibility changes ca
   h.control.refresh(); h.control.refresh();
   assert.equal(h.requests.length, 1); assert.deepEqual(h.loading, [true, false]);
   h.control.setActive(false); h.clock.advance(20_000); h.control.setActive(true); h.control.refresh();
+  assert.deepEqual(h.delayed, [60, 60, 40]);
   assert.equal(h.clock.nextDue, 67_000);
   h.clock.earlyWake(5); assert.equal(h.requests.length, 1); assert.equal(h.clock.nextDue, 67_000);
   h.clock.advance(5); assert.equal(h.requests.length, 2); assert.equal(h.requests[1]!.at, 67_000);
@@ -97,15 +99,31 @@ test('429 starts cooldown at failure completion and manual/visibility changes ca
   alerts.control.refresh(); assert.equal(alerts.clock.nextDue, 300_000, 'Resource backoff may exceed provider cooldown');
 });
 
-test('ordinary failures back off 1x/2x/4x to fifteen minutes and success resets the sequence', async () => {
+test('ordinary failures back off automatic work 1x/2x/4x to fifteen minutes and success resets the sequence', async () => {
   const h = harness(); h.open();
   for (const delay of [60_000, 120_000, 240_000, 480_000, 900_000, 900_000]) {
-    await h.fail(); h.control.refresh();
+    await h.fail(); h.control.refresh('automatic');
     assert.equal(h.clock.nextDue - h.clock.mono, delay);
     h.clock.advance(delay);
   }
   await h.success(); h.control.refresh(); await h.fail();
   assert.equal(h.clock.nextDue - h.clock.mono, 60_000);
+});
+
+test('Retry after reconnecting starts once immediately, without changing polling policy or fabricating loading', async () => {
+  for (const interval of [null, 30_000, 120_000, 300_000]) {
+    const h = harness(interval);
+    h.open(); await h.fail();
+    h.clock.advance(3_000);
+    h.control.refresh(); h.control.refresh();
+    assert.deepEqual(h.requests.map(r => r.at), [0, 3_000]);
+    assert.deepEqual(h.loading, [true, false, true]);
+    assert.deepEqual(h.delayed, []);
+    await h.success();
+    assert.deepEqual(h.successes, ['current']);
+    if (interval === null) assert.equal(h.clock.timerCount, 0);
+    else assert.equal(h.clock.nextDue, 3_000 + interval);
+  }
 });
 
 test('wall-clock jumps cannot change waiting poll or cooldown deadlines', async () => {
@@ -118,7 +136,7 @@ test('wall-clock jumps cannot change waiting poll or cooldown deadlines', async 
 });
 
 test('early manual cache hits keep the original alert deadline, then overdue cache hits wait a full interval', async () => {
-  const h = harness(REFRESH_INTERVALS.alerts);
+  const h = harness(300_000);
   const fetchedAt = h.clock.wall;
   h.open(); await h.success('initial', fetchedAt);
   assert.equal(h.clock.nextDue, 300_000);
@@ -219,6 +237,33 @@ test('new explicit intent after cancellation waits for settlement instead of ove
   await h.success('requested');
   assert.deepEqual(h.successes, ['requested']);
   assert.equal(h.clock.timerCount, 0, 'An explicit road retry still never arms polling');
+});
+
+test('only an unfinished Retry can resume early after an error, and needs an active consumer', async () => {
+  for (const interval of [null, REFRESH_INTERVALS.transit]) {
+    const h = harness(interval);
+    h.open(); await h.fail();
+    h.control.setActive(false); h.control.setActive(true); h.control.refresh('automatic');
+    assert.equal(h.requests.length, 1, 'a completed error retains its automatic backoff');
+    h.control.refresh();
+    assert.equal(h.requests.length, 2);
+    h.control.setActive(false); await h.fail({ kind: 'rate-limit' });
+    h.control.setActive(true);
+    assert.equal(h.requests.length, 2, 'visibility alone does not replay a request');
+    h.control.refresh('automatic'); h.control.refresh('automatic');
+    assert.equal(h.requests.length, 3, 'a retry interrupted in flight can continue once');
+    await h.fail({ kind: 'rate-limit' });
+    h.control.setActive(false); h.control.setActive(true); h.control.refresh('automatic');
+    assert.equal(h.requests.length, 3);
+    h.control.refresh();
+    const deadline = 2 * (interval ?? 60_000);
+    assert.deepEqual(h.delayed, [deadline / 1000], 'the cancellation does not count as another provider failure');
+    h.clock.advance(deadline - 1); assert.equal(h.requests.length, 3);
+    h.clock.advance(1); assert.equal(h.requests.length, 4);
+    await h.success();
+    assert.equal(h.successes.length, 1);
+    h.control.dispose();
+  }
 });
 
 test('rate limiting enforces sixty seconds even when the resource interval is shorter', async () => {

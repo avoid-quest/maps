@@ -8,11 +8,11 @@ The links below point to the files at this revision. On GitHub, use **Download r
 
 The BBBike extract supplies the [street and locality directory](../../src/data/osm-streets.json), [addresses](../../src/data/osm-civics.json) and [destinations and public facilities](../../src/data/osm-pois.json). The [manifest](../../src/data/osm-manifest.json) records the source, transformation, counts, sizes and SHA-256 digests. A separate [neighbourhood lookup](../../src/data/localities.json) contains OSM place nodes from an earlier Overpass query and approximate search radii. It also uses ODbL 1.0.
 
-The application source retains its own licence. The [Overture and transit databases](data.md) retain their own licences, attribution and update processes. The OSM generator reads none of their records. Keep attribution and the licence link available with OSM results and preserve the machine-readable ODbL database for each distributed revision.
+The application source retains its own licence. The [Overture package](data.md) and the online transit sources retain their own licences, attribution and update processes. The OSM generator reads none of their records. Keep attribution and the licence link available with OSM results and preserve the machine-readable ODbL database for each distributed revision.
 
 The derived [venue](../../src/data/osm-pois.index.json), [street](../../src/data/osm-streets.index.json) and [civic check](../../src/data/osm-civic-checks.index.json) lookup tables also carry the ODbL licence. The [index build and byte comparisons](data.md#local-search-indexes) follow extraction. Each table refers only to the OSM database at the same revision.
 
-In a published Android build, open **Privacy e fonti → Fonti e licenze → Dati OpenStreetMap** for this guide at the build's source revision. Keep that revision publicly accessible for each distributed build. Development builds without a recorded revision link to the guide on `main`, whose data can differ from local changes.
+In a published Android build, open **Impostazioni → Fonti e licenze → Dati OpenStreetMap** for this guide at the build's source revision. Keep that revision publicly accessible for each distributed build. Development builds without a recorded revision link to the guide on `main`, whose data can differ from local changes.
 
 ## Source and coverage
 

@@ -4,7 +4,7 @@ Updated 2026-10-12. **The selected architecture uses Expo, online services, loca
 
 ## Recommendation
 
-**Build an Expo / React Native / TypeScript application using MapLibre React Native, with keyless public services where permitted and versioned local packages for place enrichment and transit lookups. The implemented path uses compact JSON and local AsyncStorage; SQLite remains a measured-scale or update requirement decision. No app fork and no mandatory backend.**
+**Build an Expo / React Native / TypeScript application using MapLibre React Native, with keyless public services where permitted and versioned local packages for place enrichment. The implemented path uses compact JSON and local AsyncStorage; SQLite remains a measured-scale or update requirement decision. No app fork and no mandatory backend.**
 
 Expo supports rapid development of the map and search interface. MapLibre supplies native map rendering; online services remove the need to build or embed complete road/transit routing engines for the first version. Local favourites, cached information and regional business data improve privacy, responsiveness and resilience without making full offline navigation a requirement.
 
@@ -23,7 +23,7 @@ Implementation requires prioritization: a strong map/search/transit experience i
 | Address/name geocoding | Photon public service with bounded usage | Keyless, multilingual/typo-tolerant OSM search; best effort and throttling possible |
 | Food/shop discovery | Bundled compact Overture package with a local search catalog | Additional listings, category discovery and local query privacy; data quality and source licences still matter; native performance remains a gate |
 | Walking/cycling/driving route calculation | FOSSGIS public OSRM routes initially | Keyless profiles, documented usage policy; calculated routes, not live traffic or a navigation SDK |
-| Turin realtime | Direct GTT GTFS-RT + prepared static lookup data | Verified anonymous feeds; source/entity freshness and identity handling required |
+| Turin stops and departures | MATO/5T GraphQL on demand (nearby stops, boards, line search, alerts); bundled timetable and direct GTT feeds removed 2026-12-15 | Keyless and the same backend as planning; predictions carry no source timestamp; reuse terms, quota and SLA unverified |
 | Turin door-to-door transit planning | Evaluate direct MATO/5T GraphQL adapter | Actual itinerary response verified; reuse policy and reliable coverage remain a gate |
 | Favourites/preferences/diagnostics | Local AsyncStorage | No login/cloud account required; saved favourites currently retain place snapshots |
 | Active navigation | Local Expo Android module, pinned Ferrostar core, platform GPS/service and an installed offline Italian voice | Source implementation for four modes; speech requires a compatible offline Italian voice installed on the device, otherwise guidance remains visual; native engine/voice/screen-off runtime acceptance remains open |
@@ -32,7 +32,7 @@ These are swappable provider choices, not a requirement to install an elaborate 
 
 **No own server initially.** React Native can call these services directly; browser CORS is not a reason to add a proxy to a native phone app. Do not add a backend solely to hide an API key when the chosen defaults do not use keys. A future server may be justified for centralized data updates or controlled hosting, but it would introduce maintenance and operating costs.
 
-For the local POI/transit data, begin with a developer-generated, versioned Turin package shipped or manually imported with the APK. This is a modest data-preparation step, not running a live backend. Automate convenient package delivery only when the experience is useful.
+For the local POI data, begin with a developer-generated, versioned Turin package shipped or manually imported with the APK. This is a modest data-preparation step, not running a live backend. Automate convenient package delivery only when the experience is useful.
 
 ## Expo and Google-free Android compatibility
 

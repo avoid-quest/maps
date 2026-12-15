@@ -1,7 +1,7 @@
 /** Opt-in live smoke test. Sends the documented public Docks Dora/Porta Susa coordinates. */
 import { searchPlaces } from '../src/services/search';
 import { planRoute } from '../src/services/routing';
-import { getNearbyStops, getStopBoard, getTransitAlerts } from '../src/services/transit';
+import { fetchAreaStops, fetchStopBoard } from '../src/services/mato-transit';
 import { TURIN_CENTER } from '../src/services/geo';
 async function main() {
   const search = await searchPlaces('Docks Dora', { center: TURIN_CENTER });
@@ -13,11 +13,10 @@ async function main() {
       console.log('Route', { mode, distance: route.distanceMeters, duration: route.durationSeconds, points: route.geometry.length, legs: route.legs.map(l => ({ mode: l.mode, line: l.line, live: l.realTime })) });
     } catch (error) { console.log('Route error', mode, String(error)); process.exitCode = 1; }
   }
-  const stops = getNearbyStops(TURIN_CENTER, { limit: 3 });
+  const stops = (await fetchAreaStops(TURIN_CENTER)).slice(0, 3);
   for (const stop of stops) {
-    const board = await getStopBoard(stop.id);
-    console.log('Board', { stop: stop.name, code: stop.code, rows: board.rows.length, realtime: board.realtime, states: board.rows.map(row => row.gtt.realtime), notices: board.notices.map(notice => notice.code) });
+    const board = await fetchStopBoard(stop.id);
+    console.log('Board', { stop: stop.name, code: stop.code, rows: board.departures.length, states: board.departures.map(row => row.state), alerts: board.alerts.length });
   }
-  console.log('Alerts', (await getTransitAlerts(stops[0]?.id)).alerts.length);
 }
 void main().catch(error => { console.error(String(error)); process.exitCode = 1; });

@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,7 +14,7 @@ test('every wrapper between the sheet and its scrollers can shrink (scroll regre
   assert.match(sheet, /<BottomSheetScrollView style=\{SHRINKING_FILL\}/, 'SheetScrollView');
   assert.match(sheet, /style=\{\[SHRINKING_FILL, props\.style\]\}/, 'SheetFlatList');
   const taskSheet = read('features/app/TaskSheet.tsx');
-  assert.match(taskSheet, /<View key=\{detailKey\(tasks\)\} style=\{SHRINKING_FILL\}>/, 'the task content wrapper');
+  assert.match(taskSheet, /<View key=\{listKey\} style=\{SHRINKING_FILL\}>/, 'the task content wrapper');
   for (const [name, text] of [['Sheet.tsx', sheet], ['TaskSheet.tsx', taskSheet]] as const) {
     assert.doesNotMatch(text, /style=\{\{ flex: 1/, `${name} has no non-shrinking flex: 1 wrapper`);
   }

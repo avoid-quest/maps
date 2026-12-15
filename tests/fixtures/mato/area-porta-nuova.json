@@ -1,0 +1,452 @@
+{
+ "data": {
+  "stopsByRadius": {
+   "edges": [
+    {
+     "node": {
+      "distance": 70,
+      "stop": {
+       "gtfsId": "gtt:39",
+       "code": "39",
+       "name": "PORTA NUOVA",
+       "lat": 45.06256,
+       "lon": 7.67898,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "67",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "64",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "35",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "9B",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "SPX",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "52",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "9",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "61",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "M1S",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "6",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "33",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 160,
+      "stop": {
+       "gtfsId": "gtt:40",
+       "code": "40",
+       "name": "PORTA NUOVA",
+       "lat": 45.06285,
+       "lon": 7.67887,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "33",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "9",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "68",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "M1S",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "64",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "52",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "67",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 177,
+      "stop": {
+       "gtfsId": "gtt:39",
+       "code": "39",
+       "name": "PORTA NUOVA",
+       "lat": 45.06256,
+       "lon": 7.67898,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "67",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "64",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "35",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "9B",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "SPX",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "52",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "9",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "61",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "M1S",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "6",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "33",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 195,
+      "stop": {
+       "gtfsId": "gtt:253",
+       "code": "253",
+       "name": "PORTA NUOVA",
+       "lat": 45.06263,
+       "lon": 7.6775,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "58/",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "12",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4N",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "58",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 202,
+      "stop": {
+       "gtfsId": "3:000253",
+       "code": "000253",
+       "name": "To - Porta Nuova (Ingresso Via Sacchi)",
+       "lat": 45.06255999999954,
+       "lon": 7.677429999999529,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "282",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "275",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "284",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "285-275-282",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "285-275",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 205,
+      "stop": {
+       "gtfsId": "3:059693",
+       "code": "059693",
+       "name": "To-C.So",
+       "lat": 45.06319999999953,
+       "lon": 7.677299999999528,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "282",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "275",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "282-275",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "275-285",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "284",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 205,
+      "stop": {
+       "gtfsId": "gtt:3492",
+       "code": "3492",
+       "name": "PORTA NUOVA",
+       "lat": 45.06237,
+       "lon": 7.67718,
+       "vehicleMode": "TRAM",
+       "routes": [
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4N",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 224,
+      "stop": {
+       "gtfsId": "gtt:1830",
+       "code": "1830",
+       "name": "VITTORIO EMANUELE II CAP",
+       "lat": 45.06207,
+       "lon": 7.68068,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "61",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 230,
+      "stop": {
+       "gtfsId": "gtt:3582",
+       "code": "3582",
+       "name": "CARLO FELICE CAP",
+       "lat": 45.06371,
+       "lon": 7.67905,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "6",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "35",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68+",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 258,
+      "stop": {
+       "gtfsId": "3:000913",
+       "code": "000913",
+       "name": "Piazza Carlo Felice",
+       "lat": 45.06351999999954,
+       "lon": 7.680139999999532,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "Arriva-268",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 265,
+      "stop": {
+       "gtfsId": "2:830000219",
+       "code": null,
+       "name": "TORINO PORTA NUOVA",
+       "lat": 45.060971,
+       "lon": 7.677471,
+       "vehicleMode": "RAIL",
+       "routes": [
+        {
+         "shortName": "SFM",
+         "mode": "RAIL"
+        },
+        {
+         "shortName": "REG",
+         "mode": "RAIL"
+        },
+        {
+         "shortName": "RV",
+         "mode": "RAIL"
+        },
+        {
+         "shortName": "BUS",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "ICN",
+         "mode": "RAIL"
+        },
+        {
+         "shortName": "IC",
+         "mode": "RAIL"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 283,
+      "stop": {
+       "gtfsId": "gtt:3588",
+       "code": "3588",
+       "name": "VITTORIO EMANUELE II CAP",
+       "lat": 45.06362,
+       "lon": 7.67702,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "12",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

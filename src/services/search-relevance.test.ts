@@ -203,8 +203,11 @@ test("local-only policy makes no remote requests for names, misses, categories o
     for (const center of [docks, { latitude: 41.9028, longitude: 12.4964 }]) {
       for (const query of ["Amen", "zxq-no-such-place", "farmacie", "a"]) {
         const result = await searchPlaces(query, { center, policy: "local-only" });
-        assert.equal(result.source, "Overture Places locale");
-        assert.ok(result.places.every((place) => place.id.startsWith("overture:")));
+        assert.match(result.source, /^Overture Places locale(?: · OpenStreetMap locale)?$/);
+        assert.ok(result.places.every(place => /^(overture|osm):/.test(place.id) && !place.source.includes('Photon')));
+        for (const place of result.places.filter(place => place.source.includes('OpenStreetMap'))) {
+          assert.ok(place.provenance?.some(source => source.provider === 'BBBike'));
+        }
       }
     }
     assert.equal(requests, 0);
@@ -284,9 +287,9 @@ const lingotto = { latitude: 45.02615, longitude: 7.64989 };
 
 test("multi-word queries match words across name, address, category and neighbourhood", () => {
   const viaPo = searchLocalPlaces("farmacia via po", centre);
-  assert.ok(viaPo.length >= 4);
-  assert.ok(viaPo.slice(0, 4).every((place) => place.category === "pharmacy" && /^Via Po\b/i.test(place.address ?? "")), "pharmacies on Via Po lead");
-  assert.equal(viaPo[0]?.name, "Farmacia Po");
+  assert.equal(viaPo.length, 3);
+  assert.ok(viaPo.every((place) => place.category === "pharmacy" && place.amenity?.dispensing === 'yes' && /^Via Po\b/i.test(place.address ?? "")));
+  assert.equal(viaPo[0]?.id, "osm:N:4736054574");
   assert.deepEqual(searchLocalPlaces("farmacia in via po", centre).map((place) => place.id), viaPo.map((place) => place.id), "linking words are optional");
 
   const bars = searchLocalPlaces("bar san salvario", centre);
@@ -299,7 +302,9 @@ test("multi-word queries match words across name, address, category and neighbou
 
   const address = searchLocalPlaces("via nizza 230", centre);
   assert.ok(address.length >= 10);
-  assert.ok(address.slice(0, 10).every((place) => /Via Nizza,? 230/i.test(place.address ?? "")), "the numbered address leads");
+  assert.equal(address[0]?.kind, 'address');
+  assert.equal(address[0]?.name, 'Via Nizza 230');
+  assert.ok(address.slice(1, 10).every((place) => /Via Nizza,? 230/i.test(place.address ?? "")), "the matching businesses follow the numbered address");
   assert.ok(!searchLocalPlaces("via nizza 23", centre).slice(0, 10).some((place) => /Via Nizza,? 230/i.test(place.address ?? "")), "house numbers match exactly");
 });
 
@@ -321,7 +326,9 @@ test("Eataly Lingotto: Photon is asked once with the typed words, then with the 
     { geometry: { coordinates: [7.667453, 45.03535] }, properties: { osm_type: "W", osm_id: 96238045, osm_key: "shop", osm_value: "supermarket", type: "house", name: "Eataly", street: "Via Nizza", housenumber: "224", postcode: "10126", city: "Torino" } },
     { geometry: { coordinates: [7.683867, 45.067292] }, properties: { osm_type: "N", osm_id: 1478015126, osm_key: "amenity", osm_value: "restaurant", type: "house", name: "Eataly Lagrange", street: "Via Giuseppe Luigi Lagrange", housenumber: "3", postcode: "10123", city: "Torino" } },
   ];
-  assert.equal(searchLocalPlaces("Eataly Lingotto", centre).length, 0, "the local package has no Lingotto branch");
+  const [offline] = searchLocalPlaces("Eataly Lingotto", centre);
+  assert.equal(offline?.id, 'osm:W:96238045');
+  assert.ok(offline.openingHours);
   const original = global.fetch;
   const urls: URL[] = [];
   try {
@@ -332,15 +339,21 @@ test("Eataly Lingotto: Photon is asked once with the typed words, then with the 
     };
     const result = await searchPlaces("Eataly Lingotto", { center: centre, policy: "local-and-online" });
     assert.deepEqual(urls.map((url) => url.searchParams.get("q")), ["Eataly Lingotto", "Eataly"]);
-    assert.equal(urls[0]!.searchParams.get("lat"), String(centre.latitude));
+    assert.equal(urls[0]!.searchParams.get("lat"), "45.07");
+    assert.equal(urls[0]!.searchParams.get("lon"), "7.69");
     assert.equal(urls[1]!.searchParams.get("lat"), String(lingotto.latitude), "the retry is biased to the public neighbourhood node");
     assert.deepEqual(result.places.map((place) => place.name), ["Eataly"], "answers outside the neighbourhood are dropped");
     assert.equal(result.places[0]?.address, "Via Nizza 224, 10126 Torino");
+    assert.equal(result.places[0]?.openingHours, offline.openingHours);
+    assert.deepEqual(result.places[0]?.provenance, offline.provenance);
     assert.equal(result.places[0]?.kind, "place");
     assert.ok(Math.abs(result.places[0]!.distanceMeters! - distanceMeters(centre, result.places[0]!.coordinate)) < 1, "distance from the search centre, not the bias");
-    // Cached for five minutes: the same search makes no new request.
-    await searchPlaces("Eataly Lingotto", { center: centre, policy: "local-and-online" });
+    // Panning within the same approximate area reuses the result, but local
+    // distances are recomputed from the actual search centre.
+    const pan = { latitude: 45.07174823, longitude: 7.68857481 };
+    const repeated = await searchPlaces("Eataly Lingotto", { center: pan, policy: "local-and-online" });
     assert.equal(urls.length, 2);
+    assert.ok(Math.abs(repeated.places[0]!.distanceMeters! - distanceMeters(pan, repeated.places[0]!.coordinate)) < 1);
   } finally { global.fetch = original; }
 });
 

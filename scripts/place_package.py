@@ -4,7 +4,7 @@ This normalizes the existing application fields, not every raw Overture property
 Source objects retain every property, including explicit nulls and absent fields.
 The pinned input schema covers consumed fields. Raw version and basic_category
 remain extraction inspection fields; application categories come from taxonomy.
-No network access or transit-data writes occur in this module.
+No network access occurs in this module.
 """
 
 import datetime

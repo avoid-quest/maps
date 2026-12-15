@@ -1,3 +1,5 @@
+import type { RoadManeuver } from './road-maneuver';
+
 export interface Coordinate { latitude: number; longitude: number }
 export type TravelMode = 'walk' | 'bicycle' | 'car' | 'transit';
 export type TransitTime = { kind: 'now' } | { kind: 'depart-at' | 'arrive-by'; date: string; time: string };
@@ -11,13 +13,27 @@ export interface Place {
   kind?: PlaceKind;
   id: string; name: string; coordinate: Coordinate; category?: string | null; address?: string | null;
   website?: string | null; phone?: string | null; source: string; attributions: string[];
+  /** Source-supplied weekly schedule. It does not establish current opening status. */
+  openingHours?: string;
+  /** Source tags on mapped amenities. Missing fields are unknown. */
+  amenity?: {
+    /** The displayed name is a category label, never a business identity. */
+    unnamed?: true;
+    access?: 'yes' | 'permissive' | 'designated';
+    fee?: 'yes' | 'no';
+    dispensing?: 'yes' | 'no';
+  };
+  /** One or more contacts disagree across listings. Disputed values are omitted. */
+  conflictingContacts?: boolean;
+  /** Recheck a restored business against the local catalogue before offering its contacts. */
+  savedSnapshot?: true;
   dataUpdatedAt?: string; confidence?: number | null; operatingStatus?: string | null; distanceMeters?: number;
   fieldCorrections?: PlaceFieldCorrection[];
   /** Per-source records from the local package (dataset, licence, update_time, confidence), when known. */
   provenance?: Record<string, unknown>[];
 }
 export type SavedPlace = Place;
-export interface RouteStep { instruction: string; distanceMeters: number; coordinate?: Coordinate }
+export interface RouteStep { instruction: string; distanceMeters: number; coordinate?: Coordinate; maneuver?: RoadManeuver }
 export interface RouteStop {
   id: string; name: string; code?: string; coordinate?: Coordinate; platformCode?: string;
 }
@@ -41,7 +57,16 @@ export interface RoutePlan {
   walkingDurationSeconds: number; walkingDistanceMeters: number; waitingDurationSeconds: number; transferCount: number;
   geometry: Coordinate[]; legs: RouteLeg[]; source: string; warnings: string[]; fetchedAt: number;
 }
-export interface Stop { id: string; code: string; name: string; coordinate: Coordinate; lines: string[]; distanceMeters?: number }
+export type StopMode = 'metro' | 'tram' | 'bus' | 'rail';
+/** A MATO stop. `id` is its gtfsId (`gtt:472`); `code` is the public code, empty when none is published. */
+export interface Stop {
+  id: string; code: string; name: string; coordinate: Coordinate;
+  /** Public line names, when known. A journey or saved stop may list only the line it was opened for. */
+  lines: string[];
+  /** Leading mode among the serving routes, as supplied by MATO. */
+  mode?: StopMode;
+  distanceMeters?: number;
+}
 export type SearchPolicy = 'local-only' | 'local-and-online';
 export interface SearchOptions { center: Coordinate; signal?: AbortSignal; policy?: SearchPolicy }
 /** Coverage of the local package only; it never describes Photon coverage or completeness. */
@@ -55,15 +80,18 @@ export interface SearchResult {
   places: Place[]; warnings: string[]; source: string;
   coverage: PlaceCoverage; resultLimit: number; truncated: boolean;
 }
-export interface TransitAlert { id: string; title: string; description: string; url?: string; source: string }
-export interface TransitAlertSnapshot { alerts: TransitAlert[]; fetchedAt: number; sourceUpdatedAt?: number; source: string; warnings: string[] }
+export interface TransitAlert {
+  id: string; title: string; description: string; url?: string; source: string;
+  /** Matching published selectors for this stop. A route notice need not affect every trip or direction. */
+  target?: { scope: 'stop' | 'route' | 'general'; lines: string[] };
+}
 
 /**
  * Provider-neutral stop/station board model shared by online transit providers.
  * Each row carries its own provider, retrieval time and (only when the provider supplies one)
  * source update time. Never derive `sourceUpdatedAt` from the retrieval time.
  */
-export type TransitBoardProvider = 'transitous' | 'gtt';
+export type TransitBoardProvider = 'transitous';
 export type TransitRealtimeState =
   /** Realtime prediction with a provider-supplied source timestamp in `sourceUpdatedAt`. */
   | 'realtime-with-source-time'

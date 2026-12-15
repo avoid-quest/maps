@@ -1,87 +1,87 @@
-import test from "node:test";
-import assert from "node:assert/strict";
-import { IDENTITY_JOIN_NOTE, rowPresentation, visibleRows } from "./departure-status";
-import type { GttBoardRow } from "../../transit-data/board-model";
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import board472 from '../../../tests/fixtures/mato/board-472.json';
+import { parseStopBoard, type Departure } from '../../services/mato-transit';
+import {
+  boardStale, boardStatus, departedRow, departureDay, departureGroups, departureView, DUE_GRACE_MS, LABELS, STALE_AFTER_MS, visibleDepartures,
+} from './departure-status';
 
-const base: GttBoardRow = {
-  id: "gtt:T1:20261021:0:28800", provider: "gtt", upstream: { attribution: "Data source: GTT S.p.A. – Gruppo Torinese Trasporti" },
-  event: "arrival", mode: "tram", line: "4", headsign: "Falchera", stop: { id: "A", name: "Alfa" },
-  scheduledAt: 1_000_000, predictedAt: 1_120_000, timeBasis: "predicted", realtimeState: "realtime-with-source-time",
-  tripCancelled: false, retrievedAt: 1_000_000, sourceUpdatedAt: 1_000_000,
-  gtt: { routeId: "4U", tripId: "T1", serviceDate: "20261021", realtime: "fresh", delaySeconds: 120 },
+const NOW = Date.parse('2026-12-15T09:00:00Z');
+const base: Departure = {
+  id: 'trip:1', tripId: 'gtt:1U', serviceDate: '20261215', line: '15', mode: 'tram', headsign: 'BRISSOGNE', pattern: 'gtt:15U:0:03',
+  scheduledAt: NOW + 5 * 60_000, expectedAt: NOW + 5 * 60_000, state: 'scheduled', operator: 'GTT Servizio Urbano',
 };
+const predicted: Departure = { ...base, state: 'predicted', expectedAt: NOW + 8 * 60_000 };
 
-test("live arrival shows minutes, delay and realtime provenance, then ages without a refresh", () => {
-  const live = rowPresentation(base, 1_030_000);
-  assert.equal(live.live, true); assert.equal(live.timeText, "2 min");
-  assert.equal(live.statusText, "Arrivo previsto · ritardo 2 min");
-  assert.equal(live.provenance, "Tempo reale · GTT");
-  const stale = rowPresentation(base, 1_121_000);
-  assert.equal(stale.live, false); assert.equal(stale.row.realtimeState, "unknown");
-  assert.match(stale.statusText, /previsione di 2 min fa/);
-  assert.equal(stale.provenance, "Tempo reale · GTT");
-  const expired = rowPresentation(base, 1_000_000 + 31 * 60_000);
-  assert.equal(expired.provenance, "Programmato · GTT"); assert.equal(expired.row.predictedAt, undefined);
+test('a MATO prediction counts down without claiming confirmed live data; the timetable never counts down', () => {
+  const view = departureView(predicted, NOW, false);
+  assert.deepEqual([view.time, view.countdown, view.label, view.tone], ['8 min', 8, 'Previsione MATO', 'prediction']);
+  assert.match(view.detail!, /^ritardo 3 min · programmato \d\d:\d\d$/);
+  assert.equal(departureView({ ...predicted, expectedAt: predicted.scheduledAt + 20_000 }, NOW, false).detail, 'in orario');
+  assert.match(departureView({ ...predicted, expectedAt: NOW + 2 * 60_000 }, NOW, false).detail!, /^anticipo 3 min/);
+  const scheduled = departureView(base, NOW, false);
+  assert.deepEqual([scheduled.countdown, scheduled.label, scheduled.tone], [undefined, 'Programmato', 'scheduled']);
+  assert.match(scheduled.time, /^\d\d:\d\d$/);
+  assert.match(departureView({ ...predicted, expectedAt: NOW + 90 * 60_000 }, NOW, false).time, /^\d\d:\d\d$/, 'beyond the hour a clock time');
 });
 
-test("scheduled, metro, cancelled and skipped rows keep honest labels", () => {
-  const scheduled: GttBoardRow = { ...base, event: "departure", predictedAt: undefined, sourceUpdatedAt: undefined, timeBasis: "scheduled", realtimeState: "scheduled", gtt: { ...base.gtt, realtime: "no-trip-update", delaySeconds: undefined } };
-  assert.equal(rowPresentation(scheduled, 900_000).provenance, "Programmato · GTT");
-  assert.equal(rowPresentation(scheduled, 900_000).statusText, "Orario programmato · nessun dato in tempo reale");
-  const metro: GttBoardRow = { ...scheduled, mode: "metro", gtt: { ...scheduled.gtt, realtime: "not-provided", note: "Solo orari programmati — tempo reale non disponibile" } };
-  assert.equal(rowPresentation(metro, 900_000).statusText, "Solo orari programmati — tempo reale non disponibile");
-  const cancelled: GttBoardRow = { ...scheduled, realtimeState: "cancelled", tripCancelled: true, sourceUpdatedAt: 1_000_000, gtt: { ...scheduled.gtt, realtime: "cancelled" } };
-  assert.equal(rowPresentation(cancelled, 1_010_000).timeText, "—");
-  assert.match(rowPresentation(cancelled, 1_010_000).statusText, /^Corsa cancellata/);
-  const skipped: GttBoardRow = { ...cancelled, tripCancelled: false, gtt: { ...cancelled.gtt, realtime: "skipped" } };
-  assert.match(rowPresentation(skipped, 1_010_000).statusText, /^Fermata soppressa per questa corsa/);
+test('a due vehicle stays 60 s as “Atteso ora”; a timetable time leaves as it passes', () => {
+  const due = { ...predicted, expectedAt: NOW - 30_000 };
+  assert.equal(departureView(due, NOW, false).time, 'Atteso ora');
+  assert.equal(departedRow(due, NOW), false);
+  assert.equal(departedRow(due, NOW - 30_000 + DUE_GRACE_MS + 1), true);
+  assert.equal(departedRow({ ...base, scheduledAt: NOW - 1 }, NOW), true);
+  assert.equal(departedRow({ ...base, state: 'cancelled', scheduledAt: NOW - 1 }, NOW), true);
 });
 
-test("uncertain predictions are not plain countdowns", () => {
-  const uncertain: GttBoardRow = { ...base, gtt: { ...base.gtt, uncertaintySeconds: 600 } };
-  const view = rowPresentation(uncertain, 1_030_000);
-  assert.ok(view.timeText.startsWith("~"), view.timeText);
-  assert.match(view.statusText, /±10 min/);
-  assert.equal(rowPresentation({ ...base, gtt: { ...base.gtt, uncertaintySeconds: 30 } }, 1_030_000).timeText, "2 min");
+test('a stale board stops counting down and marks old predictions approximate', () => {
+  const board = { fetchedAt: NOW - STALE_AFTER_MS - 1 };
+  assert.equal(boardStale(board, NOW), true);
+  assert.equal(boardStale({ fetchedAt: NOW - STALE_AFTER_MS }, NOW), false);
+  assert.equal(boardStale({ fetchedAt: NOW + 120_000 }, NOW), true, 'a clock moved backwards is not current data');
+  const view = departureView(predicted, NOW, true);
+  assert.deepEqual([view.countdown, view.label, view.tone], [undefined, LABELS.stalePrediction, 'stale']);
+  assert.match(view.time, /^~\d\d:\d\d$/);
+  assert.match(departureView({ ...predicted, expectedAt: NOW - 10_000 }, NOW, true).time, /^~/, 'never “Atteso ora” from old data');
 });
 
-test("an aging cancellation report is shown with its age, then as no longer current", () => {
-  const cancelled: GttBoardRow = { ...base, event: "departure", predictedAt: undefined, timeBasis: "scheduled", realtimeState: "cancelled", tripCancelled: true,
-    gtt: { ...base.gtt, realtime: "cancelled", delaySeconds: undefined, report: { kind: "cancelled", reportedAt: 1_000_000 } } };
-  assert.match(rowPresentation(cancelled, 1_060_000).statusText, /^Corsa cancellata/);
-  const stale = rowPresentation(cancelled, 1_000_000 + 5 * 60_000);
-  assert.notEqual(stale.timeText, "—", "no longer a definite cancellation");
-  assert.match(stale.statusText, /^Cancellazione segnalata 5 min fa, non confermata/);
-  assert.equal(stale.provenance, "Tempo reale · GTT");
-  const expired = rowPresentation(cancelled, 1_000_000 + 40 * 60_000);
-  assert.match(expired.statusText, /^Cancellazione segnalata 40 min fa, non più attuale/);
-  assert.equal(expired.provenance, "Programmato · GTT");
-  assert.notEqual(expired.timeText, "—", "the scheduled time is shown again");
+test('a cancelled trip says so and keeps its timetable time', () => {
+  const view = departureView({ ...base, state: 'cancelled' }, NOW, false);
+  assert.deepEqual([view.time, view.label, view.tone], ['—', 'Corsa cancellata', 'cancelled']);
+  assert.match(view.detail!, /^Programmato \d\d:\d\d$/);
 });
 
-test("calendar-extension and identity-joined rows explain their provenance", () => {
-  const extension: GttBoardRow = { ...base, gtt: { ...base.gtt, joinedBy: "identity", calendar: "realtime-identity", note: "Corsa fuori dal calendario installato: orari del pacchetto, abbinati alla corsa in tempo reale GTT per linea, direzione, percorso e partenza." } };
-  const view = rowPresentation(extension, 1_030_000);
-  assert.equal(view.live, true);
-  assert.match(view.note ?? "", /fuori dal calendario installato/);
-  assert.equal(rowPresentation({ ...base, gtt: { ...base.gtt, joinedBy: "identity" } }, 1_030_000).note, IDENTITY_JOIN_NOTE);
-  assert.equal(rowPresentation(base, 1_030_000).note, undefined, "trip_id joins need no note");
+test('board status states the fetch time, staleness, missing connection and timetable-only rows', () => {
+  const fetchedAt = Date.parse('2026-12-15T08:59:00Z');
+  assert.deepEqual(boardStatus({ fetchedAt }, [predicted], NOW), { text: 'Aggiornato alle 09:59', caution: false });
+  assert.deepEqual(boardStatus({ fetchedAt }, [base], NOW), { text: 'Aggiornato alle 09:59 · solo orari programmati', caution: false });
+  assert.deepEqual(boardStatus({ fetchedAt: NOW - 10 * 60_000 }, [predicted], NOW), { text: 'Aggiornato alle 09:50 · da aggiornare', caution: true });
+  assert.equal(boardStatus({ fetchedAt }, [predicted], NOW, 'offline').text, 'Dati delle 09:59 · senza connessione');
+  assert.equal(boardStatus({ fetchedAt }, [], NOW, 'failed').text, 'Dati delle 09:59 · aggiornamento non riuscito');
+  assert.match(boardStatus({ fetchedAt: Date.parse('2026-12-14T22:30:00Z') }, [], Date.parse('2026-12-14T23:30:00Z'), 'offline').text,
+    /^Dati del 14 dic 2026 alle 23:30/, 'Europe/Rome is already the next day');
 });
 
-test("departed rows disappear at render time; notes need live data behind them", () => {
-  const scheduledPast: GttBoardRow = { ...base, predictedAt: undefined, sourceUpdatedAt: undefined, scheduledAt: 900_000, realtimeState: "scheduled", timeBasis: "scheduled", gtt: { ...base.gtt, realtime: "no-trip-update" } };
-  assert.deepEqual(visibleRows([base, scheduledPast], 1_000_000).map(row => row.id), [base.id], "a scheduled time 100 s ago is gone");
-  assert.equal(visibleRows([base], 1_000_000 + 31 * 60_000).length, 0, "an expired prediction falls back to its past scheduled time");
-  const extension: GttBoardRow = { ...base, gtt: { ...base.gtt, joinedBy: "identity", calendar: "realtime-identity", note: "Corsa fuori dal calendario installato" } };
-  assert.equal(rowPresentation(extension, 1_000_000 + 31 * 60_000).note, undefined, "no live-match note once the realtime expired");
+test('adjacent timetable rows of one line and direction share a row; predictions and cancellations never do', () => {
+  const at = (minutes: number, extra: Partial<Departure> = {}): Departure =>
+    ({ ...base, id: String(minutes), scheduledAt: NOW + minutes * 60_000, expectedAt: NOW + minutes * 60_000, ...extra });
+  const groups = departureGroups([at(1), at(5), at(9), at(12), at(13, { state: 'predicted' }), at(14), at(15, { headsign: 'ALTRO' })]);
+  assert.deepEqual(groups.map(group => group.times?.length ?? 0), [3, 1, 0, 1, 1]);
+  assert.deepEqual(departureGroups([at(1), at(1.5)]).map(group => group.times?.length), [1, 1], 'times less than a minute apart stay separate');
+  const midnight = Date.parse('2026-12-15T22:59:00Z') - NOW;
+  assert.equal(departureGroups([at(midnight / 60_000), at(midnight / 60_000 + 2)]).length, 2, 'never across midnight in Rome');
 });
 
-test('a timetable-only row reads as one quiet line that still says there is no realtime', async () => {
-  const { rowStatusLines } = await import('./departure-status');
-  const scheduledView = { statusText: 'Orario programmato · nessun dato in tempo reale', provenance: 'Programmato · GTT' } as Parameters<typeof rowStatusLines>[0];
-  assert.deepEqual(rowStatusLines(scheduledView), { provenance: 'Programmato, senza tempo reale · GTT' });
-  const live = { statusText: 'Partenza prevista · in orario', provenance: 'Tempo reale · GTT' } as Parameters<typeof rowStatusLines>[0];
-  assert.deepEqual(rowStatusLines(live), { status: 'Partenza prevista · in orario', provenance: 'Tempo reale · GTT' }, 'other rows keep both lines');
-  const reported = { statusText: 'Cancellazione segnalata 3 min fa, non più attuale · Programmato 12:30', provenance: 'Programmato · GTT' } as Parameters<typeof rowStatusLines>[0];
-  assert.equal(rowStatusLines(reported).status, reported.statusText, 'an expired report keeps its explanation');
+test('recorded rows stay visible until their time and respect the per-pattern completeness cutoff', () => {
+  const board = parseStopBoard(board472.data as never, Date.parse('2026-12-15T00:23:44Z'));
+  const early = Date.parse('2026-12-15T03:00:00Z');
+  assert.equal(visibleDepartures(board, early).length, 15);
+  assert.equal(visibleDepartures(board, Date.parse('2026-12-15T04:00:00Z')).length, 10, 'passed timetable rows are dropped between refreshes');
+  assert.ok(visibleDepartures(board, early, '13').every(row => row.line === '13'));
+});
+
+test('a stop can show tomorrow’s first service with its day', () => {
+  assert.equal(departureDay(NOW + 3600_000, NOW), undefined);
+  assert.equal(departureDay(Date.parse('2026-12-15T23:30:00Z'), NOW), 'Domani');
+  assert.equal(departureDay(Date.parse('2026-12-17T08:00:00Z'), NOW), '17/12');
 });

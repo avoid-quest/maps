@@ -23,6 +23,58 @@ class TransitJourneyEngineTest {
   private fun transit(update: TransitUpdate) = update.fields["transit"] as Map<*, *>
   private fun phase(update: TransitUpdate) = transit(update)["phase"]
 
+  @Test fun explicitProgressSurvivesInterruptionsButPositionAndProximityDoNot() {
+    val plan = plan(leg(0, false), leg(1, true), leg(2, false), leg(3, true), leg(4, false))
+    var engine = TransitJourneyEngine(plan) { now }
+    for ((confirmation, expected) in listOf(
+      "walk-complete" to "board", "board" to "ride", "alight" to "transfer",
+      "walk-complete" to "board", "board" to "ride", "alight" to "walk",
+    )) {
+      engine.confirm(confirmation)
+      if (expected == "ride") {
+        assertEquals("alight", phase(engine.onLocation(45.01, 7.0, 5.0)))
+        assertEquals("ride", phase(engine.positionLost()))
+        assertEquals("alight", phase(engine.onLocation(45.01, 7.0, 5.0)))
+      }
+      engine = TransitJourneyEngine(plan, resume = engine.checkpoint()) { now }
+      assertEquals(expected, phase(engine.snapshot()))
+      assertNull(engine.snapshot().fields["distanceToManeuverMeters"])
+    }
+    assertTrue(engine.confirm("walk-complete").completed)
+    assertNull(engine.checkpoint())
+  }
+
+  @Test fun resumeRejectsInvalidCheckpointsAndKeepsSameVehicleLegsTogether() {
+    val plan = plan(leg(0, false), leg(1, true), leg(2, true) + ("interlineWithPreviousLeg" to true))
+    listOf(TransitCheckpoint(0, true), TransitCheckpoint(2, false), TransitCheckpoint(3, true), TransitCheckpoint(-1, false)).forEach { checkpoint ->
+      assertThrows(IllegalArgumentException::class.java) { TransitJourneyEngine(plan, resume = checkpoint) { now } }
+    }
+    val resumed = TransitJourneyEngine(plan, resume = TransitCheckpoint(1, true)) { now }
+    assertEquals("ride", phase(resumed.snapshot()))
+    assertEquals(listOf(1, 2), transit(resumed.snapshot())["sourceLegIndices"])
+    assertTrue(resumed.confirm("alight").completed)
+  }
+
+  @Test fun undoRestoresOnlyTheLastConfirmationAndNeverReopensACompletedJourney() {
+    val engine = engine(leg(0, false), leg(1, true), leg(2, false))
+    assertEquals(false, transit(engine.snapshot())["canUndo"])
+    engine.confirm("walk-complete")
+    assertEquals(true, transit(engine.snapshot())["canUndo"])
+    assertEquals("walk", phase(engine.confirm("undo")))
+    assertEquals(false, transit(engine.snapshot())["canUndo"])
+    engine.confirm("walk-complete")
+    engine.confirm("board")
+    assertEquals("board", phase(engine.confirm("undo")))
+    assertEquals("board", phase(engine.confirm("undo")))
+    engine.confirm("board")
+    engine.confirm("alight")
+    assertEquals("ride", phase(engine.confirm("undo")))
+    assertEquals(TransitCheckpoint(1, true), engine.checkpoint())
+    engine.confirm("alight")
+    assertTrue(engine.confirm("walk-complete").completed)
+    assertTrue(engine.confirm("undo").completed)
+  }
+
   @Test fun proximityCannotBoardAlightOrCompleteWalking() {
     val engine = engine(leg(0, false, origin, stop), leg(1, true, stop, destination))
     assertEquals("walk", phase(engine.snapshot()))
@@ -40,6 +92,50 @@ class TransitJourneyEngineTest {
     assertNull(engine.onLocation(45.01, 7.0, 5.0).announcement)
     assertTrue(engine.confirm("alight").completed)
     assertNull(engine.confirm("alight").announcement)
+  }
+
+  @Test fun walkingWithoutATraceDoesNotDirectTheRiderToAnImaginaryMapPath() {
+    val walk = leg(0, false)
+    for (geometry in listOf(emptyList(), listOf(origin), listOf(origin, origin))) {
+      val noTrace = engine(walk + ("geometry" to geometry), leg(1, true))
+      assertTrue(noTrace.snapshot().fields["instruction"].toString().contains("Traccia non disponibile"))
+    }
+    val traced = engine(walk, leg(1, true))
+    assertTrue(traced.snapshot().fields["instruction"].toString().contains("senza indicazioni di svolta"))
+    val lastWalk = engine(leg(0, true), leg(1, false) + ("to" to "Destinazione"))
+    lastWalk.confirm("board")
+    assertTrue(lastWalk.confirm("alight").announcement!!.startsWith("Raggiungi la destinazione a piedi."))
+  }
+
+  @Test fun walkingTransfersAreIndicativeEvenWithTwoValidGeometryPoints() {
+    val transfer = leg(1, false) + mapOf("distanceMeters" to 86.0, "to" to "TORINO LINGOTTO")
+    val journey = engine(leg(0, true), transfer, leg(2, true))
+    journey.confirm("board")
+    val change = journey.confirm("alight")
+    assertEquals("transfer", phase(change))
+    assertEquals(change.announcement, change.fields["instruction"])
+    assertTrue(change.announcement!!.contains("TORINO LINGOTTO"))
+    assertTrue(change.announcement.contains("Traccia indicativa"))
+    assertTrue(change.announcement.contains("segnaletica"))
+    assertFalse(change.announcement.contains("Segui la traccia"))
+    assertEquals("transfer", phase(journey.onLocation(45.01, 7.0, 5.0)))
+    assertEquals("board", phase(journey.confirm("walk-complete")))
+  }
+
+  @Test fun aMissedConnectionPromptsVerificationWithoutAssumingThatTheVehicleHasGone() {
+    val journey = engine(leg(0, true), leg(1, false), leg(2, true) + ("headsign" to "Falchera"))
+    journey.confirm("board")
+    journey.confirm("alight")
+    now += 1_260_001
+    val missed = journey.confirm("walk-complete")
+    assertTrue(missed.announcement!!.contains("orario previsto"))
+    assertTrue(missed.announcement.contains("Verifica"))
+    assertTrue(missed.announcement.contains("linea 4, direzione Falchera"))
+    val nearby = journey.onLocation(45.0, 7.0, 5.0)
+    assertEquals("board", phase(nearby))
+    assertTrue(nearby.announcement!!.contains("orario previsto"))
+    assertFalse(nearby.announcement.contains("Prendi"))
+    assertEquals("ride", phase(journey.confirm("board")))
   }
 
   @Test fun missingGeometryAndPoorGpsStillAllowHonestManualProgress() {
@@ -62,7 +158,8 @@ class TransitJourneyEngineTest {
     engine.onLocation(45.0, 7.0, 5.0)
     engine.confirm("board")
     val approach = engine.onLocation(45.008, 7.0, 5.0)
-    assertTrue(approach.announcement!!.contains("Preparati"))
+    assertTrue(approach.announcement!!.contains("300 metri in linea d’aria"))
+    assertFalse(approach.announcement.contains("avvicinando"))
     assertNull(engine.onLocation(45.008, 7.0, 5.0).announcement)
     assertEquals("ride", phase(engine.onLocation(45.0095, 7.0, 35.0)))
     val coarse = engine.onLocation(45.0095, 7.0, 50.0)
@@ -73,6 +170,21 @@ class TransitJourneyEngineTest {
     assertEquals("alight", phase(engine.onLocation(45.0095, 7.0, 5.0)))
   }
 
+  @Test fun aNearCueCannotBeFollowedByAnEarlierApproachCueAfterAPassOrSignalLoss() {
+    val engine = engine(leg(0, true))
+    engine.confirm("board")
+    val near = engine.onLocation(45.01, 7.0, 5.0)
+    assertEquals("alight", phase(near))
+    assertTrue(near.announcement!!.contains("vicino"))
+    val past = engine.onLocation(45.012, 7.0, 5.0)
+    assertEquals("ride", phase(past))
+    assertNull(past.announcement)
+    engine.positionLost()
+    assertNull(engine.onLocation(45.012, 7.0, 5.0).announcement)
+    assertNull(engine.onLocation(45.01, 7.0, 5.0).announcement)
+    assertTrue(engine.confirm("alight").completed)
+  }
+
   @Test fun firstFixNearBoardingStopSpeaksTheSelectedLineAndDirection() {
     val engine = engine(leg(0, true) + ("headsign" to "Falchera"))
     val near = engine.onLocation(45.0, 7.0, 5.0)
@@ -81,6 +193,7 @@ class TransitJourneyEngineTest {
     assertTrue(near.announcement!!.contains("Fermata 0"))
     assertTrue(near.announcement.contains("linea 4"))
     assertTrue(near.announcement.contains("direzione Falchera"))
+    assertFalse(near.announcement.contains("Prendi"))
     assertTrue(near.announcement.contains("conferma solo dopo essere salito"))
     assertNull(engine.onLocation(45.0, 7.0, 5.0).announcement)
     assertEquals("ride", phase(engine.confirm("board")))
@@ -204,7 +317,7 @@ class TransitJourneyEngineTest {
     val engine = engine(route)
     engine.confirm("board")
     assertEquals(true, transit(engine.snapshot())["proximityAvailable"])
-    assertTrue(engine.onLocation(45.008, 7.0, 5.0).announcement!!.contains("Preparati"))
+    assertTrue(engine.onLocation(45.008, 7.0, 5.0).announcement!!.contains("300 metri"))
     assertEquals("alight", phase(engine.onLocation(45.01, 7.0, 5.0)))
   }
 
@@ -219,7 +332,7 @@ class TransitJourneyEngineTest {
       assertEquals(true, transit(engine.snapshot())["proximityAvailable"])
       val approaching = engine.onLocation(b.getValue("latitude"), b.getValue("longitude"), 5.0)
       assertEquals("ride", phase(approaching))
-      assertTrue(approaching.announcement!!.contains("Preparati"))
+      assertTrue(approaching.announcement!!.contains("300 metri"))
       assertEquals("alight", phase(engine.onLocation(45.0, 7.0, 5.0)))
       assertTrue(engine.confirm("alight").completed)
     }
@@ -257,13 +370,31 @@ class TransitJourneyEngineTest {
     assertEquals(now - 300_000, transit(journey.snapshot())["nextBoardingAt"])
   }
 
-  @Test fun departedServiceIsFollowableButCancelledServiceStillRequiresReplanning() {
-    // The rider may already be aboard; the interface flags the passed departure and offers a refresh.
+  @Test fun newStartsRecheckTheFirstVehicleAfterPermissionWaitWithoutInvalidatingAnActiveRide() {
+    val access = leg(0, false)
+    for (status in listOf("scheduled", "prediction")) {
+      val first = leg(1, true) + mapOf("timingStatus" to status, "scheduledDepartureAt" to now)
+      val plan = plan(access, first, leg(2, false), leg(3, true))
+      assertTrue(firstBoardingAvailable(plan, now + 660_000))
+      assertFalse(firstBoardingAvailable(plan, now + 660_001))
+      val active = TransitJourneyEngine(plan) { now }
+      active.confirm("walk-complete")
+      active.confirm("board")
+      val resumed = TransitJourneyEngine(plan, resume = active.checkpoint()) { now + 660_001 }
+      assertEquals("ride", phase(resumed.snapshot()))
+      assertEquals(now + 1_800_000, resumed.nextBoardingAt())
+    }
+    assertFalse(firstBoardingAvailable(plan(access), now))
+    assertFalse(firstBoardingAvailable(plan(leg(0, true) - "departureAt"), now))
+  }
+
+  @Test fun departedServiceCanResumeButCancelledServiceStillRequiresReplanning() {
     val departed = leg(0, true) + mapOf(
       "departureAt" to now - 1_200_000, "arrivalAt" to now + 600_000, "durationSeconds" to 1_800.0,
     )
-    assertEquals("board", phase(engine(departed).snapshot()))
-    assertEquals("board", phase(engine(departed + ("timingStatus" to "prediction")).snapshot()))
+    val checkpoint = TransitCheckpoint(0, true)
+    assertEquals("ride", phase(TransitJourneyEngine(plan(departed), resume = checkpoint) { now }.snapshot()))
+    assertEquals("ride", phase(TransitJourneyEngine(plan(departed + ("timingStatus" to "prediction")), resume = checkpoint) { now }.snapshot()))
     assertThrows(IllegalArgumentException::class.java) { engine(departed + ("timingStatus" to "cancelled")) }
   }
 

@@ -1,5 +1,5 @@
-import packedPlaces from '../data/places.compact.json';
 import type { Place, PlaceCoverage, PlaceFieldCorrection } from '../domain/types';
+import { readPack } from './data-packs';
 
 const COLUMNS = ['id', 'name', 'latitude', 'longitude', 'categoryRef', 'confidence', 'operatingStatus', 'address', 'website', 'phone', 'sourceRefs'];
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
@@ -10,15 +10,60 @@ type Row = [string, string, number, number, number, number | null, string | null
 
 export type PlaceSearchEntry = Readonly<Omit<Place, 'coordinate' | 'attributions' | 'fieldCorrections'>> & {
   readonly coordinate: Readonly<Place['coordinate']>;
+  readonly aliases?: readonly string[];
   readonly hierarchy: readonly string[];
   readonly attributions: readonly string[];
 };
 export interface CatalogPlace extends Place { hierarchy: string[]; provenance: SourceTemplate[] }
 export interface PlaceCatalog {
+  /** Bulk enumeration is for package validation and generating the search index. */
   readonly entries: readonly PlaceSearchEntry[];
   readonly metadata: Readonly<{ release: string; bounds: Readonly<PlaceCoverage['bounds']>; count: number; inputSha256: string }>;
   /** Decode a fresh complete record; callers cannot mutate the package through the returned object. */
   materialize(id: string): CatalogPlace | undefined;
+}
+
+export interface IndexedCatalog extends PlaceCatalog {
+  at(row: number): PlaceSearchEntry;
+  latitude(row: number): number;
+  longitude(row: number): number;
+}
+
+/** The APK already contains checked row numbers. Decode only hits, remembering their
+ * original positions so a detail or combined result need never scan the database. */
+export function catalogRows(
+  metadata: PlaceCatalog['metadata'],
+  source: Pick<IndexedCatalog, 'latitude' | 'longitude' | 'at'> & {
+    id(row: number): string;
+    details(row: number): CatalogPlace;
+  },
+): IndexedCatalog {
+  const positions = new Map<string, number>();
+  let all: readonly PlaceSearchEntry[] | undefined;
+  const at = (row: number) => {
+    if (all) return all[row]!;
+    const place = source.at(row);
+    positions.set(place.id, row);
+    return place;
+  };
+  return Object.freeze({
+    metadata: Object.freeze(metadata), latitude: source.latitude, longitude: source.longitude, at,
+    get entries() {
+      return all ??= Object.freeze(Array.from({ length: metadata.count }, (_, row) => at(row)));
+    },
+    materialize(id: string) {
+      // Direct access by id is also supported for callers with no preceding search.
+      let position = positions.get(id);
+      if (position === undefined) {
+        for (let row = 0; row < metadata.count; row++) if (source.id(row) === id) {
+          position = row;
+          positions.set(id, row);
+          break;
+        }
+      }
+      return position === undefined ? undefined : source.details(position);
+    },
+  });
 }
 
 function invariant(condition: unknown): asserts condition {
@@ -79,7 +124,7 @@ export function correctionAttribution(correction: PlaceFieldCorrection): string 
  * On success, takes ownership of retained compact rows and dictionaries: callers must not mutate
  * those inputs afterward. Exposed catalog values are frozen; materialized details are fresh copies.
  */
-export function createPlaceCatalog(value: unknown): PlaceCatalog {
+function readPlaceCatalog(value: unknown, validateRows: boolean): IndexedCatalog {
   invariant(object(value) && value.schemaVersion === 1);
   invariant(Array.isArray(value.columns) && value.columns.length === COLUMNS.length && value.columns.every((column, i) => column === COLUMNS[i]));
   invariant(typeof value.release === 'string' && value.release.length > 0);
@@ -93,12 +138,12 @@ export function createPlaceCatalog(value: unknown): PlaceCatalog {
   for (const category of value.categories) {
     invariant(Array.isArray(category) && category.length === 2 && textOrNull(category[0]) && Array.isArray(category[1]) && category[1].every((item: unknown) => typeof item === 'string'));
   }
-  for (const template of value.sourceTemplates) {
+  if (validateRows) for (const template of value.sourceTemplates) {
     invariant(object(template) && jsonValue(template) && !('record_id' in template) && !('confidence' in template));
     invariant(typeof template.dataset === 'string' && template.dataset.length > 0 && typeof template.license === 'string' && template.license.length > 0);
     invariant(template.update_time === undefined || textOrNull(template.update_time));
   }
-  for (const source of value.sources) {
+  if (validateRows) for (const source of value.sources) {
     invariant(Array.isArray(source) && (source.length === 3 || source.length === 4));
     invariant(reference(source[0], value.sourceTemplates.length) && textOrNull(source[1]) && numberOrNull(source[2]));
     const mask: unknown = source.length === 3 ? 3 : source[3];
@@ -109,10 +154,10 @@ export function createPlaceCatalog(value: unknown): PlaceCatalog {
   const templates = value.sourceTemplates as SourceTemplate[];
   const sources = value.sources as Source[];
   const corrections = phoneCorrections(value.phoneOverrides);
-  const rows = new Map<string, Row>();
+  const rows = value.places as Row[];
+  const ids = new Set<string>();
   const attributionLists = new Map<string, readonly string[]>();
-  const entries: PlaceSearchEntry[] = [];
-  for (const candidate of value.places) {
+  if (validateRows) for (const candidate of value.places) {
     invariant(Array.isArray(candidate) && (candidate.length === 11 || candidate.length === 12));
     invariant(typeof candidate[0] === 'string' && candidate[0].length > 0 && typeof candidate[1] === 'string' && candidate[1].trim().length > 0);
     invariant(typeof candidate[2] === 'number' && Number.isFinite(candidate[2]) && candidate[2] >= south && candidate[2] <= north);
@@ -124,32 +169,40 @@ export function createPlaceCatalog(value: unknown): PlaceCatalog {
     const mask = contactMask(row);
     invariant((mask & 1 || row[7] === null) && (mask & 2 || row[8] === null) && (mask & 4 || row[9] === null));
     const id = `overture:${row[0]}`;
-    invariant(!rows.has(id));
-    rows.set(id, row);
-    const [category, hierarchy] = categories[row[4]]!;
-    const notices = row[10].map((ref) => {
-      const template = templates[sources[ref]![0]]!;
-      return `${template.dataset} · ${template.license}`;
-    });
+    invariant(!ids.has(id));
+    ids.add(id);
     const correction = corrections.get(id);
-    if (correction) {
-      invariant((mask & 4) && row[9] === correction.value);
-      notices.push(correctionAttribution(correction));
-    }
-    const key = JSON.stringify(notices);
-    const attributions = attributionLists.get(key) ?? Object.freeze(notices);
-    attributionLists.set(key, attributions);
-    entries.push(Object.freeze({ id, name: row[1], coordinate: Object.freeze({ latitude: row[2], longitude: row[3] }), category, hierarchy,
-      confidence: row[5], source: 'Overture Places', attributions, ...contacts(row) }));
+    if (correction) invariant((mask & 4) && row[9] === correction.value);
   }
-  invariant([...corrections.keys()].every((id) => rows.has(id)));
+  if (validateRows) invariant([...corrections.keys()].every(id => ids.has(id)));
   for (const [, hierarchy] of categories) Object.freeze(hierarchy);
-  return Object.freeze({
-    entries: Object.freeze(entries),
-    metadata: Object.freeze({ release: value.release, bounds: Object.freeze([...bounds] as PlaceCoverage['bounds']), count: entries.length, inputSha256: value.inputSha256 }),
-    materialize(id: string) {
-      const row = rows.get(id);
-      if (!row) return undefined;
+  const placeId = (position: number) => 'overture:' + rows[position]![0];
+  return catalogRows({
+    release: value.release, bounds: Object.freeze([...bounds] as PlaceCoverage['bounds']),
+    count: rows.length, inputSha256: value.inputSha256,
+  }, {
+    id: placeId,
+    latitude: position => rows[position]![2],
+    longitude: position => rows[position]![3],
+    at(position) {
+      const row = rows[position]!;
+      const id = placeId(position);
+      const [category, hierarchy] = categories[row[4]]!;
+      const notices = row[10].map((ref) => {
+        const template = templates[sources[ref]![0]]!;
+        return `${template.dataset} · ${template.license}`;
+      });
+      const correction = corrections.get(id);
+      if (correction) notices.push(correctionAttribution(correction));
+      const key = JSON.stringify(notices);
+      const attributions = attributionLists.get(key) ?? Object.freeze(notices);
+      attributionLists.set(key, attributions);
+      return Object.freeze({ id, name: row[1], coordinate: Object.freeze({ latitude: row[2], longitude: row[3] }), category, hierarchy,
+        confidence: row[5], source: 'Overture Places', attributions, ...contacts(row) });
+    },
+    details(position) {
+      const row = rows[position]!;
+      const id = placeId(position);
       const [category, hierarchy] = categories[row[4]]!;
       const correction = corrections.get(id);
       const provenance: SourceTemplate[] = row[10].map((ref) => {
@@ -170,4 +223,16 @@ export function createPlaceCatalog(value: unknown): PlaceCatalog {
   });
 }
 
-export const placeCatalog = createPlaceCatalog(packedPlaces);
+export function createPlaceCatalog(value: unknown): IndexedCatalog {
+  return readPlaceCatalog(value, true);
+}
+
+// Only this bundled, signed input uses the prevalidated path. The generator and tests
+// validate every row and reference before comparing the index byte for byte.
+let bundled: IndexedCatalog | undefined;
+export const readBundledPlaces = () => bundled ??= readPlaceCatalog(readPack('places.compact'), false);
+export const placeCatalog: PlaceCatalog = Object.freeze({
+  get entries() { return readBundledPlaces().entries; },
+  get metadata() { return readBundledPlaces().metadata; },
+  materialize(id: string) { return readBundledPlaces().materialize(id); },
+});

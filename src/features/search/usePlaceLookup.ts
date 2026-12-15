@@ -1,55 +1,36 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useMemo } from 'react';
 import type { Coordinate, Place, SearchPolicy } from '../../domain/types';
-import { searchLocalResult, searchPlaces } from '../../services';
-import { searchPreferences } from '../../services/search-preferences';
-import { endpointStops, searchTransit, stopAsPlace } from '../../services/transit-search';
-import { catalogVersion, subscribeCatalog } from '../../transit-data/stop-catalog';
+import type { PinNames } from '../../services/pin-names';
+import { endpointStops, stopAsPlace } from '../../services/transit-search';
+import { useAppActive } from '../app/useAppActive';
+import type { DeviceLocation } from '../map/useDeviceLocation';
+import { stopsAfter } from './search-rows';
+import { usePlaceResults } from './usePlaceResults';
 
 export interface PlaceLookup {
+  center: Coordinate;
   places: Place[];
   policy: SearchPolicy;
   searching: boolean;
   error: string;
+  onlineLookup: boolean;
+  onlinePaused: boolean;
+  warning: string;
+  submit(): void;
+  retry(): void;
 }
-const LIMIT = 10;
-const catalogHash = () => catalogVersion().packageHash;
 
-/**
- * The search used to choose a route endpoint: a typed stop code or stop name first, then local
- * places at once and Photon after a pause when online search is allowed. "Solo ricerca locale"
- * (or an unread preference) never sends the text anywhere.
- */
-export function usePlaceLookup(query: string, center: Coordinate, active: boolean): PlaceLookup {
-  const preference = useSyncExternalStore(searchPreferences.subscribe, searchPreferences.getSnapshot, searchPreferences.getSnapshot);
-  const policy: SearchPolicy = preference.ready && preference.preferenceKnown ? preference.policy : 'local-only';
-  const text = query.trim();
-  const catalog = useSyncExternalStore(subscribeCatalog, catalogHash, catalogHash);
-  const stops = useMemo(() => {
-    void catalog;
-    return text ? endpointStops(searchTransit(text, center)).map(stopAsPlace) : [];
-  }, [text, center, catalog]);
-  const local = useMemo(() => text.length >= 2 ? searchLocalResult(text, center).places : [], [text, center]);
-  const [online, setOnline] = useState<{ key: string; places: Place[] } | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState('');
-  const key = `${policy}:${text}:${center.latitude}:${center.longitude}`;
-  useEffect(() => {
-    setError('');
-    if (!active || text.length < 2 || policy === 'local-only') { setSearching(false); return; }
-    const controller = new AbortController();
-    const unsubscribe = searchPreferences.subscribe(() => {
-      const current = searchPreferences.getSnapshot();
-      if (!current.ready || !current.preferenceKnown || current.policy !== policy) controller.abort();
-    });
-    setSearching(true);
-    const timer = setTimeout(() => {
-      searchPlaces(text, { center, policy, signal: controller.signal })
-        .then(result => { if (!controller.signal.aborted) setOnline({ key, places: result.places }); })
-        .catch(failure => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Ricerca non disponibile.'); })
-        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
-    }, 450);
-    return () => { clearTimeout(timer); controller.abort(); unsubscribe(); };
-  }, [active, text, center, policy, key]);
-  const places = online?.key === key ? online.places : local;
-  return { places: useMemo(() => [...stops, ...places].slice(0, LIMIT), [stops, places]), policy, searching, error };
+/** Prefer addresses and places over incidental stop-name matches unless transit was requested. */
+export function usePlaceLookup(query: string, center: Coordinate, active: boolean, saved: readonly Place[], location?: DeviceLocation, resumed = false, pinNames?: PinNames | null): PlaceLookup {
+  const appActive = useAppActive(visible => { if (!visible) suspend(); });
+  const { center: origin, result, transit, policy, searching, onlineLookup, onlinePaused, error, submit, retry, suspend } = usePlaceResults(query.trim(), center, active && appActive, saved, '', location, resumed, pinNames);
+  const places = useMemo(() => {
+    const stops = endpointStops(transit).map(stop => stopAsPlace(stop, transit.line?.name));
+    const split = Math.min(7, stopsAfter(result.places, transit, query.trim()));
+    return [...result.places.slice(0, split), ...stops, ...result.places.slice(split)].slice(0, 10);
+  }, [result.places, transit, query]);
+  const outside = !places.length && result.coverage.extent === 'outside';
+  const warning = [outside && 'Zona fuori copertura. Prova il nome o l’indirizzo del luogo.',
+    ...result.warnings].filter(Boolean).join(' ');
+  return { center: origin, places, policy, searching, onlineLookup, onlinePaused, error, warning, submit: error ? retry : submit, retry };
 }

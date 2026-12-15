@@ -1,18 +1,19 @@
+import { roadInstruction, roadManeuver } from '../domain/road-maneuver';
 import type { Coordinate, RouteLeg, RoutePlan, RouteStep, RouteStop, TransitTime, TravelMode } from '../domain/types';
 import { nativeRoadRouting } from '../platform/road-routing';
 import type { RoadMode, RoadRouteResponse, RoadRoutingTransport } from '../platform/road-routing.types';
 import { diagnostics, type DiagnosticInput } from './diagnostics';
 import { decodePolyline, validCoordinate } from './geo';
+import { matoGraphqlUrl, providerUrl } from './endpoints';
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from './network';
 import { resolveTransitTime } from './transit-time';
 export { resolveTransitTime, romeDateTime } from './transit-time';
 const transitRequest = requestQueue(2000);
 export const ROAD_PROFILES = { walk: 'routed-foot', bicycle: 'routed-bike', car: 'routed-car' } as const;
-export const MATO_ENDPOINT = 'https://mapi.5t.torino.it/routing/v1/routers/mat/index/graphql';
 export function roadRouteURL(from: Coordinate, to: Coordinate, mode: Exclude<TravelMode, 'transit'>): string {
-  return `https://routing.openstreetmap.de/${ROAD_PROFILES[mode]}/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=geojson&alternatives=false`;
+  return providerUrl('fossgis', `/${ROAD_PROFILES[mode]}/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=geojson&alternatives=false`);
 }
-interface OSRMStep { name: string; distance: number; maneuver: { type: string; modifier?: string; location: [number, number]; exit?: number } }
+interface OSRMStep { name: string; distance: number; driving_side?: string; maneuver: { type: string; modifier?: string; location: [number, number]; exit?: number } }
 interface OSRMResponse { code: string; routes?: { distance: number; duration: number; geometry: string | { coordinates: [number, number][] }; legs: { steps: OSRMStep[] }[] }[] }
 function invalidRoadData(): never { throw new ServiceError('Il servizio ha restituito dati di percorso non validi. Riprova.', 'invalid'); }
 function roadCoordinate(value: unknown): Coordinate {
@@ -42,18 +43,6 @@ function decodeRoadPolyline(encoded: string): Coordinate[] {
   }
   return result;
 }
-function maneuverInstruction(step: OSRMStep): string {
-  const modifier: Record<string, string> = { left: 'a sinistra', right: 'a destra', 'slight left': 'leggermente a sinistra', 'slight right': 'leggermente a destra', 'sharp left': 'nettamente a sinistra', 'sharp right': 'nettamente a destra', straight: 'dritto', uturn: 'fai inversione' };
-  const direction = modifier[step.maneuver.modifier ?? ''] ?? '';
-  const road = step.name ? ` su ${step.name}` : '';
-  switch (step.maneuver.type) {
-    case 'depart': return `Parti${road}`;
-    case 'arrive': return 'Arrivo a destinazione';
-    case 'roundabout': case 'rotary': return step.maneuver.exit ? `Alla rotatoria prendi l’uscita ${step.maneuver.exit}${road}` : `Alla rotatoria prosegui${road}`;
-    case 'turn': return `Svolta ${direction}${road}`.trim();
-    default: return `Prosegui ${direction}${road}`.trim();
-  }
-}
 export function parseRoadRoute(data: OSRMResponse, mode: Exclude<TravelMode, 'transit'>, fetchedAt = Date.now()): RoutePlan {
   if (!data || typeof data.code !== 'string') invalidRoadData();
   if (data.code !== 'Ok') throw new ServiceError('Nessun percorso trovato per questo mezzo.', 'unavailable');
@@ -70,7 +59,8 @@ export function parseRoadRoute(data: OSRMResponse, mode: Exclude<TravelMode, 'tr
         || typeof step.maneuver.type !== 'string' || !step.maneuver.type
         || (step.maneuver.modifier !== undefined && typeof step.maneuver.modifier !== 'string')
         || (step.maneuver.exit !== undefined && (!Number.isInteger(step.maneuver.exit) || step.maneuver.exit <= 0))) invalidRoadData();
-      return { instruction: maneuverInstruction(step), distanceMeters: step.distance, coordinate: roadCoordinate(step.maneuver.location) };
+      const maneuver = roadManeuver(step.maneuver.type, step.maneuver.modifier, step.maneuver.exit, step.driving_side);
+      return { instruction: roadInstruction(maneuver, step.name), maneuver, distanceMeters: step.distance, coordinate: roadCoordinate(step.maneuver.location) };
     });
   });
   // The same decoded geometry retains the existing saved-preview identity for either encoding.
@@ -321,7 +311,7 @@ export async function planRoutes(options: PlanRouteOptions): Promise<RoutePlan[]
   }
   const { date, time, arriveBy } = resolveTransitTime(options.transitTime);
   const query = `query { plan(from:{lat:${from.latitude},lon:${from.longitude}},to:{lat:${to.latitude},lon:${to.longitude}},date:"${date}",time:"${time}",arriveBy:${arriveBy},numItineraries:2) { itineraries { duration startTime endTime walkTime walkDistance waitingTime legs { mode transitLeg duration distance realTime realtimeState interlineWithPreviousLeg startTime endTime departureDelay arrivalDelay serviceDate route { shortName longName } trip { gtfsId tripHeadsign } from { name lat lon stop { gtfsId name code platformCode } } to { name lat lon stop { gtfsId name code platformCode } } intermediatePlaces { name arrivalTime lat lon stop { gtfsId name code platformCode lat lon } } legGeometry { points } } } } }`;
-  const response = await transitRequest(() => fetchJSON<MatoResponse>(MATO_ENDPOINT, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) }, 'mato'), signal);
+  const response = await transitRequest(() => fetchJSON<MatoResponse>(matoGraphqlUrl(), { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query }) }, 'mato'), signal);
   return parseServiceData('mato', () => parseTransitRoutes(response));
 }
 export async function planRoute(options: PlanRouteOptions): Promise<RoutePlan> { return (await planRoutes(options))[0]!; }

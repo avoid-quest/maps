@@ -104,9 +104,13 @@ internal class RouteGuideIndex(private val geometry: List<GeographicCoordinate>,
    * Projects [position] onto the route between the current step's maneuver and the next maneuver
    * (a bounded window, so a later stretch of a looping or U-turn route never captures it).
    */
-  fun progress(currentStep: Int, position: GeographicCoordinate): Progress {
-    val start = maneuverIndex.getOrElse(currentStep) { 0 }.coerceIn(0, geometry.size - 2)
-    val end = (maneuverIndex.getOrNull(currentStep + 1) ?: (geometry.size - 1)).coerceIn(start + 1, geometry.size - 1)
+  fun progress(currentStep: Int, position: GeographicCoordinate): Progress = within(currentStep, position).progress
+
+  private data class Match(val progress: Progress, val fraction: Double, val distance: Double)
+
+  private fun within(step: Int, position: GeographicCoordinate): Match {
+    val start = maneuverIndex.getOrElse(step) { 0 }.coerceIn(0, geometry.size - 2)
+    val end = (maneuverIndex.getOrNull(step + 1) ?: (geometry.size - 1)).coerceIn(start + 1, geometry.size - 1)
     var bestSegment = start
     var bestFraction = 0.0
     var bestDistance = Double.MAX_VALUE
@@ -115,10 +119,26 @@ internal class RouteGuideIndex(private val geometry: List<GeographicCoordinate>,
       if (d < bestDistance) { bestDistance = d; bestSegment = i; bestFraction = fraction }
     }
     val segmentLength = cumulative[bestSegment + 1] - cumulative[bestSegment]
-    return Progress(cumulative[bestSegment] + bestFraction * segmentLength, bestSegment)
+    return Match(Progress(cumulative[bestSegment] + bestFraction * segmentLength, bestSegment), bestFraction, bestDistance)
+  }
+
+  /**
+   * Where to draw the traveller on the route. Ferrostar holds its snap at the end of the current
+   * step until the step advances, so a car already past a junction would stop there for a fix and
+   * then leap ahead. Once the position is clearly closer to the next step (by [NEXT_STEP_MARGIN]
+   * metres, so a U-turn's return leg over the same line never captures it) it is drawn there.
+   */
+  fun display(currentStep: Int, position: GeographicCoordinate): Pair<Progress, GeographicCoordinate> {
+    val current = within(currentStep, position)
+    val next = if (currentStep + 1 < maneuverIndex.size) within(currentStep + 1, position) else null
+    val match = if (next != null && next.distance + NEXT_STEP_MARGIN < current.distance) next else current
+    val i = match.progress.segmentIndex
+    val a = geometry[i]; val b = geometry[i + 1]
+    return match.progress to GeographicCoordinate(a.lat + (b.lat - a.lat) * match.fraction, a.lng + (b.lng - a.lng) * match.fraction)
   }
 
   companion object {
+    const val NEXT_STEP_MARGIN = 3.0
     fun distance(a: GeographicCoordinate, b: GeographicCoordinate) = NavigationGeometry.distance(a.lat, a.lng, b.lat, b.lng)
 
     /** Local equirectangular projection of [p] on segment a–b: (fraction along, distance in metres). */
@@ -153,6 +173,8 @@ internal object GuidanceFields {
     remainingSteps: Int,
     snapped: GeographicCoordinate?,
     alignment: String,
+    /** The filtered position: when present, progress and the drawn snap follow it across a pending step advance. */
+    position: GeographicCoordinate? = null,
   ): Map<String, Any> {
     val fields = mutableMapOf<String, Any>()
     // Ferrostar drops completed steps from the front; the current step is remainingSteps[0].
@@ -166,13 +188,15 @@ internal object GuidanceFields {
         "afterUpcomingMeters" to finite(between.distance), "afterUpcomingSeconds" to finite(between.duration),
       )
     }
-    if (snapped != null && NavigationGeometry.valid(snapped.lat, snapped.lng)) {
-      val progress = index.progress(current, snapped)
+    val drawn = position?.takeIf { snapped != null && NavigationGeometry.valid(it.lat, it.lng) }?.let { index.display(current, it) }
+      ?: snapped?.takeIf { NavigationGeometry.valid(it.lat, it.lng) }?.let { index.progress(current, it) to it }
+    if (drawn != null) {
+      val (progress, point) = drawn
       fields["routeProgress"] = mapOf(
         "traveledMeters" to round(progress.traveledMeters), "routeLengthMeters" to round(index.length),
         "segmentIndex" to progress.segmentIndex, "stepIndex" to current,
       )
-      fields["snappedLocation"] = mapOf("latitude" to snapped.lat, "longitude" to snapped.lng)
+      fields["snappedLocation"] = mapOf("latitude" to point.lat, "longitude" to point.lng)
     }
     fields["alignment"] = alignment
     return fields
@@ -206,16 +230,20 @@ internal object GuidanceFields {
   private fun round(value: Double) = (value * 10).roundToInt() / 10.0
 }
 
-/** How credible Ferrostar's snapped position is for drawing the puck on the route. */
+/**
+ * How credible Ferrostar's snapped position is for drawing the puck on the route. The estimate is
+ * already filtered: inside the mode's corridor the road is the best place to draw it, whatever the
+ * fix accuracy, until sustained tight fixes declare a deviation.
+ */
 internal object Alignment {
   const val ALIGNED = "aligned"
   const val DEVIATING = "deviating"
-  /** The fix was too coarse to judge deviation, or no route is installed. */
+  /** Outside the corridor but not (yet) a confirmed deviation, or no route is installed. */
   const val UNKNOWN = "unknown"
-  fun of(judged: Boolean, offRoute: Boolean, deviation: Boolean): String = when {
-    offRoute || (judged && deviation) -> DEVIATING
-    judged -> ALIGNED
-    else -> UNKNOWN
+  fun of(offRoute: Boolean, outsideCorridor: Boolean): String = when {
+    offRoute -> DEVIATING
+    outsideCorridor -> UNKNOWN
+    else -> ALIGNED
   }
 }
 

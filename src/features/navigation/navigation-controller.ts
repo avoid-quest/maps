@@ -1,4 +1,5 @@
-import { idleNavigation, navigationVisible, type NavigationPlatform, type NavigationSnapshot, type NavigationStart, type TransitConfirmation, type TransitNavigationStart } from '../../domain/navigation';
+import { idleNavigation, navigationVisible, receivedFix, type NavigationPlatform, type NavigationSnapshot, type NavigationStart, type TransitAction, type TransitNavigationStart } from '../../domain/navigation';
+import { restoredTransitPlan } from '../../domain/navigation-payload';
 import type { RoutePlan } from '../../domain/types';
 import type { DiagnosticInput } from '../../services/diagnostics';
 
@@ -11,6 +12,9 @@ const diagnosticProblems: Partial<Record<NonNullable<NavigationSnapshot['problem
   'location-inaccurate': 'location-inaccurate', 'location-stale': 'location-stale', 'location-unavailable': 'location-unavailable',
   'route-unavailable': 'route-unavailable', 'route-invalid': 'route-invalid', 'route-network': 'route-network', 'route-timeout': 'route-timeout', 'route-not-started': 'route-not-started', 'rate-limit': 'rate-limit', 'reroute-limit': 'reroute-limit', 'transit-replan-needed': 'transit-replan-needed', 'native-error': 'native-error',
 };
+const keepsRoute = (snapshot: NavigationSnapshot) => navigationVisible(snapshot)
+  && snapshot.status !== 'arrived' && snapshot.status !== 'interrupted'
+  && (snapshot.status !== 'error' || snapshot.canRetry);
 const unavailableStateMessage = 'Stato della navigazione non disponibile. Riapri l’app per controllarlo.';
 function errorCode(error: unknown): string {
   if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') return error.code;
@@ -25,8 +29,8 @@ export interface NavigationState {
   /** Kind of the latest submitted Start, so the interface shows the right screen before the first session event. */
   startKind: 'road' | 'transit' | null;
   /**
-   * The plan handed to the latest transit Start. The interface uses it only while the native
-   * session reports the same retrieval time and leg count; it is never persisted.
+   * The submitted transit plan, or its reduced checkpoint after a remount. The interface
+   * requires the same retrieval time and leg count as the active session.
    */
   transitPlan: RoutePlan | null;
 }
@@ -49,11 +53,18 @@ function failureMessage(error: unknown): string {
   const code = error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' && SAFE_CODE.test(error.code) ? error.code : null;
   return `Operazione non riuscita${code ? ` (codice ${code})` : ''}. Controlla lo stato della navigazione e riprova.`;
 }
-/** Commands and native events meet here, including events arriving before command responses. */
-export function createNavigationController(platform: NavigationPlatform, record: (state: NavigationDiagnostic) => void = () => {}) {
+/**
+ * Commands and native events meet here, including events arriving before command responses.
+ * [now] is monotonic and paces commands; [wallClock] dates when each fix first reached the interface.
+ */
+export function createNavigationController(platform: NavigationPlatform, record: (state: NavigationDiagnostic) => void = () => {},
+  now: () => number = () => performance.now(), wallClock: () => number = () => Date.now()) {
   let state: NavigationState = { snapshot: idleNavigation, ready: !platform.supported, busy: null, error: null, startKind: null, transitPlan: null };
   let operation = 0;
   let attachment = 0;
+  let latestRead = 0;
+  let accepted = 0;
+  let lastConfirmation: { sessionId: string; at: number } | null = null;
   let pendingStart: { submitted: boolean; previousSessionId: string | null } | null = null;
   const listeners = new Set<() => void>();
   const publish = (next: NavigationState) => { state = next; for (const listener of listeners) listener(); };
@@ -64,7 +75,10 @@ export function createNavigationController(platform: NavigationPlatform, record:
     const sameRoute = snapshot.sessionId === previous.sessionId && snapshot.routeRevision !== undefined && snapshot.routeRevision === previous.routeRevision;
     if (snapshot.revision < previous.revision) {
       // A full initial read may finish after the first location event carrying only the route revision.
-      if (sameRoute && previous.route === undefined && snapshot.route && !['idle', 'stopped', 'arrived', 'interrupted', 'error'].includes(previous.status)) publish({ ...state, snapshot: { ...previous, route: snapshot.route } });
+      if (sameRoute && previous.route === undefined && snapshot.route && keepsRoute(previous)) {
+        const filled = { ...previous, route: snapshot.route };
+        publish({ ...state, snapshot: filled, transitPlan: state.transitPlan ?? restoredTransitPlan(filled) });
+      }
       return;
     }
     const status = diagnosticStatuses[snapshot.status];
@@ -72,14 +86,31 @@ export function createNavigationController(platform: NavigationPlatform, record:
     if (status && snapshot.status !== previous.status) record(status);
     if (problem && snapshot.problem !== previous.problem) record(problem);
     if (snapshot.startTimedOut === true && previous.startTimedOut !== true) record('start-timeout');
-    const keepRoute = sameRoute && !['idle', 'stopped', 'arrived', 'interrupted', 'error'].includes(snapshot.status);
+    const keepRoute = sameRoute && keepsRoute(snapshot);
     if (keepRoute && !Object.hasOwn(snapshot, 'route')) snapshot = { ...snapshot, route: previous.route };
-    else if (snapshot.route && previous.route && sameRoute) snapshot = { ...snapshot, route: previous.route };
-    publish({ ...state, snapshot, ready: true, error: state.error === unavailableStateMessage ? null : state.error });
+    else if (snapshot.route && previous.route && keepRoute) snapshot = { ...snapshot, route: previous.route };
+    // A snapshot re-read on resume repeats the last fix: it keeps its original receipt and cannot look current.
+    const location = receivedFix(snapshot.location, previous.location, wallClock());
+    if (location !== snapshot.location) snapshot = { ...snapshot, location };
+    accepted++;
+    const transitSession = snapshot.mode === 'transit' && navigationVisible(snapshot) && snapshot.status !== 'arrived';
+    const currentPlan = state.busy === 'start' || previous.sessionId === snapshot.sessionId ? state.transitPlan : null;
+    const transitPlan = transitSession ? currentPlan ?? restoredTransitPlan(snapshot) : state.busy === 'start' ? currentPlan : null;
+    publish({ ...state, snapshot, ready: true, transitPlan,
+      error: state.error === unavailableStateMessage ? null : state.error });
   };
   const refresh = async () => {
-    try { accept(await platform.getSnapshot()); }
-    catch { record('service-unavailable'); publish({ ...state, ready: false, error: unavailableStateMessage }); }
+    const read = ++latestRead;
+    const owner = attachment;
+    const before = accepted;
+    try {
+      const snapshot = await platform.getSnapshot();
+      if (attachment === owner) accept(snapshot);
+    } catch {
+      // A native event or newer read settled the state while this read was in flight.
+      if (attachment !== owner || read !== latestRead || before !== accepted) return;
+      record('service-unavailable'); publish({ ...state, ready: false, error: unavailableStateMessage });
+    }
   };
   const command = async (kind: NavigationState['busy'], action: (current: () => boolean) => Promise<NavigationSnapshot | undefined>) => {
     const id = ++operation;
@@ -92,15 +123,24 @@ export function createNavigationController(platform: NavigationPlatform, record:
         publish({ ...state, error: failureMessage(error) });
       }
     }
-    finally { if (operation === id) publish({ ...state, busy: null }); }
+    finally {
+      if (operation === id) publish({ ...state, busy: null,
+        transitPlan: navigationVisible(state.snapshot) && state.snapshot.status !== 'arrived' ? state.transitPlan : null });
+    }
   };
   const prepareSessionCommand = (kind: 'start' | 'retry', action: () => Promise<NavigationSnapshot>, replacesSession: boolean) => {
-    const pending = replacesSession ? { submitted: false, previousSessionId: state.snapshot.sessionId } : null;
+    const owner = attachment;
+    const previousSessionId = state.snapshot.sessionId;
+    const pending = replacesSession ? { submitted: false, previousSessionId } : null;
     if (pending) pendingStart = pending;
     return command(kind, async current => {
       try {
-        await platform.prepareStart();
-        if (!current()) return undefined;
+        const preparing = () => current() && owner === attachment && state.snapshot.sessionId === previousSessionId
+          && (kind === 'start' ? !navigationVisible(state.snapshot) : state.snapshot.canRetry);
+        const transit = kind === 'start' ? state.startKind === 'transit' : state.snapshot.mode === 'transit';
+        await platform.prepareStart({ transit, newSession: replacesSession,
+          manualTransit: kind === 'retry' && state.snapshot.manualTransit === true }, preparing);
+        if (!preparing()) return undefined;
         if (pending) pending.submitted = true;
         return await action();
       } finally { if (pendingStart === pending) pendingStart = null; }
@@ -152,9 +192,14 @@ export function createNavigationController(platform: NavigationPlatform, record:
       });
       return true;
     },
-    confirmTransit(action: TransitConfirmation) {
+    confirmTransit(action: TransitAction) {
       const sessionId = state.snapshot.sessionId;
       if (!sessionId || state.snapshot.mode !== 'transit' || state.busy) return Promise.resolve();
+      // One physical tap target changes from boarding to alighting. Protect against a double
+      // tap crossing the render boundary even when a native confirmation returns immediately.
+      const at = now();
+      if (action !== 'undo' && lastConfirmation?.sessionId === sessionId && at - lastConfirmation.at < 450) return Promise.resolve();
+      lastConfirmation = action === 'undo' ? null : { sessionId, at };
       return command('confirm', () => platform.confirmTransitStep(sessionId, action));
     },
     retry() {

@@ -21,6 +21,125 @@ class NavigationPolicyTest {
   private fun FixAdmission<String>.sequence(fromMs: Long, vararg accuracies: Double) =
     accuracies.mapIndexed { index, accuracy -> at(fromMs + index * 1_000L, accuracy).outcome }
 
+  @Test fun mixedAccuracyDetourUsesEachFixWithItsOwnOffset() {
+    val progress = RoadProgressPolicy()
+    val results = listOf(9.0 to 62.0, 45.0 to 75.0, 6.0 to 80.0, 45.0 to 82.0, 7.0 to 84.0)
+      .map { (accuracy, offset) -> progress.update(car, accuracy, offset, complete = false) }
+    // The second tight fix outside the corridor confirms the detour; coarse fixes neither count nor clear.
+    assertEquals(listOf(false, false, true, true, true), results.map { it.offRoute })
+    assertEquals(listOf(false, false, false, false, true), results.map { it.rerouteDue })
+    assertTrue(progress.update(car, 40.0, 0.0, false).offRoute)
+    assertFalse(progress.update(car, 5.0, 0.0, false).offRoute)
+    assertFalse(progress.update(walk, 5.0, 49.0, false).offRoute)
+    assertFalse(progress.update(car, 5.0, 49.0, false).offRoute)
+    assertTrue(progress.update(car, 5.0, 49.0, false).offRoute)
+  }
+
+  @Test fun completionNeedsCorroborationAndKeepsWatchingForOvershoot() {
+    val progress = RoadProgressPolicy()
+    assertFalse(progress.update(car, 5.0, 15.0, complete = false).arrived)
+    assertFalse(progress.update(car, 5.0, 2.0, complete = true).arrived)
+    assertFalse(progress.update(car, 5.0, 30.0, true).arrived)
+    assertFalse(progress.update(car, 5.0, 50.0, true).offRoute)
+    val confirmed = progress.update(car, 5.0, 65.0, true)
+    assertTrue(confirmed.offRoute)
+    assertFalse(confirmed.rerouteDue)
+    assertTrue(progress.update(car, 5.0, 80.0, true).rerouteDue)
+    // An uncertain position near the finish cannot clear an established deviation.
+    assertFalse(progress.update(car, 45.0, 1.0, true).arrived)
+    assertFalse(progress.update(car, 45.0, 1.0, true).arrived)
+    assertFalse(progress.update(car, 8.0, 8.0, true).arrived)
+    progress.pause()
+    assertFalse(progress.update(car, 8.0, 3.0, true).arrived)
+    assertTrue(progress.update(car, 8.0, 2.0, true).arrived)
+    progress.reset()
+    assertFalse(progress.update(car, 8.0, 2.0, true).arrived)
+  }
+
+  @Test fun aMissedJunctionHidesItsZeroCountdownBeforeOffRouteIsCertain() {
+    for (policy in listOf(car, bike, walk)) {
+      val progress = RoadProgressPolicy()
+      fun approach(offset: Double, meters: Double = 0.0) = progress.update(policy, 5.0, offset, false, meters)
+      assertFalse(approach(8.0).projectionUncertain)
+      assertFalse(approach(20.0).projectionUncertain)
+      // One stray position does not blank the turn; the second in a row does.
+      assertFalse(approach(22.0).projectionUncertain)
+      assertFalse(approach(10.0).projectionUncertain)
+      assertFalse(approach(22.0).projectionUncertain)
+      assertTrue(approach(22.0).projectionUncertain)
+      assertTrue(approach(19.0).projectionUncertain)
+      val held = approach(42.0)
+      assertTrue(held.projectionUncertain)
+      assertFalse(held.offRoute)
+      assertFalse(held.rerouteDue)
+      assertFalse(approach(10.0).projectionUncertain)
+      // A sustained departure behind a long first step has its own walking advisory.
+      assertFalse(approach(40.0, 80.0).projectionUncertain)
+      assertFalse(approach(60.0).rerouteDue)
+      assertFalse(approach(70.0).rerouteDue)
+      assertTrue(approach(80.0).rerouteDue)
+      assertFalse(approach(0.0, 115.0).offRoute)
+    }
+  }
+
+  @Test fun aCoarseFixCannotAuthorizeAManeuverFromAnUnsupportedSnapOrFireAReroute() {
+    for (policy in listOf(car, bike, walk)) {
+      val progress = RoadProgressPolicy()
+      repeat(12) { attempt ->
+        val result = progress.update(policy, 30.0, 81.0, false, 150.0)
+        assertEquals(attempt > 0, result.projectionUncertain)
+        assertFalse(progress.canRecalculate)
+        assertFalse(result.judged || result.offRoute || result.rerouteDue)
+      }
+      assertFalse(progress.update(policy, 30.0, 10.0, false, 20.0).projectionUncertain)
+      assertFalse(progress.update(policy, 5.0, 65.0, false, 20.0).rerouteDue)
+      progress.reset()
+      assertFalse(progress.update(policy, 5.0, 18.0, false, 0.0).projectionUncertain)
+    }
+  }
+
+  @Test fun aPersistentMismatchOffersAnExplicitRecalculationAndLosesItOnRecovery() {
+    val progress = RoadProgressPolicy()
+    fun hold(held: Boolean = true) {
+      val result = progress.update(walk, 4.0, 30.0, false, 0.0)
+      assertEquals(held, result.projectionUncertain)
+      assertFalse(result.offRoute || result.rerouteDue)
+    }
+    // The first mismatch is not yet a hold.
+    hold(held = false)
+    repeat(2) { hold(); assertFalse(progress.canRecalculate) }
+    hold()
+    assertTrue(progress.canRecalculate)
+    progress.pause()
+    assertFalse(progress.canRecalculate)
+    repeat(3) { hold() }
+    assertTrue(progress.canRecalculate)
+    progress.update(walk, 30.0, 40.0, false, 0.0)
+    assertFalse(progress.canRecalculate)
+    repeat(3) { hold() }
+    assertTrue(progress.canRecalculate)
+    progress.update(walk, 4.0, 5.0, false, 20.0)
+    assertFalse(progress.canRecalculate)
+    hold(held = false)
+    repeat(3) { hold() }
+    progress.reset()
+    assertFalse(progress.canRecalculate)
+  }
+
+  @Test fun aLateRouteInstallChecksTheActualSignalDeadlineBeforeFollowing() {
+    val gate = FixAdmission<String>(car, 0)
+    assertEquals(ACCEPTED, gate.at(0, 6.0).outcome)
+    assertTrue(gate.current(7_999))
+    assertFalse(gate.current(8_000))
+    assertFalse(gate.current(10_000))
+    // A read must neither consume the watchdog event nor count toward recovery.
+    assertTrue(gate.onTick(10_000) is FixAdmission.Tick.Degraded)
+    assertEquals(RECOVERING, gate.at(11_000, 6.0).outcome)
+    assertFalse(gate.current(11_000))
+    assertEquals(ACCEPTED, gate.at(12_000, 6.0).outcome)
+    assertTrue(gate.current(12_000))
+  }
+
   @Test fun packagedPolicyCarriesPerModeLimits() {
     assertEquals(15_000L, RoadGuidancePolicy.maximumFixAgeMillis)
     assertEquals(35.0, walk.startAccuracyMeters, 0.0); assertEquals(35.0, walk.normalGuidanceAccuracyMeters, 0.0)
@@ -47,6 +166,54 @@ class NavigationPolicyTest {
       assertEquals("location-inaccurate", FixPolicy.problem(0, it, true, limit))
     }
     assertEquals("location-inaccurate", FixPolicy.problem(0, 1.0, false, limit))
+  }
+
+  @Test fun cachedSeedExpiresOnItsOriginalClockAndFutureSeedsCannotBlockRecovery() {
+    val gate = FixAdmission<String>(walk, 20_000)
+    assertEquals(REJECTED, gate.at(20_000, 5.0, age = -80_000).outcome)
+    assertEquals(ACCEPTED, gate.at(20_000, 5.0, age = 14_500).outcome)
+    assertNull(gate.onTick(20_500))
+    assertTrue(gate.onTick(20_501) is FixAdmission.Tick.Degraded)
+    assertFalse(gate.confident)
+    assertEquals(ACCEPTED, gate.at(21_000, 5.0).outcome)
+  }
+
+  @Test fun drivingRecoveryRequiresTwoFixesWithinTheSameSignalWindow() {
+    val gate = FixAdmission<String>(car, 0)
+    gate.at(0, 5.0)
+    gate.lose()
+    assertEquals(RECOVERING, gate.at(1_000, 5.0).outcome)
+    assertEquals(RECOVERING, gate.at(12_000, 5.0).outcome)
+    assertFalse(gate.confident)
+    assertEquals(ACCEPTED, gate.at(13_000, 5.0).outcome)
+  }
+
+  @Test fun aDelayedWatchdogCannotSkipDrivingRecovery() {
+    val gate = FixAdmission<String>(car, 0)
+    assertEquals(ACCEPTED, gate.at(0, 7.0).outcome)
+    // Android delivers another sample after a gap, before the queued watchdog callback.
+    val recovered = gate.at(10_000, 7.0)
+    assertTrue(recovered.afterSilence)
+    assertEquals(RECOVERING, recovered.outcome)
+    assertFalse(gate.confident)
+    assertEquals(ACCEPTED, gate.at(11_000, 7.0).outcome)
+    val walking = FixAdmission<String>(walk, 0)
+    walking.at(0, 7.0)
+    val next = walking.at(10_000, 7.0)
+    assertEquals(ACCEPTED, next.outcome)
+    assertTrue(next.afterSilence)
+    assertFalse(walking.at(11_000, 7.0).afterSilence)
+  }
+
+  @Test fun anExpiredPreciseSeedCannotHideANewerReducedStartCandidate() {
+    val gate = FixAdmission<String>(walk, 20_000)
+    assertEquals(REJECTED, gate.at(20_000, 41.0, age = 10_000, fix = "cached").outcome)
+    assertEquals(REJECTED, gate.at(21_000, 47.0, fix = "fresh").outcome)
+    assertEquals(REJECTED, gate.at(23_000, 49.0, fix = "newer").outcome)
+    val tick = gate.onTick(35_250)
+    assertTrue(tick is FixAdmission.Tick.ReducedStart<*>)
+    assertEquals("fresh", (tick as FixAdmission.Tick.ReducedStart<*>).fix)
+    assertTrue(gate.onTick(36_001) is FixAdmission.Tick.Degraded)
   }
 
   @Test fun goodFirstFixStartsImmediately() {
@@ -76,6 +243,18 @@ class NavigationPolicyTest {
     assertEquals(ACCEPTED, start.outcome); assertTrue(start.reducedStart); assertTrue(start.reducedPrecision)
     assertEquals(List(30) { ACCEPTED }, gate.sequence(16_000, *DoubleArray(30) { 45.0 }))
     assertTrue(gate.confident)
+  }
+
+  @Test fun transitProximityCannotUseAStopTheVehiclePassedSeveralSecondsAgo() {
+    val gate = FixAdmission<String>(RoadGuidancePolicy.fix("transit"), 20_000, startedImmediately = true)
+    assertEquals(REJECTED, gate.at(20_000, 5.0, age = 14_000).outcome)
+    assertFalse(gate.confident)
+    assertEquals(REJECTED, gate.at(21_000, 5.0, age = 3_001).outcome)
+    assertEquals(ACCEPTED, gate.at(22_000, 5.0, age = 3_000).outcome)
+    assertTrue(gate.current(22_000))
+    assertFalse(gate.current(22_001))
+    assertTrue(gate.onTick(22_001) is FixAdmission.Tick.Degraded)
+    assertEquals(ACCEPTED, gate.at(23_000, 5.0).outcome)
   }
 
   @Test fun reducedStartIsAvailableForEveryModeFromTheRetainedBestFix() {
@@ -200,10 +379,14 @@ class NavigationPolicyTest {
 
   @Test fun offRouteIsLatchedByTightFixesOnly() {
     val latch = DeviationLatch()
-    assertFalse(latch.update(judged = true, deviation = true)); assertTrue(latch.offRoute)
+    // One stray tight fix is not a detour; a second consecutive one confirms it.
+    assertFalse(latch.update(judged = true, deviation = true)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = false)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = true)); assertFalse(latch.offRoute)
     // Coarse fixes neither clear nor advance the count.
+    assertFalse(latch.update(judged = false, deviation = false)); assertFalse(latch.offRoute)
+    assertFalse(latch.update(judged = true, deviation = true)); assertTrue(latch.offRoute)
     assertFalse(latch.update(judged = false, deviation = false)); assertTrue(latch.offRoute)
-    assertFalse(latch.update(judged = true, deviation = true))
     // Location loss, then a coarse recovery fix: still off route, and the count restarts.
     latch.pause()
     assertFalse(latch.update(judged = false, deviation = false)); assertTrue(latch.offRoute)

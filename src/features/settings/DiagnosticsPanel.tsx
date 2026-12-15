@@ -1,9 +1,9 @@
 import React, { useState, useSyncExternalStore } from 'react';
-import { ScrollView, Switch, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
 import { Text } from '../../ui/Text';
 import { copyText } from '../../platform/clipboard';
-import { useThemeColors } from '../../theme';
-import { Button, Notice, switchColors, useHairlines } from '../../ui';
+import { Button, Notice } from '../../ui';
+import { PreferenceSwitch } from './PreferenceSwitch';
 import { copyDiagnosticReport, diagnostics, MAX_DIAGNOSTIC_EVENTS } from '../../services/diagnostics';
 import { diagnosticReport } from '../../services/diagnostics-runtime';
 
@@ -11,8 +11,6 @@ export function DiagnosticsPanel() {
   const snapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot, diagnostics.getSnapshot);
   const [report, setReport] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
-  const colors = useThemeColors();
-  const hairlines = useHairlines();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -42,19 +40,14 @@ export function DiagnosticsPanel() {
     setBusy(false);
   }
 
-  return <View style={[hairlines.top, hairlines.bottom]} className="gap-3 py-5">
-    <Text className="text-base font-semibold text-primary">Diagnostica locale</Text>
+  return <View className="gap-3 px-4 py-2">
     <Text className="text-sm leading-6 text-secondary">
       Stati tecnici, tempi delle richieste e versione dell’app restano su questo dispositivo.
       Nessuna posizione, ricerca, nome di luogo o testo degli errori. Nessun invio automatico.
     </Text>
-    <View className="flex-row items-center justify-between gap-3">
-      <View className="flex-1">
-        <Text className="text-base font-semibold text-primary">Registra eventi tecnici</Text>
-        <Text className="mt-1 text-sm text-secondary">{!snapshot.ready ? 'Caricamento…' : !snapshot.preferenceKnown ? 'Sospesa' : snapshot.enabled ? 'Attiva' : 'Disattivata'} · {snapshot.events.length}/{MAX_DIAGNOSTIC_EVENTS} eventi</Text>
-      </View>
-      <Switch accessibilityLabel="Registra eventi tecnici" value={snapshot.enabled} disabled={!snapshot.ready || busy} onValueChange={enabled => void setEnabled(enabled)} {...switchColors(colors, snapshot.enabled)} />
-    </View>
+    <PreferenceSwitch label="Registra eventi tecnici" value={snapshot.enabled} disabled={!snapshot.ready || busy}
+      status={`${!snapshot.ready ? 'Caricamento…' : !snapshot.preferenceKnown ? 'Sospesa' : snapshot.enabled ? 'Attiva' : 'Disattivata'} · ${snapshot.events.length}/${MAX_DIAGNOSTIC_EVENTS} eventi`}
+      onChange={enabled => void setEnabled(enabled)} />
     <Text className="text-sm leading-5 text-secondary">Il registro conserva gli ultimi 120 eventi. Gli arresti nativi e i problemi prima dell’avvio dell’app possono non comparire.</Text>
     {snapshot.ready && !snapshot.preferenceKnown ? <>
       <Notice tone="danger" text="Impossibile leggere l’impostazione salvata. La registrazione è sospesa e il registro salvato non è stato modificato. Puoi attivarla con l’interruttore o mantenerla disattivata: la scelta sostituirà il registro non leggibile con uno vuoto." />

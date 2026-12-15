@@ -1,4 +1,5 @@
 import manifest from '../data/manifest.json';
+import { meta } from '../data/osm-manifest.json';
 import type { Coordinate, PlaceCoverage } from '../domain/types';
 import { distanceMeters } from './geo';
 
@@ -7,6 +8,15 @@ export const PLACE_BOUNDS: PlaceCoverage['bounds'] = [
   manifest.places.bounds[0]!, manifest.places.bounds[1]!,
   manifest.places.bounds[2]!, manifest.places.bounds[3]!,
 ];
+
+/** The OSM extract extends beyond the denser Overture package. The dashed boundary
+ * marks the latter. Category matches in the outer region have partial coverage. */
+export function localSearchCoverage(center: Coordinate, radiusMeters: number | null): PlaceCoverage {
+  const core = getPlaceCoverage(center, radiusMeters);
+  if (core.extent !== 'outside') return core;
+  const outer = getPlaceCoverage(center, radiusMeters, meta.bounds as PlaceCoverage['bounds']);
+  return outer.extent === 'outside' ? core : { ...core, extent: 'partial' };
+}
 
 /** Compare a category's search circle with the extraction rectangle, not a city boundary. */
 export function getPlaceCoverage(

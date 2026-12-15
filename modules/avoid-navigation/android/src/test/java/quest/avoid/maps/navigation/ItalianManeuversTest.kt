@@ -18,6 +18,11 @@ class ItalianManeuversTest {
   @Test fun maneuversUseItalianFactsAndAvoidInventingUnknownTurns() {
     val cases = listOf(
       step("turn", "left", "Via Roma") to "Svolta a sinistra su Via Roma",
+      step("turn") to "Segui il percorso indicato",
+      step("turn", "future modifier", "Via Torino") to "Segui il percorso indicato su Via Torino",
+      step("continue", "straight") to "Prosegui dritto",
+      step("end of road") to "Alla fine della strada segui il percorso indicato",
+      step("roundabout turn") to "Alla rotatoria segui il percorso indicato",
       step("continue", "uturn") to "Fai inversione di marcia",
       step("fork", "slight right") to "Al bivio mantieni la destra",
       step("merge", "left") to "Immettiti a sinistra",
@@ -38,7 +43,7 @@ class ItalianManeuversTest {
     val original = route(listOf(300.0, 15.0, 0.0))
     val adapted = ItalianManeuvers.adapt(original, json, "walk")
     assertEquals("Parti", adapted.steps[0].instruction)
-    assertEquals(listOf("Tra 80 metri, svolta a destra", "Svolta a destra"), adapted.steps[0].spokenInstructions.map { it.text })
+    assertEquals(listOf("Svolta a destra", "Svolta a destra"), adapted.steps[0].spokenInstructions.map { it.text })
     assertEquals(listOf(80.0, 12.0), adapted.steps[0].spokenInstructions.map { it.triggerDistanceBeforeManeuver })
     assertEquals(listOf("Raggiungi la destinazione"), adapted.steps[1].spokenInstructions.map { it.text })
     assertTrue(adapted.steps[2].spokenInstructions.isEmpty())
@@ -47,6 +52,69 @@ class ItalianManeuversTest {
     assertEquals(ids, ItalianManeuvers.adapt(original, json, "walk").steps.flatMap { it.spokenInstructions }.map { it.utteranceId })
     assertEquals("Original English", original.steps[0].instruction)
     assertTrue(original.steps.all { it.spokenInstructions.isEmpty() })
+  }
+
+  @Test fun delayedApproachSpeechUsesTheCurrentDistanceAndCannotRepeatAnEarlierCue() {
+    val json = response(listOf(step("depart"), step("turn", "right", "Via Po"), step("arrive")))
+    for ((mode, meters, said) in listOf(Triple("car", 72.0, 70), Triple("bicycle", 58.2, 60), Triple("walk", 29.0, 30))) {
+      val steps = ItalianManeuvers.adapt(route(listOf(400.0, 300.0, 0.0)), json, mode).steps
+      val (approach, near) = steps.first().spokenInstructions
+      val player = RoadSpeech()
+      val prompts = mutableListOf<String>()
+      val flush = { prompts.add("stop"); Unit }
+      val speak = { text: String -> prompts.add(text) }
+      // The first cue is stale and the next offer loses audio focus. Neither consumes the cue.
+      player.update(steps, approach, approach.triggerDistanceBeforeManeuver, 8_000, flush, speak)
+      player.update(steps, approach, meters + 10, 0, flush) { false }
+      player.update(steps, approach, meters, 0, flush, speak)
+      player.update(steps, approach, meters - 4, 0, flush, speak)
+      player.update(steps, near, 8.0, 100, flush, speak)
+      player.update(steps, approach, meters, 0, flush, speak)
+      assertEquals(listOf("Tra $said metri, svolta a destra su Via Po", "Svolta a destra su Via Po"), prompts)
+      // Advancing stops the old prompt even when the next maneuver is still out of range.
+      player.update(steps.drop(1), null, 300.0, 0, flush, speak)
+      player.update(steps.drop(1), near, 8.0, 0, flush, speak)
+      player.update(steps, near, 8.0, 0, flush, speak)
+      assertEquals("stop", prompts.last())
+      assertEquals(3, prompts.size)
+    }
+  }
+
+  @Test fun rejectedOrDelayedNearPromptNeverGivesWayToAnObsoleteApproach() {
+    val json = response(listOf(step("depart"), step("turn", "left"), step("arrive")))
+    val steps = ItalianManeuvers.adapt(route(listOf(400.0, 300.0, 0.0)), json, "car").steps
+    val (approach, near) = steps.first().spokenInstructions
+    val player = RoadSpeech()
+    val prompts = mutableListOf<String>()
+    val speak = { text: String -> prompts.add(text) }
+    player.update(steps, approach, 0.0, 0, {}, speak)
+    player.update(steps, near, 80.0, 0, {}, speak)
+    player.update(steps, near, 39.0, 0, {}) { false }
+    player.update(steps, approach, 44.0, 0, {}, speak)
+    assertTrue(prompts.isEmpty())
+    player.update(steps, near, 22.0, 0, {}, speak)
+    player.update(steps, near, 15.0, 0, {}, speak)
+    assertEquals(listOf("Svolta a sinistra"), prompts)
+  }
+
+  @Test fun finalCueAnnouncesTheRemainingDistanceBeforeArrivalAndNeverConfirmsIt() {
+    val json = response(listOf(step("depart"), step("arrive", "right")))
+    for (mode in listOf("walk", "bicycle", "car")) {
+      val steps = ItalianManeuvers.adapt(route(listOf(400.0, 0.0)), json, mode).steps
+      val (approach, last) = steps.first().spokenInstructions
+      val threshold = RoadGuidancePolicy.finalPromptMeters(mode)
+      assertEquals(threshold, last.triggerDistanceBeforeManeuver, 0.0)
+      assertTrue(threshold > RoadGuidancePolicy.arrivalRadiusMeters.toDouble())
+      val player = RoadSpeech()
+      val spoken = mutableListOf<String>()
+      val speak = { text: String -> spoken.add(text) }
+      player.update(steps, approach, 78.0 + threshold, 0, {}, speak)
+      player.update(steps, last, 20.0, 0, {}, speak)
+      player.update(steps, last, threshold + 3.2, 0, {}, speak)
+      player.update(steps, last, threshold, 0, {}, speak)
+      assertEquals("Tra ${threshold.toInt() + 5} metri, la destinazione è a destra", spoken.last())
+      assertEquals(if (mode == "walk") 1 else 2, spoken.size)
+    }
   }
 
   @Test fun allRoadModesHaveBoundedPromptsAndMismatchFailsClosed() {

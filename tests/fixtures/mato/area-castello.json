@@ -1,0 +1,936 @@
+{
+ "data": {
+  "stopsByRadius": {
+   "edges": [
+    {
+     "node": {
+      "distance": 193,
+      "stop": {
+       "gtfsId": "gtt:471",
+       "code": "471",
+       "name": "CASTELLO",
+       "lat": 45.07039,
+       "lon": 7.68537,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "VEX",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "3990",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 217,
+      "stop": {
+       "gtfsId": "gtt:472",
+       "code": "472",
+       "name": "CASTELLO",
+       "lat": 45.07063,
+       "lon": 7.68494,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "VEX",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "3990",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 252,
+      "stop": {
+       "gtfsId": "gtt:409",
+       "code": "409",
+       "name": "CASTELLO CAP",
+       "lat": 45.07072,
+       "lon": 7.68681,
+       "vehicleMode": "TRAM",
+       "routes": [
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 362,
+      "stop": {
+       "gtfsId": "gtt:245",
+       "code": "245",
+       "name": "GARIBALDI",
+       "lat": 45.07188,
+       "lon": 7.68373,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "51",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "8",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "27",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "19",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 508,
+      "stop": {
+       "gtfsId": "gtt:469",
+       "code": "469",
+       "name": "BERTOLA",
+       "lat": 45.07052,
+       "lon": 7.6814,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "51",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "8",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "19",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 554,
+      "stop": {
+       "gtfsId": "gtt:2179",
+       "code": "2179",
+       "name": "BERTOLA CAP",
+       "lat": 45.06981,
+       "lon": 7.68187,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "27",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 563,
+      "stop": {
+       "gtfsId": "gtt:247",
+       "code": "247",
+       "name": "BERTOLA",
+       "lat": 45.06945,
+       "lon": 7.68216,
+       "vehicleMode": "TRAM",
+       "routes": [
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 568,
+      "stop": {
+       "gtfsId": "gtt:1642",
+       "code": "1642",
+       "name": "BERTOLA",
+       "lat": 45.06946,
+       "lon": 7.68212,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "58/",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "58",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 576,
+      "stop": {
+       "gtfsId": "gtt:4058",
+       "code": "4058",
+       "name": "ROMA",
+       "lat": 45.06811,
+       "lon": 7.68366,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 1",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 578,
+      "stop": {
+       "gtfsId": "4:45138",
+       "code": "45138",
+       "name": "TORINO - Via XX Settembre / V. Bertola",
+       "lat": 45.069384,
+       "lon": 7.682073,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "804",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 583,
+      "stop": {
+       "gtfsId": "gtt:1683",
+       "code": "1683",
+       "name": "BERTOLA CAP",
+       "lat": 45.06995,
+       "lon": 7.68144,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "58/",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "58",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 595,
+      "stop": {
+       "gtfsId": "gtt:470",
+       "code": "470",
+       "name": "BERTOLA",
+       "lat": 45.07051,
+       "lon": 7.68048,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 603,
+      "stop": {
+       "gtfsId": "gtt:357",
+       "code": "357",
+       "name": "GIARDINI REALI",
+       "lat": 45.07231,
+       "lon": 7.68989,
+       "vehicleMode": "TRAM",
+       "routes": [
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 619,
+      "stop": {
+       "gtfsId": "4:45133",
+       "code": "45133",
+       "name": "TORINO - Via Arsenale / Via Bertola",
+       "lat": 45.069637,
+       "lon": 7.680769,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "804",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 626,
+      "stop": {
+       "gtfsId": "gtt:246",
+       "code": "246",
+       "name": "BERTOLA",
+       "lat": 45.06957,
+       "lon": 7.68076,
+       "vehicleMode": "TRAM",
+       "routes": [
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 643,
+      "stop": {
+       "gtfsId": "gtt:243",
+       "code": "243",
+       "name": "DUOMO - MUSEI REALI",
+       "lat": 45.07432,
+       "lon": 7.6853,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "51",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "8",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "27",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "19",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 676,
+      "stop": {
+       "gtfsId": "gtt:474",
+       "code": "474",
+       "name": "ACCADEMIA ALBERTINA",
+       "lat": 45.06824,
+       "lon": 7.69003,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "7",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 678,
+      "stop": {
+       "gtfsId": "gtt:4093",
+       "code": "4093",
+       "name": "MILANO",
+       "lat": 45.07353,
+       "lon": 7.68163,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 679,
+      "stop": {
+       "gtfsId": "gtt:244",
+       "code": "244",
+       "name": "MONTE DI PIETÀ",
+       "lat": 45.07144,
+       "lon": 7.67996,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "27",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "19",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "51",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "8",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 708,
+      "stop": {
+       "gtfsId": "gtt:475",
+       "code": "475",
+       "name": "ROSSINI",
+       "lat": 45.06804,
+       "lon": 7.69043,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "S04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S18",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "S05",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N10",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "55",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "61",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W15",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W01",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "56",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "13",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "15",
+         "mode": "TRAM"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 710,
+      "stop": {
+       "gtfsId": "gtt:769",
+       "code": "769",
+       "name": "PO",
+       "lat": 45.06872,
+       "lon": 7.69059,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "18",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "6",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 1",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 711,
+      "stop": {
+       "gtfsId": "gtt:3540",
+       "code": "3540",
+       "name": "VERDI",
+       "lat": 45.06865,
+       "lon": 7.69065,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "68",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "18",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "68+",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "6",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 1",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 715,
+      "stop": {
+       "gtfsId": "gtt:9019",
+       "code": "9019",
+       "name": "XX SETTEMBRE",
+       "lat": 45.06899,
+       "lon": 7.68117,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "node": {
+      "distance": 718,
+      "stop": {
+       "gtfsId": "gtt:242",
+       "code": "242",
+       "name": "CORTE D'APPELLO",
+       "lat": 45.07372,
+       "lon": 7.6816,
+       "vehicleMode": "BUS",
+       "routes": [
+        {
+         "shortName": "27",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "W60",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "19",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "11",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "51",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "4",
+         "mode": "TRAM"
+        },
+        {
+         "shortName": "8",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "N04",
+         "mode": "BUS"
+        },
+        {
+         "shortName": "STAR 2",
+         "mode": "BUS"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

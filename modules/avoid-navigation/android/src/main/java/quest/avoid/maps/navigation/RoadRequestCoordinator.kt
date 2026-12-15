@@ -1,6 +1,8 @@
 package quest.avoid.maps.navigation
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import expo.modules.kotlin.exception.CodedException
 import java.io.IOException
@@ -11,11 +13,12 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -41,16 +44,30 @@ internal data class Point(val latitude: Double, val longitude: Double) {
 
 /** The only Android road HTTP owner, shared by previews, Start and service rerouting. */
 internal class RoadRequestCoordinator(context: Context) {
+  private val origin = roadOrigin(qaEndpoint(context))
   private val preferences = context.getSharedPreferences("navigation-provider-budget", Context.MODE_PRIVATE)
+  private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
   private val jobs = ConcurrentHashMap<String, Job>()
+  // A pooled keep-alive socket the server has already closed fails before the request reaches it.
+  // Let OkHttp reconnect once in that case: without it, a mode change after a short idle reported
+  // "no connection" although the network was fine. A failure after the request was sent still fails.
   private val client = OkHttpClient.Builder().callTimeout(18, TimeUnit.SECONDS)
-    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true).build()
   private val gate = RoadRequestGate(
     now = { SystemClock.elapsedRealtime() }, wait = { delay(it) },
     initialSpacingMs = (preferences.getLong("last-start-wall", 0L) + 1_100L - System.currentTimeMillis()).coerceIn(0, 1_100),
     initialCooldownMs = (preferences.getLong("blocked-until-wall", 0L) - System.currentTimeMillis()).coerceAtLeast(0),
     started = { preferences.edit().putLong("last-start-wall", System.currentTimeMillis()).commit() },
     blocked = { duration -> preferences.edit().putLong("blocked-until-wall", RoadRequestGate.deadline(System.currentTimeMillis(), duration)).commit() },
+    beforeStart = {
+      // Android can leave an idle socket behind when the previous network disappears. Waiting for
+      // it to time out delays both failure and Retry. A usable network need not be OS-validated.
+      val offline = try { connectivity != null && connectivity.activeNetwork == null } catch (_: SecurityException) { false }
+      if (offline) {
+        client.connectionPool.evictAll()
+        throw NavigationFailure("network")
+      }
+    },
   )
   private val cancelled = linkedSetOf<String>()
 
@@ -69,12 +86,13 @@ internal class RoadRequestCoordinator(context: Context) {
     if (jobs.putIfAbsent(requestId, job) != null) throw NavigationFailure("invalid")
     try {
       if (synchronized(cancelled) { cancelled.remove(requestId) }) throw CancellationException()
-      return gate.request {
-        val profile = mapOf("walk" to "routed-foot", "bicycle" to "routed-bike", "car" to "routed-car").getValue(mode)
-        val url = "https://routing.openstreetmap.de/$profile/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=polyline6&alternatives=false"
-        val request = Request.Builder().url(url)
-          .header("User-Agent", "AvoidMaps/0.1 (https://github.com/avoid-quest/maps)").build()
-        execute(client.newCall(request))
+      // The service calls from Main. Socket cleanup and durable spacing writes can block.
+      return withContext(Dispatchers.IO) {
+        gate.request {
+          val request = Request.Builder().url(roadRouteUrl(origin, mode, from, to))
+            .header("User-Agent", "AvoidMaps/0.1 (https://github.com/avoid-quest/maps)").build()
+          execute(client.newCall(request))
+        }
       }
     } catch (_: RoadCooldown) { throw NavigationFailure("rate-limit")
     } catch (cancelled: CancellationException) { throw cancelled
@@ -116,5 +134,25 @@ internal class RoadRequestCoordinator(context: Context) {
     })
   }
 
-  companion object { private const val MAX_BODY_BYTES = 4_000_000L }
+  companion object {
+    private const val MAX_BODY_BYTES = 4_000_000L
+    const val ROAD_ORIGIN = "https://routing.openstreetmap.de"
+    /** Declared only by QA builds (plugins/withQaEndpoint.js); release manifests have no such entry. */
+    private const val QA_ENDPOINT = "quest.avoid.maps.QA_ENDPOINT"
+    private val QA_ORIGIN = Regex("^https?://[^/?#\\s@]+$")
+
+    @Suppress("DEPRECATION")
+    private fun qaEndpoint(context: Context): String? = try {
+      context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getString(QA_ENDPOINT)
+    } catch (_: PackageManager.NameNotFoundException) { null }
+
+    /** FOSSGIS, or `<qa>/fossgis` in a QA build, matching the JavaScript endpoint seam (src/services/endpoints.ts). */
+    fun roadOrigin(qaEndpoint: String?): String =
+      qaEndpoint?.trimEnd('/')?.takeIf(QA_ORIGIN::matches)?.let { "$it/fossgis" } ?: ROAD_ORIGIN
+
+    fun roadRouteUrl(origin: String, mode: String, from: Point, to: Point): String {
+      val profile = mapOf("walk" to "routed-foot", "bicycle" to "routed-bike", "car" to "routed-car").getValue(mode)
+      return "$origin/$profile/route/v1/driving/${from.longitude},${from.latitude};${to.longitude},${to.latitude}?steps=true&overview=full&geometries=polyline6&alternatives=false"
+    }
+  }
 }

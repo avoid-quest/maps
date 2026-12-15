@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, URL } from 'node:url';
 
 const root = new URL('../../', import.meta.url);
 
@@ -29,7 +29,7 @@ test('every font the app config embeds exists and is covered by a licence', () =
 
 test('launcher identity is lowercase and the icon layers come from the brand mark', () => {
   const config = readFileSync(new URL('app.config.ts', root), 'utf8');
-  assert.match(config, /name: isDevelopment \? 'avoid maps dev' : 'avoid maps'/);
+  assert.match(config, /name: isDevelopment \? 'avoid maps dev' : qa \? 'avoid maps qa' : 'avoid maps'/);
   for (const asset of ['icon.png', 'adaptive-foreground.png', 'adaptive-monochrome.png', 'splash-icon.png']) assert.ok(config.includes(`./assets/brand/${asset}`), asset);
   assert.ok(readFileSync(new URL('assets/brand/mark.svg', root), 'utf8').includes('horizon-cuts'));
 });

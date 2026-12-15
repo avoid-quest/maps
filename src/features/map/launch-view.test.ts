@@ -39,7 +39,8 @@ test('the stored viewport is rounded, bounded and validated', () => {
   const raw = serializeViewport({ latitude: 45.070312, longitude: 7.686949 }, 15.37);
   assert.deepEqual(JSON.parse(raw!), { version: 1, latitude: 45.07, longitude: 7.687, zoom: 15.4 });
   assert.deepEqual(parseViewport(raw), { center: { latitude: 45.07, longitude: 7.687 }, zoom: 15.4 });
-  assert.equal(JSON.parse(serializeViewport({ latitude: 45, longitude: 7 }, 21)!).zoom, 18, 'a restored view stays an area');
+  assert.equal(JSON.parse(serializeViewport({ latitude: 45, longitude: 7 }, 21)!).zoom, 16, 'a restored view stays an area');
+  assert.equal(parseViewport(JSON.stringify({ version: 1, latitude: 45, longitude: 7, zoom: 18 }))?.zoom, 16, 'older stored views retain their centre');
   assert.equal(serializeViewport({ latitude: Number.NaN, longitude: 7 }, 12), null);
   for (const bad of [null, '', '{', '[]', '{"version":2,"latitude":45,"longitude":7,"zoom":12}', '{"version":1,"latitude":"45","longitude":7,"zoom":12}',
     '{"version":1,"latitude":95,"longitude":7,"zoom":12}', '{"version":1,"latitude":45,"longitude":7,"zoom":1}']) {

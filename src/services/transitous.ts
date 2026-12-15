@@ -3,6 +3,7 @@ import type {
   TransitTimeBasis, TransitTripDetails, TransitTripStop, TransitUpstreamSource,
 } from '../domain/types';
 import { distanceMeters, validCoordinate } from './geo';
+import { providerUrl } from './endpoints';
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from './network';
 import type { RailPilotStation } from './transitous-stations';
 
@@ -15,7 +16,6 @@ import type { RailPilotStation } from './transitous-stations';
  * plus fixed parameters identical for every user. No device location, no language or device headers.
  * Requests are issued only by explicit calls; nothing here polls.
  */
-export const TRANSITOUS_API = 'https://api.transitous.org';
 export const TRANSITOUS_SOURCES_URL = 'https://transitous.org/sources/';
 export const TRANSITOUS_PRIVACY_URL = 'https://transitous.org/privacy/';
 export const TRANSITOUS_CONTACT_URL = 'https://github.com/avoid-quest/maps';
@@ -25,20 +25,16 @@ const LOOKUP_CACHE_MS = 10 * 60_000;
 const MAX_CACHE_ENTRIES = 24;
 const REQUEST_SPACING_MS = 1_000;
 const RAIL_BOARD_SIZE = 12;
-const STOP_BOARD_SIZE = 10;
 /** A response stop farther than this from the bundled coordinate is treated as a failed join. */
-const STOP_MATCH_METERS = 150;
 const STATION_MATCH_METERS = 300;
 /** Events whose every known time is older than this, relative to retrieval, are not shown. */
 const PAST_GRACE_MS = 2 * 60_000;
 /** Fixed Turin-region box sent with name searches; identical for every user and never the device position. */
 const TURIN_REGION = { min: '44.9,7.4', max: '45.3,7.95' } as const;
-const GTT_DATASET_PREFIX = 'it-Piemonte-Gruppo-Torinese-Trasporti_';
 
 /** Accurate disclosure strings for the UI. Keep in sync with the parameters each request sends. */
 export const TRANSITOUS_PRIVACY_NOTES = {
-  stopFallback: 'Cerca su Transitous invia a Transitous (api.transitous.org) solo il codice della fermata selezionata, con parametri fissi uguali per tutti. La tua posizione non viene inviata. Come per ogni richiesta web, Transitous riceve anche indirizzo IP, ora e nome e versione dell’app e conserva questi log fino a 2 giorni. I risultati sostituiscono la fonte online GTT di questa bacheca.',
-  railBoard: 'Le partenze dei treni sono richieste a Transitous (api.transitous.org) inviando solo il codice della stazione aperta. La tua posizione non viene inviata. Transitous riceve anche indirizzo IP, ora e nome e versione dell’app e conserva questi log fino a 2 giorni.',
+  railBoard: 'Per gli orari, inviamo a Transitous (api.transitous.org) il codice della stazione e la scelta tra arrivi e partenze. La tua posizione resta sul dispositivo. Transitous riceve anche indirizzo IP, ora, nome e versione dell’app e conserva questi log fino a 2 giorni.',
   tripDetails: 'Le fermate della corsa sono richieste a Transitous (api.transitous.org) inviando solo il codice della corsa selezionata. La tua posizione non viene inviata.',
   stopSearch: 'La ricerca invia a Transitous (api.transitous.org) il testo digitato e un riquadro fisso dell’area di Torino. La tua posizione non viene inviata.',
 } as const;
@@ -58,11 +54,6 @@ const TRENITALIA_NAME_FIXES: Record<string, string> = { Ciri: 'Ciriè' };
 export function transitousUserAgent(version: unknown): string {
   const safe = typeof version === 'string' && /^[0-9A-Za-z.+-]{1,32}$/.test(version) ? version : 'unknown';
   return `AvoidMaps/${safe} (+${TRANSITOUS_CONTACT_URL})`;
-}
-
-export function transitousGttStopId(gttStopId: string): string {
-  if (!/^[A-Za-z0-9-]{1,32}$/.test(gttStopId)) throw new ServiceError('Codice fermata non valido.', 'invalid');
-  return `${GTT_DATASET_PREFIX}${gttStopId}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -334,7 +325,7 @@ export function createTransitousClient(options: TransitousClientOptions) {
   async function request<T>(path: string, params: [string, string][], ttl: number, parse: (json: unknown, retrievedAt: number) => T, signal?: AbortSignal, notFound = 'Fermata non trovata su Transitous.'): Promise<T> {
     checkAbort(signal);
     const query = params.map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`).join('&');
-    const url = `${TRANSITOUS_API}${path}?${query}`;
+    const url = providerUrl('transitous', `${path}?${query}`);
     const cached = fresh(url);
     if (cached) return cached.value as T;
     return queue(async () => {
@@ -391,29 +382,6 @@ export function createTransitousClient(options: TransitousClientOptions) {
           || (!!row.stop.coordinate && distanceMeters(row.stop.coordinate, station.coordinate) <= STATION_MATCH_METERS);
         return snapshot(parsed, event, retrievedAt, { id: station.transitousStopId, name: station.name, coordinate: station.coordinate }, atStation, [], railScope);
       }, opts.signal, 'Stazione non trovata su Transitous.');
-    },
-
-    /**
-     * Explicit fallback for a bundled GTT stop ("Cerca su Transitous"). The Transitous ID is derived from the
-     * GTT stop_id, so no lookup request is needed. `radius=0&exactRadius=true` restricts the board to that pole
-     * (MOTIS otherwise merges same-named poles across the street). The response must match the bundled stop.
-     */
-    getGttStopFallbackBoard(stop: Pick<Stop, 'id' | 'code' | 'name' | 'coordinate'>, opts: { signal?: AbortSignal } = {}): Promise<TransitBoardSnapshot> {
-      const stopId = transitousGttStopId(stop.id);
-      const params: [string, string][] = [['stopId', stopId], ['n', String(STOP_BOARD_SIZE)], ['radius', '0'], ['exactRadius', 'true']];
-      return request('/api/v6/stoptimes', params, TRANSITOUS_MIN_REFRESH_MS, (json, retrievedAt) => {
-        const parsed = parseStopTimes(json, { event: 'departure', retrievedAt });
-        const coordinate = parsed.stop.coordinate;
-        const codeMismatch = parsed.stop.code !== undefined && parsed.stop.code !== stop.code;
-        if (parsed.stop.id !== stopId || codeMismatch || !coordinate || distanceMeters(coordinate, stop.coordinate) > STOP_MATCH_METERS) {
-          throw new ServiceError('La fermata trovata su Transitous non corrisponde a quella selezionata. Nessun orario mostrato.', 'invalid');
-        }
-        // radius=0&exactRadius=true asks for this pole only; enforce it per event as well.
-        const atPole = (row: TransitBoardRow) => row.stop.id === stopId
-          && (!row.stop.coordinate || distanceMeters(row.stop.coordinate, stop.coordinate) <= STOP_MATCH_METERS);
-        return snapshot(parsed, 'departure', retrievedAt, { id: stop.id, name: stop.name, coordinate: stop.coordinate }, atPole,
-          ['Fonte: Transitous (dati GTT tramite BusOne), non il feed GTT diretto. Orari non uniti a quelli locali.']);
-      }, opts.signal);
     },
 
     /** Intermediate stops for a row's `tripRef`. `detailedLegs=false` skips geometry the board does not need. */

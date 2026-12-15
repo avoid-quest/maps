@@ -1,0 +1,141 @@
+{
+ "data": {
+  "routes": [
+   {
+    "gtfsId": "gtt:4546E",
+    "shortName": "4546",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:41U",
+    "shortName": "41",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4108E",
+    "shortName": "4108",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:40U",
+    "shortName": "40",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:43U",
+    "shortName": "43",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4541E",
+    "shortName": "4541",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:42U",
+    "shortName": "42",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:45U",
+    "shortName": "45",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:44U",
+    "shortName": "44",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4147E",
+    "shortName": "4147",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4157E",
+    "shortName": "4157",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:44SU",
+    "shortName": "44S",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4NU",
+    "shortName": "4N",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4155E",
+    "shortName": "4155",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4156E",
+    "shortName": "4156",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4168E",
+    "shortName": "4168",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4153E",
+    "shortName": "4153",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4154E",
+    "shortName": "4154",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4151E",
+    "shortName": "4151",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4152E",
+    "shortName": "4152",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:47U",
+    "shortName": "47",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:46U",
+    "shortName": "46",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:49U",
+    "shortName": "49",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:48U",
+    "shortName": "48",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4U",
+    "shortName": "4",
+    "mode": "TRAM"
+   },
+   {
+    "gtfsId": "gtt:45BU",
+    "shortName": "45/",
+    "mode": "BUS"
+   },
+   {
+    "gtfsId": "gtt:4512E",
+    "shortName": "4512",
+    "mode": "BUS"
+   }
+  ]
+ }
+}
