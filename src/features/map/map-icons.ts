@@ -22,4 +22,10 @@ export const MAP_ICONS: Record<string, number> = {
   'speed-dark': require('../../../assets/map/speed-dark.png'),
   'redlight-light': require('../../../assets/map/redlight-light.png'),
   'redlight-dark': require('../../../assets/map/redlight-dark.png'),
+  'police-light': require('../../../assets/map/police-light.png'),
+  'police-dark': require('../../../assets/map/police-dark.png'),
+  'military-light': require('../../../assets/map/military-light.png'),
+  'military-dark': require('../../../assets/map/military-dark.png'),
+  'prison-light': require('../../../assets/map/prison-light.png'),
+  'prison-dark': require('../../../assets/map/prison-dark.png'),
 };

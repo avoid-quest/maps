@@ -28,9 +28,9 @@ export function MapOverlayLayers({ overlays, colors, scheme, onPress }: {
   onPress?: (source: OverlaySource, id: string, at: MapCoordinate, point: MapScreenPoint) => void;
 }) {
   const layers = useMemo(() => overlayLayers(colors, scheme), [colors, scheme]);
-  const { saved, stops, water, toilets, zones, enforcement, cameras, zoneStates, revision } = overlays;
-  const data = useMemo(() => overlayData({ saved, stops, water, toilets, zones, enforcement, cameras, zoneStates, revision, cycleways: false }),
-    [saved, stops, water, toilets, zones, enforcement, cameras, zoneStates, revision]);
+  const { saved, stops, water, toilets, zones, enforcement, cameras, sites, zoneStates, revision } = overlays;
+  const data = useMemo(() => overlayData({ saved, stops, water, toilets, zones, enforcement, cameras, sites, zoneStates, revision, cycleways: false }),
+    [saved, stops, water, toilets, zones, enforcement, cameras, sites, zoneStates, revision]);
   return <>
     {OVERLAY_ORDER.map(source => {
       const shapes = data[source];

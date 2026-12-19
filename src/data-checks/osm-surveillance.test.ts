@@ -27,6 +27,17 @@ test('every row is inside the rectangle, typed, and free of mapper identity', ()
   assert.equal(data.cameras.length, data.counts.cameras + data.counts.plateReaders);
   assert.equal(data.enforcement.length, data.counts.speed + data.counts.redLight);
   assert.equal(data.zones.length, data.counts.zones);
+  assert.equal(data.sites.length, data.counts.sites);
+  assert.ok(data.sites.length > 100 && data.sites.some((row: unknown[]) => row[3] === 'detention'));
+  const places = new Set<string>();
+  for (const row of data.sites) {
+    assert.equal(row.length, data.siteFields.length);
+    const [id, x, y, kind, name, operator, edited] = row as [string, number, number, string, string | null, string | null, string | null];
+    assert.ok(/^(node|way|relation)\/\d+$/.test(id) && !places.has(id)); places.add(id);
+    assert.ok(inside(x, y) && ['police', 'military', 'prison', 'detention'].includes(kind));
+    for (const value of [name, operator]) assert.ok(value === null || (value.trim() === value && value.length > 0 && value.length <= 80));
+    assert.ok(edited === null || /^\d{4}-\d{2}-\d{2}$/.test(edited));
+  }
   const ids = new Set<number>();
   for (const row of data.cameras) {
     assert.equal(row.length, data.cameraFields.length);
@@ -85,9 +96,33 @@ test('the generator keeps only what is mapped and never guesses', () => {
         members: [{ type: 'way', ref: 40, role: 'outer', geometry: [{ lon: 7.68, lat: 45.07 }, { lon: 7.69, lat: 45.07 }, { lon: 7.69, lat: 45.08 }, { lon: 7.68, lat: 45.07 }] }],
       },
       { type: 'way', id: 40, tags: { boundary: 'limited_traffic_zone' }, geometry: [{ lon: 7.68, lat: 45.07 }, { lon: 7.69, lat: 45.07 }, { lon: 7.69, lat: 45.08 }, { lon: 7.68, lat: 45.07 }] },
+      // Sites: an office mapped as a point and as its building, a military area with a building inside, a prison, a detention centre, one outside.
+      node(60, 7.7, 45.05, { amenity: 'police', name: 'Commissariato di prova', operator: 'Polizia di Stato' }),
+      { type: 'way', id: 61, timestamp: '2026-03-04T05:06:07Z', center: { lon: 7.7001, lat: 45.0501 }, tags: { amenity: 'police', name: 'Commissariato di prova', building: 'yes' } },
+      { type: 'way', id: 62, timestamp: '2026-03-04T05:06:07Z', center: { lon: 7.71, lat: 45.05 }, tags: { landuse: 'military' } },
+      { type: 'way', id: 63, center: { lon: 7.7105, lat: 45.0504 }, tags: { building: 'barracks', name: 'Caserma di prova' } },
+      { type: 'relation', id: 64, center: { lon: 7.72, lat: 45.05 }, tags: { amenity: 'prison', name: 'Casa circondariale di prova' }, members: [] },
+      { type: 'way', id: 65, center: { lon: 7.73, lat: 45.05 }, tags: { amenity: 'prison', 'prison:for': 'migrant' } },
+      { type: 'way', id: 66, center: { lon: 9.9, lat: 45.05 }, tags: { amenity: 'police' } },
+      { type: 'way', id: 67, center: { lon: 7.74, lat: 45.05 }, tags: { military: 'bunker' } },
+      // Not merged: two barracks side by side with no area around them, and two unnamed police objects.
+      { type: 'way', id: 68, center: { lon: 7.75, lat: 45.05 }, tags: { building: 'barracks', name: 'Caserma A' } },
+      { type: 'way', id: 69, center: { lon: 7.7505, lat: 45.05 }, tags: { military: 'barracks', name: 'Caserma B' } },
+      node(70, 7.76, 45.05, { amenity: 'police' }),
+      node(71, 7.7601, 45.05, { amenity: 'police' }),
     ],
   } as OverpassExport, '2026-12-19', 'a'.repeat(64));
-  assert.deepEqual(result.counts, { cameras: 1, plateReaders: 1, speed: 2, redLight: 2, zones: 1 });
+  assert.deepEqual(result.counts, { cameras: 1, plateReaders: 1, speed: 2, redLight: 2, zones: 1, sites: 8 });
+  assert.deepEqual(result.sites, [
+    ['node/60', 7700000, 45050000, 'police', 'Commissariato di prova', 'Polizia di Stato', '2026-01-02'],
+    ['node/70', 7760000, 45050000, 'police', null, null, '2026-01-02'],
+    ['node/71', 7760100, 45050000, 'police', null, null, '2026-01-02'],
+    ['relation/64', 7720000, 45050000, 'prison', 'Casa circondariale di prova', null, null],
+    ['way/62', 7710000, 45050000, 'military', null, null, '2026-03-04'],
+    ['way/65', 7730000, 45050000, 'detention', null, null, null],
+    ['way/68', 7750000, 45050000, 'military', 'Caserma A', null, null],
+    ['way/69', 7750500, 45050000, 'military', 'Caserma B', null, null],
+  ], 'one point per site: the area stands for the buildings inside it, the point for its own building, and nothing else is merged');
   assert.deepEqual(result.cameras, [
     [1, 7680000, 45070000, 0, 'fixed', [90], 'wall', null, null, 'Comune di Torino', null, '2025-08-02', '2026-01-02'],
     [3, 7682000, 45070000, 1, null, null, null, null, null, null, 'ZTL di prova', null, '2026-01-02'],

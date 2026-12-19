@@ -61,6 +61,12 @@ const icons = {
   // A speed-limit road sign: a thick ring with an empty 17.6 dp centre; the app draws the limit
   // as map text on top.
   speed: ({ ink, edge }) => disc(edge, ink, 3.2),
+  // A shield: police and other law-enforcement offices.
+  police: plain(g => solid('M16 9.6 L21 11.4 V15.6 C21 18.8 19 21.1 16 22.4 C13 21.1 11 18.8 11 15.6 V11.4 Z', g, 1.4)),
+  // A five-pointed star: military areas and buildings.
+  military: plain(g => solid('M16.0 10.0 L17.6 14.2 L22.1 14.4 L18.6 17.2 L19.8 21.6 L16.0 19.1 L12.2 21.6 L13.4 17.2 L9.9 14.4 L14.4 14.2 Z', g, 1.2)),
+  // A barred window: prisons and detention centres.
+  prison: plain(g => line('M11 10.6 H21 V21.4 H11 Z', g, 1.8) + line('M14.3 10.6 V21.4 M17.7 10.6 V21.4', g, 1.6)),
   // A vertical traffic-signal housing with three lamps.
   redlight: plain((g, back) => solid('M13.6 9.6 H18.4 V22.4 H13.6 Z', g, 2.6)
     + [11.5, 16, 20.5].map(y => `<circle cx="16" cy="${y}" r="1.45" fill="${back}"/>`).join('')),

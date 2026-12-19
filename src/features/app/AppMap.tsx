@@ -180,7 +180,7 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
   }, [layers.saved, saved, markers, places.saved, places.notes, places.pinNames]);
   const overlays = useMemo<MapOverlays | null>(() => navigating ? null : {
     saved: savedPins, stops: layers.stops, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
-    cameras: layers.cameras, cycleways: layers.cycleways, zoneStates: zoneKey, revision,
+    cameras: layers.cameras, sites: layers.sites, cycleways: layers.cycleways, zoneStates: zoneKey, revision,
   }, [navigating, savedPins, layers, zoneKey, revision]);
   function pressOverlay(source: OverlaySource, id: string, at: MapCoordinate) {
     if (source === "overlay-saved") {

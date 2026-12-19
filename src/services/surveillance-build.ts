@@ -1,13 +1,16 @@
 /**
  * Turns one Overpass export into the app's surveillance extract: mapped cameras, plate readers,
- * speed and red-light enforcement and limited-traffic zones. The same code builds the copy bundled
+ * speed and red-light enforcement, limited-traffic zones, and police, military and prison sites.
+ * The same code builds the copy bundled
  * with the app (scripts/osm-surveillance.ts) and the copy the phone refreshes for itself, so both
  * apply one selection and one allowlist.
  *
  * Selection: every man_made=surveillance node except surveillance=indoor; highway=speed_camera
  * nodes; the devices of enforcement relations for maxspeed and traffic_signals (the signal when a
  * relation names no device); nodes tagged with red-light enforcement; boundary=limited_traffic_zone
- * relations and unattached ways. Only allowlisted tag values are kept, and mapper names never are.
+ * relations and unattached ways; amenity=police and amenity=prison, landuse=military,
+ * military=barracks|office|checkpoint and building=barracks|military as one point each (the centre
+ * of an area). Only allowlisted tag values are kept, and mapper names never are.
  * A direction is kept only as mapped degrees or a compass point. Nothing is inferred: a camera
  * without a mapped direction has none, and a zone without a readable access rule has no schedule.
  */
@@ -17,7 +20,8 @@ const box = `(${south},${west},${north},${east})`;
 /** The one request behind the extract. It names a fixed rectangle and tags: nothing about a user. */
 export const QUERY = `[out:json][timeout:90];(node["man_made"="surveillance"]${box};node["highway"="speed_camera"]${box};node["enforcement"]${box};)->.points;`
   + `relation["type"="enforcement"]${box}->.enf;node(r.enf)->.members;(.points;.members;);out meta;.enf out meta;`
-  + `(relation["boundary"="limited_traffic_zone"]${box};way["boundary"="limited_traffic_zone"]${box};);out meta geom;`;
+  + `(relation["boundary"="limited_traffic_zone"]${box};way["boundary"="limited_traffic_zone"]${box};);out meta geom;`
+  + `(nwr["amenity"~"^(police|prison)$"]${box};nwr["landuse"="military"]${box};nwr["military"~"^(barracks|office|checkpoint)$"]${box};nwr["building"~"^(barracks|military)$"]${box};);out meta center;`;
 
 const CAMERA_TYPES = new Set(['fixed', 'dome', 'panning']);
 const MOUNTS = new Set(['wall', 'pole', 'street_lamp', 'building', 'fence', 'ceiling', 'traffic_signals']);
@@ -30,9 +34,9 @@ const EXEMPT = ['motorcycle', 'bicycle', 'psv', 'disabled', 'emergency'];
 type Tags = Record<string, string | undefined>;
 type Pair = [number, number];
 interface OverpassNode { type: 'node'; id: number; lat: number; lon: number; tags?: Tags; timestamp?: string }
-interface OverpassWay { type: 'way'; id: number; tags?: Tags; timestamp?: string; geometry?: { lat: number; lon: number }[] }
+interface OverpassWay { type: 'way'; id: number; tags?: Tags; timestamp?: string; geometry?: { lat: number; lon: number }[]; center?: { lat: number; lon: number } }
 interface OverpassRelation {
-  type: 'relation'; id: number; tags?: Tags; timestamp?: string;
+  type: 'relation'; id: number; tags?: Tags; timestamp?: string; center?: { lat: number; lon: number };
   members: { type: string; ref: number; role: string; geometry?: { lat: number; lon: number }[] }[];
 }
 export interface OverpassExport {
@@ -50,13 +54,18 @@ export interface ZoneRow {
   id: string; name: string; city: string | null; access: string | null; conditional: [string, string] | null; exempt: string[];
   note: string | null; website: string | null; checked: string | null; edited: string | null; outer: Pair[][]; inner: Pair[][];
 }
+export type SiteKind = 'police' | 'military' | 'prison' | 'detention';
+/** A police office, a military area or building, a prison or an immigration detention centre, as one point. */
+export type SiteRow = [id: string, x: number, y: number, kind: SiteKind, name: string | null, operator: string | null, edited: string | null];
 export interface SurveillancePackage {
   schemaVersion: 1; source: string; license: string; attribution: string; osmBase: string | null; retrievedAt: string;
   /** SHA-256 of the raw export behind the bundled copy. A copy refreshed on the phone has none. */
   inputSha256?: string;
   query: string; bounds: typeof BOUNDS; selection: string;
-  counts: { cameras: number; plateReaders: number; speed: number; redLight: number; zones: number };
+  counts: { cameras: number; plateReaders: number; speed: number; redLight: number; zones: number; sites?: number };
   cameraFields: string[]; cameras: CameraRow[]; enforcementFields: string[]; enforcement: EnforcementRow[]; zones: ZoneRow[];
+  /** Absent in a copy an earlier version of the app refreshed. */
+  siteFields?: string[]; sites?: SiteRow[];
 }
 
 const micro = (value: number) => Math.round(value * 1e6);
@@ -202,6 +211,32 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
     };
   });
 
+  // One point per site. A military area stands for the mapped buildings within 150 m of its
+  // centre, and a police office mapped as a point and as its building, under one name and within
+  // 40 m, is one office. Nothing else is merged: two named barracks side by side stay two.
+  const candidates: { row: SiteRow; area: boolean }[] = [];
+  for (const element of data.elements) {
+    const tags = element.tags ?? {};
+    const kind: SiteKind | null = tags.amenity === 'police' ? 'police' : tags.amenity === 'prison' ? tags['prison:for'] === 'migrant' ? 'detention' : 'prison'
+      : tags.landuse === 'military' || /^(barracks|office|checkpoint)$/.test(tags.military ?? '') || /^(barracks|military)$/.test(tags.building ?? '') ? 'military' : null;
+    const at = element.type === 'node' ? element : element.center;
+    if (!kind || !at || !(at.lon >= west && at.lon <= east && at.lat >= south && at.lat <= north)) continue;
+    candidates.push({
+      row: [`${element.type}/${element.id}`, micro(at.lon), micro(at.lat), kind, text(tags.name ?? tags.official_name, 80), text(tags.operator, 80), day(element.timestamp)],
+      area: tags.landuse === 'military',
+    });
+  }
+  candidates.sort((a, b) => Number(b.area) - Number(a.area) || Number(!!b.row[4]) - Number(!!a.row[4]) || (a.row[0] < b.row[0] ? -1 : 1));
+  const sites: SiteRow[] = [];
+  const apart = (a: SiteRow, b: SiteRow) => Math.hypot((a[1] - b[1]) * Math.cos(a[2] / 1e6 * Math.PI / 180), a[2] - b[2]) * 0.111;
+  const areas = new Set(candidates.filter(candidate => candidate.area).map(candidate => candidate.row[0]));
+  for (const { row, area } of candidates) {
+    const covered = row[3] === 'military' ? !area && sites.some(other => areas.has(other[0]) && apart(other, row) < 150)
+      : row[3] === 'police' && !!row[4] && sites.some(other => other[3] === 'police' && other[4] === row[4] && apart(other, row) < 40);
+    if (!covered) sites.push(row);
+  }
+  sites.sort((a, b) => a[0] < b[0] ? -1 : 1);
+
   return {
     schemaVersion: 1,
     source: 'OpenStreetMap via Overpass API',
@@ -212,16 +247,19 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
     ...(inputSha256 ? { inputSha256 } : {}),
     query: QUERY,
     bounds: BOUNDS,
-    selection: 'Surveillance cameras except indoor ones, plate readers, speed cameras, red-light enforcement devices and limited-traffic zones as mapped. Incomplete by nature; a missing object is not evidence of absence.',
+    selection: 'Surveillance cameras except indoor ones, plate readers, speed cameras, red-light enforcement devices, limited-traffic zones, and police, military and prison sites as mapped. Incomplete by nature; a missing object is not evidence of absence.',
     counts: {
       cameras: cameras.filter(row => !row[3]).length, plateReaders: cameras.filter(row => row[3]).length,
       speed: enforcement.filter(row => row[3] === 'speed').length, redLight: enforcement.filter(row => row[3] === 'red').length, zones: zones.length,
+      sites: sites.length,
     },
     cameraFields: ['id', 'longitude', 'latitude', 'plateReader', 'type', 'directions', 'mount', 'zone', 'scope', 'operator', 'name', 'surveyed', 'edited'],
     cameras,
     enforcementFields: ['id', 'longitude', 'latitude', 'kind', 'maxspeed', 'directions', 'positionUnverified', 'surveyed', 'edited'],
     enforcement,
     zones,
+    siteFields: ['id', 'longitude', 'latitude', 'kind', 'name', 'operator', 'edited'],
+    sites,
   };
 }
 
@@ -230,7 +268,7 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
  * answer a busy moment with a partial result that still parses: a count that collapses against
  * the previous copy is treated as that, and the previous copy stays.
  */
-export function acceptableUpdate(next: SurveillancePackage, previous: Pick<SurveillancePackage, 'osmBase' | 'cameras' | 'enforcement' | 'zones'>): boolean {
+export function acceptableUpdate(next: SurveillancePackage, previous: Pick<SurveillancePackage, 'osmBase' | 'cameras' | 'enforcement' | 'zones' | 'sites'>): boolean {
   if (next.schemaVersion !== 1 || next.bounds.join() !== BOUNDS.join()) return false;
   // A mirror that lags behind the copy in use, or states no readable date, is a step back.
   const base = Date.parse(next.osmBase ?? ''), before = Date.parse(previous.osmBase ?? '');
@@ -240,5 +278,6 @@ export function acceptableUpdate(next: SurveillancePackage, previous: Pick<Surve
   // the builder: fewer zones or fewer closed outlines than before is taken for damage, not for news.
   const outlines = (zones: readonly ZoneRow[]) => zones.reduce((sum, zone) => sum + zone.outer.length, 0);
   return kept(next.cameras.length, previous.cameras.length) && kept(next.enforcement.length, previous.enforcement.length)
+    && kept(next.sites?.length ?? 0, previous.sites?.length ?? 0)
     && next.zones.length >= previous.zones.length && outlines(next.zones) >= outlines(previous.zones);
 }
