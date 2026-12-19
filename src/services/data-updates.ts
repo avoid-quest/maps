@@ -1,6 +1,6 @@
 import { romeMoment } from '../domain/rome-calendar';
 import { REFRESHABLE_PACKS } from './data-pack-names';
-import { discardStoredPacks, packRevision, readPack, storePack } from './data-packs';
+import { discardStoredPacks, packRevision, peekPack, preloadPack, readPack, storePack } from './data-packs';
 import { providerUrl } from './endpoints';
 import { fetchStopList } from './mato-transit';
 import { fetchJSON, fetchResponse } from './network';
@@ -36,39 +36,55 @@ interface Stored { version: 1; automatic: boolean; app: string; checkedAt: Parti
 const OVERPASS_PATH = '/api/interpreter';
 
 /**
+ * Shared refresh pipeline for every whole-region dataset: fetch, parse/build (malformed answers
+ * count as refused/'kept', never retried daily), preload & validate against the copy in use, then
+ * write atomically off the JS thread. Storage failures propagate as 'failed' without advancing
+ * `checkedAt`.
+ */
+async function applyUpdate<Raw, Pack>(
+  id: DatasetId,
+  fetchRaw: () => Promise<Raw>,
+  parse: (raw: Raw) => Pack | null,
+  accept: (next: Pack, previous: Pack) => boolean,
+): Promise<boolean> {
+  const raw = await fetchRaw();
+  let next: Pack | null;
+  try { next = parse(raw); } catch { return false; }
+  if (!next) return false;
+  await preloadPack(id);
+  if (!accept(next, readPack<Pack>(id))) return false;
+  await storePack(id, next);
+  return true;
+}
+
+/**
  * Each dataset is one whole-region file, the same request for every user: the source learns an
  * address and a time, nothing about where the user is or what they look at. The bundled copy is
  * the first-launch and offline seed. A fetched copy replaces it only after the same builder and
  * checks accept it; any failure keeps the copy in use.
  */
 const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise<boolean>> = {
-  async 'osm-surveillance'(signal, today) {
-    const answer = await fetchJSON<OverpassExport>(providerUrl('overpass', OVERPASS_PATH), {
+  'osm-surveillance': (signal, today) => applyUpdate<OverpassExport, SurveillancePackage>(
+    'osm-surveillance',
+    () => fetchJSON<OverpassExport>(providerUrl('overpass', OVERPASS_PATH), {
       method: 'POST', signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(QUERY)}`,
-    }, 'overpass');
+    }, 'overpass'),
     // A query the server cut short still answers 200, with a remark and whatever it had collected.
-    if (!answer || !Array.isArray(answer.elements) || answer.remark !== undefined) return false;
-    const next = build(answer, today);
-    if (!acceptableUpdate(next, readPack<SurveillancePackage>('osm-surveillance'))) return false;
-    storePack('osm-surveillance', next);
-    return true;
-  },
-  async 'ztl-gates'(signal, today) {
-    const response = await fetchResponse(providerUrl('torino5t', ZTL_FEED_PATH), { signal });
-    let next: ZtlFeedPackage;
-    try { next = parseAccessControl(decodeUtf8(await response.arrayBuffer()), today); } catch { return false; }
-    if (!acceptableFeed(next, readPack<ZtlFeedPackage>('ztl-gates'))) return false;
-    storePack('ztl-gates', next);
-    return true;
-  },
-  async 'transit-stops'(signal, today) {
-    const answer = await fetchStopList(signal);
-    let next: StopListPackage;
-    try { next = buildStopList(answer, today); } catch { return false; }
-    if (!acceptableStopList(next, readPack<StopListPackage>('transit-stops'))) return false;
-    storePack('transit-stops', next);
-    return true;
-  },
+    answer => (!answer || !Array.isArray(answer.elements) || answer.remark !== undefined ? null : build(answer, today)),
+    acceptableUpdate,
+  ),
+  'ztl-gates': (signal, today) => applyUpdate<ArrayBuffer, ZtlFeedPackage>(
+    'ztl-gates',
+    async () => (await fetchResponse(providerUrl('torino5t', ZTL_FEED_PATH), { signal })).arrayBuffer(),
+    buffer => parseAccessControl(decodeUtf8(buffer), today),
+    acceptableFeed,
+  ),
+  'transit-stops': (signal, today) => applyUpdate<Record<string, unknown>, StopListPackage>(
+    'transit-stops',
+    () => fetchStopList(signal),
+    answer => buildStopList(answer, today),
+    acceptableStopList,
+  ),
 };
 
 export function createDataUpdates(now: () => number = Date.now) {
@@ -91,11 +107,20 @@ export function createDataUpdates(now: () => number = Date.now) {
     });
     return writes;
   }
-  /** When the source last answered this phone, whether or not its answer was taken; before that, when the bundled copy was retrieved. */
-  function confirmedAt(id: DatasetId): number {
+  function retryReady(id: DatasetId): boolean {
+    const attempted = state.attemptedAt[id];
+    return attempted === undefined || now() - attempted >= RETRY_INTERVAL_MS;
+  }
+  function staleAt(id: DatasetId, confirmed: number): boolean {
+    return now() - confirmed >= UPDATE_INTERVAL_MS && retryReady(id);
+  }
+  /** Known confirmation instant without touching disk: stored timestamp, or an already-loaded pack's date. */
+  function knownConfirmedAt(id: DatasetId): number | undefined {
     const checked = state.checkedAt[id];
     if (checked !== undefined) return checked;
-    try { return Date.parse(readPack<{ retrievedAt: string }>(id).retrievedAt) || 0; } catch { return 0; }
+    const loaded = peekPack<{ retrievedAt?: string }>(id);
+    if (!loaded) return undefined;
+    return typeof loaded.retrievedAt === 'string' ? Date.parse(loaded.retrievedAt) || 0 : 0;
   }
   return {
     getSnapshot: () => snapshot,
@@ -148,36 +173,60 @@ export function createDataUpdates(now: () => number = Date.now) {
       if (running) return running.promise;
       const skipped = Object.fromEntries(DATASETS.map(id => [id, 'skipped'])) as Record<DatasetId, UpdateOutcome>;
       if (!snapshot.ready || (!manual && !snapshot.automatic)) return Promise.resolve(skipped);
-      const wanted = DATASETS.filter(id => manual || stale(id));
-      if (!wanted.length) return Promise.resolve(skipped);
-      update({ updating: true });
+      const wanted: DatasetId[] = manual ? [...DATASETS] : [];
+      const unseeded: DatasetId[] = [];
+      if (!manual) {
+        for (const id of DATASETS) {
+          const known = knownConfirmedAt(id);
+          if (known === undefined) { if (retryReady(id)) unseeded.push(id); }
+          else if (staleAt(id, known)) wanted.push(id);
+        }
+      }
+      if (!wanted.length && !unseeded.length) return Promise.resolve(skipped);
+      if (wanted.length) update({ updating: true });
       const controller = new AbortController();
       const promise = (async () => {
         const outcome = { ...skipped };
-        const today = romeMoment(new Date(now())).date;
-        for (const id of wanted) {
+        let seeded = false;
+        // First launch after install/upgrade: read each bundled copy's date off-thread once and
+        // persist it so subsequent launches within the week read no packs at all.
+        for (const id of unseeded) {
           if (controller.signal.aborted) break;
-          try {
-            const stored = await sources[id](controller.signal, today);
-            outcome[id] = stored ? 'updated' : 'kept';
-            // The source answered. Refused today, the same answer would be refused tomorrow: a week either way.
-            state = { ...state, checkedAt: { ...state.checkedAt, [id]: now() } };
-          } catch { outcome[id] = 'failed'; }
-          // A cancelled request is not a failed attempt: the next visit tries again.
-          if (controller.signal.aborted) { if (outcome[id] === 'failed') outcome[id] = 'skipped'; break; }
-          state = { ...state, attemptedAt: { ...state.attemptedAt, [id]: now() } };
+          await preloadPack(id);
+          if (controller.signal.aborted) break;
+          let seed = 0;
+          try { seed = Date.parse(readPack<{ retrievedAt: string }>(id).retrievedAt) || 0; } catch { seed = 0; }
+          if (seed > 0 && seed <= now() && state.checkedAt[id] === undefined) {
+            state = { ...state, checkedAt: { ...state.checkedAt, [id]: seed } };
+            seeded = true;
+          }
+          if (staleAt(id, seed)) wanted.push(id);
         }
-        await persist();
+        if (wanted.length && !controller.signal.aborted) {
+          if (!snapshot.updating) update({ updating: true });
+          const today = romeMoment(new Date(now())).date;
+          for (const id of wanted) {
+            if (controller.signal.aborted) break;
+            try {
+              const stored = await sources[id](controller.signal, today);
+              outcome[id] = stored ? 'updated' : 'kept';
+              // The source answered. Refused today, the same answer would be refused tomorrow: a week either way.
+              state = { ...state, checkedAt: { ...state.checkedAt, [id]: now() } };
+            } catch { outcome[id] = 'failed'; }
+            // A cancelled request is not a failed attempt: the next visit tries again.
+            if (controller.signal.aborted) { if (outcome[id] === 'failed') outcome[id] = 'skipped'; break; }
+            state = { ...state, attemptedAt: { ...state.attemptedAt, [id]: now() } };
+          }
+          await persist();
+        } else if (seeded && snapshot.storage === 'local') {
+          await persist();
+        }
         return outcome;
-      })().finally(() => { running = undefined; update({ updating: false }); });
+      })().finally(() => { running = undefined; if (snapshot.updating) update({ updating: false }); });
       running = { promise, manual, controller };
       return promise;
     },
   };
-  function stale(id: DatasetId): boolean {
-    const attempted = state.attemptedAt[id];
-    return now() - confirmedAt(id) >= UPDATE_INTERVAL_MS && (attempted === undefined || now() - attempted >= RETRY_INTERVAL_MS);
-  }
 }
 
 export const dataUpdates = createDataUpdates();

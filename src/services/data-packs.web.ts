@@ -19,14 +19,21 @@ const packs: Record<DataPack, () => unknown> = {
 const refreshed = new Map<DataPack, unknown>();
 let revision = 0;
 
+export const preloadPack = (): Promise<void> => Promise.resolve();
+
 export function readPack<T>(name: DataPack): T {
   return (refreshed.get(name) ?? packs[name]()) as T;
 }
 
+export function peekPack<T>(name: DataPack): T | undefined {
+  return refreshed.get(name) as T | undefined;
+}
+
 /** The browser preview keeps a refreshed copy for the session only. */
-export function storePack(name: DataPack, value: unknown): void {
+export function storePack(name: DataPack, value: unknown): Promise<void> {
   refreshed.set(name, value);
   revision++;
+  return Promise.resolve();
 }
 export function discardStoredPacks(names: readonly DataPack[]): void {
   for (const name of names) refreshed.delete(name);

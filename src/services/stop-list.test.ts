@@ -50,7 +50,7 @@ test('the bundled list holds every non-rail operator in MATO with a code, a line
   assert.ok(feeds.has('gtt') && feeds.size >= 3, [...feeds].join(','));
 });
 
-test('nearby stops and a typed code are read from the list on the device, and follow a refreshed list', () => {
+test('nearby stops and a typed code are read from the list on the device, and follow a refreshed list', async () => {
   const near = stopsAround(CASTELLO, 300);
   assert.ok(near.length >= 4 && near.some(stop => stop.id.startsWith('gtt:')));
   assert.ok(stopsAround(CASTELLO, 1500).some(stop => stop.id === '4:45138'), 'other MATO operators are bundled too');
@@ -66,7 +66,7 @@ test('nearby stops and a typed code are read from the list on the device, and fo
     stops: [...recorded.stops, { gtfsId: '4:999001', code: '999001', name: 'COLLAUDO', lat: 45.0709, lon: 7.6858, vehicleMode: 'BUS', routes: [{ shortName: 'QA1', mode: 'BUS' }] }],
   }, '2026-12-20');
   try {
-    storePack('transit-stops', refreshed);
+    await storePack('transit-stops', refreshed);
     assert.equal(stopListDay(), '20/12/2026');
     assert.ok(stopsAround(CASTELLO, 100).some(stop => stop.id === '4:999001'), 'a refreshed stop list is read at once');
   } finally { discardStoredPacks(['transit-stops']); }
