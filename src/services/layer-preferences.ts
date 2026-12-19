@@ -1,6 +1,6 @@
 export const LAYER_PREFERENCES_KEY = '@avoid-maps/map-layers-v1';
 /** Optional map layers, all drawn from data already on the device. */
-export const MAP_LAYERS = ['saved', 'stops', 'water', 'toilets', 'cycleways', 'zones', 'enforcement', 'cameras'] as const;
+export const MAP_LAYERS = ['saved', 'stops', 'water', 'toilets', 'cycleways', 'zones', 'enforcement', 'cameras', 'sites'] as const;
 export type MapLayerId = typeof MAP_LAYERS[number];
 export type LayerChoices = Record<MapLayerId, boolean>;
 export interface LayerPreferenceStorage {
@@ -14,8 +14,8 @@ export interface LayerPreferenceSnapshot {
 }
 
 /** Only the user's own places start visible: every other layer is a deliberate choice. */
-export const DEFAULT_LAYERS: LayerChoices = { saved: true, stops: false, water: false, toilets: false, cycleways: false, zones: false, enforcement: false, cameras: false };
-const NONE: LayerChoices = { saved: false, stops: false, water: false, toilets: false, cycleways: false, zones: false, enforcement: false, cameras: false };
+export const DEFAULT_LAYERS: LayerChoices = { saved: true, stops: false, water: false, toilets: false, cycleways: false, zones: false, enforcement: false, cameras: false, sites: false };
+const NONE: LayerChoices = { saved: false, stops: false, water: false, toilets: false, cycleways: false, zones: false, enforcement: false, cameras: false, sites: false };
 
 /** A stored or imported choice: known layers only, anything missing keeps its default. */
 export function layerChoices(value: unknown): LayerChoices | undefined {

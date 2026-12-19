@@ -4,7 +4,7 @@ import { utilities } from "../../data/osm-manifest.json";
 import { dataUpdates } from "../../services/data-updates";
 import { layerPreferences, type MapLayerId } from "../../services/layer-preferences";
 import { listedStops, stopListDay } from "../../services/stop-list";
-import { dataDates, gateData, gateFreshness, watchData } from "../../services/surveillance";
+import { dataDates, gateData, gateFreshness, watchData, type WatchSite } from "../../services/surveillance";
 import { Button, Notice } from "../../ui";
 import { Text } from "../../ui/Text";
 import { useFeedback } from "../app/feedback";
@@ -12,6 +12,10 @@ import { usePlacesContext } from "../places/usePlaces";
 import { PreferenceSwitch } from "../settings/PreferenceSwitch";
 
 const count = (value: number) => value.toLocaleString("it-IT");
+function siteCounts(sites: readonly WatchSite[]) {
+  const of = (...kinds: WatchSite["kind"][]) => count(sites.filter(site => kinds.includes(site.kind)).length);
+  return sites.length ? `${of("police")} sedi delle forze dell’ordine, ${of("military")} aree militari e ${of("prison", "detention")} carceri e CPR mappati` : "Arrivano con il prossimo aggiornamento dei dati";
+}
 const Group = ({ title }: { title: string }) => <Text accessibilityRole="header" className="px-4 pb-1 pt-4 text-sm font-semibold text-secondary">{title}</Text>;
 
 /**
@@ -59,11 +63,12 @@ export function LayersSheet() {
       <Group title="Sorveglianza" />
       <View className="gap-2 px-4">
         {row("cameras", "Telecamere", watch ? `${count(watch.counts.cameras)} telecamere e ${count(watch.counts.plateReaders)} lettori di targhe mappati` : "Dati non disponibili")}
+        {row("sites", "Polizia, caserme e carceri", watch ? siteCounts(watch.sites) : "Dati non disponibili")}
       </View>
       {failed ? <View className="px-4 pt-3"><Notice tone="danger" text="Scelta non salvata: vale solo fino alla chiusura dell’app." /></View> : null}
       <View className="gap-2 px-4 pt-5">
         <Text className="text-sm leading-5 text-secondary">
-          Telecamere, controlli e zone sono dati OpenStreetMap raccolti da volontari{watch ? `, aggiornati al ${watch.dates.extract}` : ""}: sono incompleti. Dove non vedi simboli possono esserci telecamere, controlli o divieti non mappati. Per ZTL e limiti valgono sempre i cartelli.
+          Telecamere, controlli, zone e sedi sono dati OpenStreetMap raccolti da volontari{watch ? `, aggiornati al ${watch.dates.extract}` : ""}: sono incompleti. Dove non vedi simboli possono esserci telecamere, controlli o divieti non mappati. Per ZTL e limiti valgono sempre i cartelli.
         </Text>
         {watch ? <Text className="text-sm leading-5 text-secondary">Varchi ZTL. {watch.source}</Text> : null}
         <Text className="text-sm leading-5 text-secondary">

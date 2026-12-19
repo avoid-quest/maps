@@ -337,7 +337,7 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   const data = watchData();
   assert.equal(data.cameras.length, before.cameras + 1);
   assert.equal(data.cameras.find(camera => camera.id === TEST_CAMERA.id)?.name, TEST_CAMERA.name);
-  assert.deepEqual([data.enforcement.length, data.zones.length], [bundled.enforcement.length, bundled.zones.length]);
+  assert.deepEqual([data.enforcement.length, data.zones.length, data.sites.length], [bundled.enforcement.length, bundled.zones.length, bundled.sites!.length]);
   assert.deepEqual(data.zones.map(zone => [zone.name, zone.city, zone.conditional]), bundled.zones.map(zone => [zone.name, zone.city, zone.conditional]));
   assert.notEqual(data.retrievedAt, seedDay);
   assert.ok(gateData().gates.some(gate => gate.name === TEST_GATE.name));

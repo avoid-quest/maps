@@ -1,6 +1,6 @@
 import type { Coordinate, Place } from '../domain/types';
 import { discardStoredPacks, packRevision, readPack } from './data-packs';
-import type { SurveillancePackage } from './surveillance-build';
+import type { SiteKind, SurveillancePackage } from './surveillance-build';
 import type { ZtlFeedPackage } from './ztl-feed';
 
 /** A mapped surveillance camera. Every optional field is what a mapper recorded; null is unknown. */
@@ -32,7 +32,10 @@ export interface TrafficZone {
   outer: Ring[]; inner: Ring[];
 }
 
-type Package = Pick<SurveillancePackage, 'schemaVersion' | 'attribution' | 'osmBase' | 'retrievedAt' | 'bounds' | 'counts' | 'cameras' | 'enforcement' | 'zones'>;
+/** A police office, a military area or building, a prison or an immigration detention centre, as mapped: one point, the centre of an area. */
+export interface WatchSite { id: string; coordinate: Coordinate; kind: SiteKind; name: string | null; operator: string | null; edited: string | null }
+
+type Package = Pick<SurveillancePackage, 'schemaVersion' | 'attribution' | 'osmBase' | 'retrievedAt' | 'bounds' | 'counts' | 'cameras' | 'enforcement' | 'zones' | 'sites'>;
 /** A camera gate of a limited-traffic zone, from the municipality's own open feed. */
 export interface ZoneGate {
   id: string; name: string; coordinate: Coordinate;
@@ -50,7 +53,7 @@ export interface GateData {
 export const WATCH_SOURCE = 'OpenStreetMap';
 export interface WatchData {
   attribution: string; osmBase: string | null; retrievedAt: string; bounds: Package['bounds']; counts: Package['counts'];
-  cameras: WatchCamera[]; enforcement: EnforcementDevice[]; zones: TrafficZone[];
+  cameras: WatchCamera[]; enforcement: EnforcementDevice[]; zones: TrafficZone[]; sites: WatchSite[];
 }
 
 let cached: { revision: number; data: WatchData } | undefined;
@@ -83,6 +86,8 @@ function decodeWatch(data: Package): WatchData {
       id, coordinate: { longitude: degrees(x), latitude: degrees(y) }, kind, maxspeed, directions, positionUnverified: unverified === 1, surveyed, edited,
     })),
     zones: data.zones.map(zone => ({ ...zone, outer: zone.outer.map(ring), inner: zone.inner.map(ring) })),
+    // A copy refreshed by an earlier version of the app has no sites.
+    sites: (data.sites ?? []).map(([id, x, y, kind, name, operator, edited]) => ({ id, coordinate: { longitude: degrees(x), latitude: degrees(y) }, kind, name, operator, edited })),
   };
 }
 
@@ -116,9 +121,10 @@ export type WatchFeature =
   | { kind: 'camera'; camera: WatchCamera }
   | { kind: 'enforcement'; device: EnforcementDevice }
   | { kind: 'zone'; zone: TrafficZone }
-  | { kind: 'gate'; gate: ZoneGate };
+  | { kind: 'gate'; gate: ZoneGate }
+  | { kind: 'site'; site: WatchSite };
 
-const WATCH_ID = /^watch:(camera|enforcement|zone|gate):(.+)$/;
+const WATCH_ID = /^watch:(camera|enforcement|zone|gate|site):(.+)$/;
 export const isWatchPlace = (place: Pick<Place, 'id'>) => place.id.startsWith('watch:');
 
 /** The mapped object behind a place opened from a layer, or null after a data update removed it. */
@@ -138,6 +144,10 @@ export function watchFeature(id: string): WatchFeature | null {
     const device = data.enforcement.find(item => String(item.id) === match[2]);
     return device ? { kind: 'enforcement', device } : null;
   }
+  if (match[1] === 'site') {
+    const site = data.sites.find(item => item.id === match[2]);
+    return site ? { kind: 'site', site } : null;
+  }
   const zone = data.zones.find(item => item.id === match[2]);
   return zone ? { kind: 'zone', zone } : null;
 }
@@ -153,6 +163,10 @@ export function zoneTitle(zone: Pick<TrafficZone, 'name' | 'city'>) {
   return zone.city ? `${zone.name} · ${zone.city}` : zone.name;
 }
 export const gateTitle = (gate: ZoneGate) => `Varco ${gate.zone.name} · ${gate.name}`;
+export const SITE_KINDS: Record<SiteKind, string> = {
+  police: 'Sede delle forze dell’ordine', military: 'Area o edificio militare', prison: 'Carcere', detention: 'Centro di permanenza per i rimpatri (CPR)',
+};
+export const siteTitle = (site: WatchSite) => site.name ?? SITE_KINDS[site.kind];
 
 /**
  * A layer object as the place the sheet and the map selection already understand. It is never
@@ -172,6 +186,10 @@ export function watchPlace(feature: WatchFeature, at?: Coordinate): Place {
   if (feature.kind === 'enforcement') {
     const { device } = feature;
     return { ...base, id: `watch:enforcement:${device.id}`, name: enforcementTitle(device), coordinate: device.coordinate, category: device.kind === 'red' ? 'red_light_camera' : 'speed_camera' };
+  }
+  if (feature.kind === 'site') {
+    const { site } = feature;
+    return { ...base, id: `watch:site:${site.id}`, name: siteTitle(site), coordinate: site.coordinate, category: site.kind === 'detention' ? 'detention_centre' : site.kind };
   }
   const { zone } = feature;
   const [longitude, latitude] = zone.outer[0]![0]!;

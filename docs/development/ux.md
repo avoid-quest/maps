@@ -48,6 +48,7 @@ The layers control under Locate opens **Livelli** over whatever task is open, at
 | **ZTL** | Mapped zones with their rule, and the camera gates the City of Turin publishes | Off |
 | **Autovelox e semafori** | Mapped speed cameras (with the limit as text when mapped) and red-light enforcement | Off |
 | **Telecamere** | Mapped surveillance cameras and plate readers | Off |
+| **Polizia, caserme e carceri** | Mapped police offices, military areas, prisons and the immigration detention centre: a shield, a star or a barred window, named closer in | Off |
 
 - Symbols are greyscale badges from one family ([`scripts/render-map-icons.mjs`](../../scripts/render-map-icons.mjs)): public things are light discs with an ink outline, the user's own places ink discs. The only colour is caution on the outline of a zone that asks for a permit now, and the same state is written along the outline (**· permesso richiesto**, **· libera ora**, nothing when unknown).
 - A camera with a mapped direction gets a short wedge of fixed size at close zoom. It shows which way it was mapped as facing; range and field of view are not in the data. A camera without a direction, a dome included, gets no shape.

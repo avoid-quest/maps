@@ -8,7 +8,7 @@ The [machine-readable file](../../src/data/osm-surveillance.json) at this revisi
 
 ## Source and selection
 
-One [Overpass API](https://overpass-api.de/) request, made on 2026-12-19 against a database dated 2026-12-19 02:32 UTC, for the rectangle of the [OSM lookup data](osm-places.md) (7.430–7.929° E, 44.941–45.210° N). The exact query is the `QUERY` constant in [the builder](../../src/services/surveillance-build.ts) and is recorded in the output. The raw export is 396,528 bytes with SHA-256 `471d86945b20ed386ff46ccd413ec79e36799fd24c9fea647868276e6bead024`. Keep it outside Git: `out meta` includes mapper names, which the generator never copies.
+One [Overpass API](https://overpass-api.de/) request, made on 2026-12-19 against a database dated 2026-12-19 14:31 UTC, for the rectangle of the [OSM lookup data](osm-places.md) (7.430–7.929° E, 44.941–45.210° N). The exact query is the `QUERY` constant in [the builder](../../src/services/surveillance-build.ts) and is recorded in the output. The raw export is 486,676 bytes with SHA-256 `56340e784c34abda2fd84ccb8054b91364241206736fcfadbe901063dc84c02f`. Keep it outside Git: `out meta` includes mapper names, which the generator never copies.
 
 The request sends only that fixed rectangle and the tag filters. A developer makes it once to prepare the bundled copy; with automatic updates on, the app repeats the same request about weekly ([below](#refreshing-on-the-phone)).
 
@@ -20,7 +20,9 @@ The request sends only that fixed rectangle and the tag filters. A developer mak
 | Red-light enforcement | 70 | Nodes tagged with traffic-signal enforcement and the devices of `enforcement=traffic_signals` relations; the signal itself when a relation names no device. |
 | Zones | 4 | `boundary=limited_traffic_zone` relations, and ways that belong to none. Member ways are joined into closed rings; an open chain is dropped, never closed by a guess. |
 
-A device is listed once: a camera that is an enforcement device appears only as enforcement.
+| Police, military and prison sites | 140 | `amenity=police` (89), `landuse=military`, `military=barracks\|office\|checkpoint` and `building=barracks\|military` (47), `amenity=prison` (3), and `amenity=prison` with `prison:for=migrant`, an immigration detention centre (1). One point each: the centre of an area. |
+
+A device is listed once: a camera that is an enforcement device appears only as enforcement. A site is listed once too: a military area stands for the mapped buildings within 150 m of its centre, and a police office mapped both as a point and as its building (same name, within 40 m) is one site. A site on the map is a mapped address, with the operator a mapper recorded; it says nothing about patrols or checks.
 
 Only allowlisted values are kept: camera type (`fixed`, `dome`, `panning`), mount, watched zone, scope, operator, name, the survey date (`survey:date` or `check_date`) and the day of the object's last edit. A direction is kept only as mapped degrees or a compass point; relative values such as `forward` are dropped because they mean nothing without the road. Mapper identity, notes to other mappers, image references and raw tags are not copied. A mapper's `fixme` on an enforcement device becomes a single "position unverified" flag: several red-light cameras in Turin were mapped from a news report and still need a survey.
 

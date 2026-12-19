@@ -7,7 +7,7 @@ import { watchData } from '../../services/surveillance';
 import { mapColorsFor, mapStyleFor } from '../../theme/map-style';
 import { CYCLEWAY_LAYER, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
 
-const off: MapOverlays = { saved: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, cycleways: false, zoneStates: '', revision: 0 };
+const off: MapOverlays = { saved: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
 
 test('a hidden layer reads no data, and each layer reads only its own pack', () => {
   // Other test files share this process and may have read packs already: compare with the start.
@@ -33,6 +33,14 @@ test('the stops layer draws every listed stop once, with the code printed at the
   assert.equal(stops.features.find(feature => feature.properties!.id === 'stop:gtt:8224')?.properties!.label, 'M', 'a metro station has no public code');
   assert.ok(PRESSABLE_OVERLAYS.includes('overlay-stops'));
   assert.equal(overlayData({ ...off, stops: true })['overlay-stops'], stops);
+});
+
+test('police, military and prison sites are one badge each, named when the map names them', () => {
+  const sites = overlayData({ ...off, sites: true })['overlay-sites']!;
+  assert.equal(sites.features.length, watchData().sites.length);
+  assert.deepEqual([...new Set(sites.features.map(feature => feature.properties!.icon))].sort(), ['military', 'police', 'prison']);
+  assert.ok(sites.features.every(feature => /^watch:site:(node|way|relation)\/\d+$/.test(String(feature.properties!.id)) && typeof feature.properties!.label === 'string'));
+  assert.ok(PRESSABLE_OVERLAYS.includes('overlay-sites'));
 });
 
 test('cameras are points; a wedge exists only for a mapped direction and has a fixed drawing size', () => {

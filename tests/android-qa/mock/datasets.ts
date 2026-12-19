@@ -61,12 +61,23 @@ export function overpassExport(now: number, partial: boolean): OverpassExport {
       type: 'way', ref: 900_000 + index * 100 + member, role, geometry: ring.map(([x, y]) => ({ lon: x / 1e6, lat: y / 1e6 })),
     })),
   }));
+  // Sites come back as they were kept: one object each, an area with its centre.
+  const sites: OverpassExport['elements'] = (bundled.sites ?? []).map(([id, x, y, kind, name, operator, edited]) => {
+    const [type, number] = id.split('/') as ['node' | 'way' | 'relation', string];
+    const tags = {
+      ...(kind === 'police' ? { amenity: 'police' } : kind === 'military' ? { landuse: 'military' } : { amenity: 'prison', ...(kind === 'detention' ? { 'prison:for': 'migrant' } : {}) }),
+      ...(name ? { name } : {}), ...(operator ? { operator } : {}),
+    };
+    const at = { lon: x / 1e6, lat: y / 1e6 };
+    return type === 'node' ? { type, id: Number(number), ...at, timestamp: timestamp(edited), tags }
+      : type === 'way' ? { type, id: Number(number), center: at, timestamp: timestamp(edited), tags } : { type, id: Number(number), center: at, timestamp: timestamp(edited), tags, members: [] };
+  });
   return {
     osm3s: { timestamp_osm_base: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z') },
     // A query the public instance cuts short still answers 200: a remark, and whatever it had
     // collected. Here that is nearly everything, so only the remark tells it from a whole answer.
     ...(partial ? { remark: 'runtime error: Query timed out in "query" at line 1 after 91 seconds.' } : {}),
-    elements: partial ? [...nodes.slice(0, -40), ...zones] : [...nodes, ...zones],
+    elements: partial ? [...nodes.slice(0, -40), ...zones, ...sites] : [...nodes, ...zones, ...sites],
   };
 }
 

@@ -3,7 +3,7 @@ import { useWindowDimensions, View } from "react-native";
 import type { Place } from "../../domain/types";
 import { copyText } from "../../platform/clipboard";
 import { dataUpdates } from "../../services/data-updates";
-import { cameraFacts, compassPoint, GATE_SOURCE_URL, gateFreshness, osmObjectUrl, watchFeature, watchFreshness, watchPlace, zoneGates, type EnforcementDevice, type TrafficZone, type WatchCamera, type ZoneGate } from "../../services/surveillance";
+import { cameraFacts, compassPoint, GATE_SOURCE_URL, gateFreshness, osmObjectUrl, SITE_KINDS, watchFeature, watchFreshness, watchPlace, zoneGates, type EnforcementDevice, type TrafficZone, type WatchCamera, type WatchSite, type ZoneGate } from "../../services/surveillance";
 import { zoneSchedule, zoneState, zoneStatusLine } from "../../services/traffic-zones";
 import { Display, ListRow } from "../../ui";
 import { Text } from "../../ui/Text";
@@ -66,7 +66,16 @@ function GateBody({ gate }: { gate: ZoneGate }) {
   </>;
 }
 
-/** A camera, an enforcement device, a limited-traffic zone or one of its gates opened from its map layer. */
+function SiteBody({ site }: { site: WatchSite }) {
+  return <>
+    {site.name ? <Line strong>{SITE_KINDS[site.kind]}</Line> : null}
+    {site.operator ? <Line>{`Indicata come: ${site.operator}`}</Line> : null}
+    <Note>Sede indicata da volontari su OpenStreetMap, al centro dell’area quando è un’area. Può essere cambiata, e altre sedi possono non essere mappate. Una sede sulla mappa non dice nulla su pattuglie o controlli in corso.</Note>
+    {watchFreshness({ surveyed: null, edited: site.edited }).slice(1).map(line => <Note key={line}>{line}</Note>)}
+  </>;
+}
+
+/** A camera, an enforcement device, a limited-traffic zone, one of its gates or a police, military or prison site opened from its map layer. */
 export function WatchDetail({ place, fullName, now }: { place: Place; fullName: boolean; now: number }) {
   const { openLink, report } = useFeedback();
   const { fontScale } = useWindowDimensions();
@@ -86,7 +95,8 @@ export function WatchDetail({ place, fullName, now }: { place: Place; fullName: 
   const zone = feature?.kind === "zone" ? feature.zone : null;
   const gate = feature?.kind === "gate" ? feature.gate : null;
   const [type, id] = zone ? zone.id.split("/") as ["way" | "relation", string]
-    : ["node" as const, feature?.kind === "camera" ? feature.camera.id : feature?.kind === "enforcement" ? feature.device.id : 0];
+    : feature?.kind === "site" ? feature.site.id.split("/") as ["node" | "way" | "relation", string]
+      : ["node" as const, feature?.kind === "camera" ? feature.camera.id : feature?.kind === "enforcement" ? feature.device.id : 0];
   return (
     <View className="gap-2 pb-4">
       <View className="gap-1 px-4 pt-2">
@@ -95,7 +105,8 @@ export function WatchDetail({ place, fullName, now }: { place: Place; fullName: 
           : feature.kind === "camera" ? <CameraBody camera={feature.camera} />
             : feature.kind === "enforcement" ? <EnforcementBody device={feature.device} />
               : feature.kind === "gate" ? <GateBody gate={feature.gate} />
-                : <ZoneBody zone={feature.zone} now={now} />}
+                : feature.kind === "site" ? <SiteBody site={feature.site} />
+                  : <ZoneBody zone={feature.zone} now={now} />}
       </View>
       {zone?.website ? <ListRow kind="external" icon="globe-outline" title="Pagina del Comune" subtitle={zone.website.replace(/^https:\/\//, "")} subtitleLines={1} onPress={() => openLink(zone.website!)} /> : null}
       {gate ? <ListRow kind="external" icon="document-text-outline" title="Open data della mobilità" subtitle="Città di Torino / 5T · IODL 2.0"
