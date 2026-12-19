@@ -70,7 +70,9 @@ export function createBackup(sources: BackupSources, now: () => Date = () => new
       // Layer choices come back only on a phone still showing the defaults: a restore never changes a choice made here.
       const current = sources.layers.current();
       const untouched = !!current && MAP_LAYERS.every(id => current[id] === DEFAULT_LAYERS[id]);
-      const choices = untouched ? layerChoices(file.layers) : undefined;
+      const read = untouched ? layerChoices(file.layers) : undefined;
+      // Parcheggi asks a server while it is on: a file never switches it on, only the user does.
+      const choices = read && { ...read, parking: false };
       const layers = choices && MAP_LAYERS.some(id => choices[id] !== DEFAULT_LAYERS[id]) ? choices : undefined;
       const layersStored = layers ? await sources.layers.replace(layers) : false;
       // A row of the file that is not among the saved places afterwards was damaged and left out.

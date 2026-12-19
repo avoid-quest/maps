@@ -14,6 +14,8 @@ export const PARKING_PATH = '/get_pk';
 export const PARKING_REFRESH_MS = 5 * 60_000;
 export const PARKING_SOURCE = 'Città di Torino / 5T';
 export const PARKING_SOURCE_URL = 'https://www.muoversiatorino.it/it/open-data/';
+/** A count this old is no longer drawn as a number on the map. */
+export const PARKING_STALE_MS = 15 * 60_000;
 /** The source caches an answer for a minute: asking sooner brings the same numbers. */
 const MIN_INTERVAL_MS = 60_000;
 const MAX_BYTES = 256 * 1024;
@@ -44,12 +46,13 @@ const whole = (value: string | undefined, maximum: number) => value !== undefine
 /** Reads the feed. A file that is not this feed, or lists no car park in the Turin area, is refused whole. */
 export function parseParking(xml: string, retrievedAt: number): ParkingData {
   if (typeof xml !== 'string' || xml.length > MAX_BYTES) throw new Error('Unreadable parking feed');
-  const root = /<traffic_data\b([^>]*)>/.exec(xml);
+  // Tags are bounded in length, so a garbled answer cannot make the attribute reader crawl.
+  const root = /<traffic_data\b([^>]{0,1000})>/.exec(xml);
   if (!root) throw new Error('Unreadable parking feed');
   const measured = Date.parse(attributes(root[1]!).end_time ?? '');
   const [west, south, east, north] = BOUNDS;
   const lots: ParkingLot[] = [];
-  for (const [, tag] of xml.matchAll(/<PK_data\b([^>]*?)\/?>/g)) {
+  for (const [, tag] of xml.matchAll(/<PK_data\b([^>]{0,600}?)\/?>/g)) {
     const item = attributes(tag!);
     const latitude = Number(item.lat), longitude = Number(item.lng), total = whole(item.Total, 20_000), free = whole(item.Free, 20_000);
     const name = item.Name?.replace(/\s+/g, ' ').trim() ?? '';

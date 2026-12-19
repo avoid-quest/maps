@@ -21,6 +21,7 @@ import type { MapCoordinate, MapMarker, MapRoute, MapScreenPoint } from "../map/
 import { matchingStop, stopLabel } from "../map/map-selection";
 import { placeMarker, resultMarkers, stopMarker, taskMarkers } from "../map/map-layers";
 import { zoneStates, type MapOverlays, type OverlaySource, type ParkingPin, type SavedPin } from "../map/map-overlays";
+import { parkingStale } from "../map/parking-text";
 import { useParking } from "../map/useParking";
 import { placeResultFrame, plannerCoversPoint, resultFrameBounds } from "../map/map-presentation";
 import { searchMapStops, searchRows } from "../search/search-rows";
@@ -182,8 +183,10 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
   }, [layers.saved, saved, markers, places.saved, places.notes, places.pinNames]);
   // Car parks with their free spaces, asked of 5T only while the layer is on.
   const parked = useParking(layers.parking && !navigating).data;
+  // A count the source measured a while ago is not drawn as if it were current.
+  const parkedStale = !!parked && parkingStale(parked, now);
   const parkingPins = useMemo<ParkingPin[]>(() => layers.parking && parked ? parked.lots.map(lot =>
-    ({ id: `parking:5t:${lot.id}`, coordinate: toMapCoordinate(lot.coordinate), label: lot.free === null ? "?" : String(lot.free) })) : [], [layers.parking, parked]);
+    ({ id: `parking:5t:${lot.id}`, coordinate: toMapCoordinate(lot.coordinate), label: lot.free === null || parkedStale ? "?" : String(lot.free) })) : [], [layers.parking, parked, parkedStale]);
   const overlays = useMemo<MapOverlays | null>(() => navigating ? null : {
     saved: savedPins, parking: parkingPins, stops: layers.stops, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
     cameras: layers.cameras, sites: layers.sites, cycleways: layers.cycleways, zoneStates: zoneKey, revision,

@@ -10,8 +10,8 @@ import { Button, Notice } from "../../ui";
 import { Text } from "../../ui/Text";
 import { useFeedback } from "../app/feedback";
 import { usePlacesContext } from "../places/usePlaces";
-import { journeyTime } from "../planner/journey-presentation";
 import { PreferenceSwitch } from "../settings/PreferenceSwitch";
+import { parkingWhen } from "./parking-text";
 
 const count = (value: number) => value.toLocaleString("it-IT");
 function siteCounts(sites: readonly WatchSite[]) {
@@ -31,7 +31,7 @@ export function LayersSheet() {
   const { openLink } = useFeedback();
   const [failed, setFailed] = useState(false);
   // The extracts are small and read only here and when one of their layers is on. A refresh on the phone shows at once.
-  const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
+  const { revision, automatic } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
   const watch = useMemo(() => { try { return { ...watchData(), gates: gateData().gates.length, dates: dataDates(), source: gateFreshness() }; } catch { return null; } }, [revision]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the stop list read inside.
@@ -49,8 +49,10 @@ export function LayersSheet() {
       }} />
   );
   const lots = useSyncExternalStore(parking.subscribe, parking.getSnapshot, parking.getSnapshot);
-  const parkingStatus = !snapshot.layers.parking ? "Posti liberi nei parcheggi monitorati dal Comune: acceso, chiede i numeri a 5T ogni 5 minuti"
-    : lots.data ? `${count(lots.data.lots.length)} parcheggi, posti liberi ${lots.data.measuredAt ? `misurati alle ${journeyTime(lots.data.measuredAt)}` : `ricevuti alle ${journeyTime(lots.data.retrievedAt)}`}`
+  const trouble = lots.loading ? " · aggiorno…" : lots.error === "offline" ? " · senza connessione" : lots.error ? " · aggiornamento non riuscito" : "";
+  const parkingStatus = !snapshot.layers.parking
+    ? `Posti liberi nei parcheggi monitorati dal Comune: acceso, chiede i numeri a 5T ${automatic ? "ogni 5 minuti" : "una volta, perché gli aggiornamenti automatici sono spenti"}`
+    : lots.data ? `${count(lots.data.lots.length)} parcheggi, posti liberi ${parkingWhen(lots.data, Date.now())}${trouble}`
       : lots.loading ? "Chiedo i posti liberi a 5T…" : lots.error === "offline" ? "Serve una connessione per i posti liberi" : lots.error ? "Posti liberi non disponibili da 5T"
         // On again after a restart with automatic updates off: nothing asks until the user does.
         : "Posti liberi non richiesti: spegni e riaccendi Parcheggi per chiederli";

@@ -26,6 +26,12 @@ test('the feed gives each car park once, with a count only when the source measu
   assert.equal(data.measuredAt, Date.parse('2026-12-19T14:45:00Z'));
   assert.equal(parseParking(FEED.replace('end_time="2026-12-19T14:45:00.000Z"', 'end_time="2031-01-01T00:00:00Z"'), AT).measuredAt, null, 'a time in the future is not shown');
   for (const unreadable of ['', '<html></html>', '<traffic_data></traffic_data>', 'x'.repeat(300_000)]) assert.throws(() => parseParking(unreadable, AT));
+  // A garbled answer is refused at once: an overlong tag is not handed to the attribute reader.
+  const started = performance.now();
+  assert.throws(() => parseParking(`<traffic_data ${'A'.repeat(200_000)}>`, AT));
+  assert.deepEqual(parseParking(FEED.replace('<PK_data Name="BODONI" ID="2"', `<PK_data ${'A'.repeat(100_000)} Name="BODONI" ID="2"`), AT).lots.map(lot => lot.name),
+    ['D\'Azeglio Galilei', 'Racconigi', 'V Padiglione', 'Bodoni Bis'], 'an overlong row is skipped, the rest is read');
+  assert.ok(performance.now() - started < 500, 'no slow scan of a garbled tag');
   const place = parkingPlace(data.lots[0]!);
   assert.deepEqual([place.id, place.name, place.category, isParkingPlace(place)], ['parking:5t:2', 'Parcheggio Bodoni', 'parking', true]);
   assert.equal(parkingLot('parking:5t:4', data)?.free, 156);
