@@ -105,15 +105,24 @@ test('the generator keeps only what is mapped and never guesses', () => {
       { type: 'way', id: 65, center: { lon: 7.73, lat: 45.05 }, tags: { amenity: 'prison', 'prison:for': 'migrant' } },
       { type: 'way', id: 66, center: { lon: 9.9, lat: 45.05 }, tags: { amenity: 'police' } },
       { type: 'way', id: 67, center: { lon: 7.74, lat: 45.05 }, tags: { military: 'bunker' } },
+      // Not merged: two barracks side by side with no area around them, and two unnamed police objects.
+      { type: 'way', id: 68, center: { lon: 7.75, lat: 45.05 }, tags: { building: 'barracks', name: 'Caserma A' } },
+      { type: 'way', id: 69, center: { lon: 7.7505, lat: 45.05 }, tags: { military: 'barracks', name: 'Caserma B' } },
+      node(70, 7.76, 45.05, { amenity: 'police' }),
+      node(71, 7.7601, 45.05, { amenity: 'police' }),
     ],
   } as OverpassExport, '2026-12-19', 'a'.repeat(64));
-  assert.deepEqual(result.counts, { cameras: 1, plateReaders: 1, speed: 2, redLight: 2, zones: 1, sites: 4 });
+  assert.deepEqual(result.counts, { cameras: 1, plateReaders: 1, speed: 2, redLight: 2, zones: 1, sites: 8 });
   assert.deepEqual(result.sites, [
     ['node/60', 7700000, 45050000, 'police', 'Commissariato di prova', 'Polizia di Stato', '2026-01-02'],
+    ['node/70', 7760000, 45050000, 'police', null, null, '2026-01-02'],
+    ['node/71', 7760100, 45050000, 'police', null, null, '2026-01-02'],
     ['relation/64', 7720000, 45050000, 'prison', 'Casa circondariale di prova', null, null],
     ['way/62', 7710000, 45050000, 'military', null, null, '2026-03-04'],
     ['way/65', 7730000, 45050000, 'detention', null, null, null],
-  ], 'one point per site: the area stands for the buildings inside it, the point for its own building');
+    ['way/68', 7750000, 45050000, 'military', 'Caserma A', null, null],
+    ['way/69', 7750500, 45050000, 'military', 'Caserma B', null, null],
+  ], 'one point per site: the area stands for the buildings inside it, the point for its own building, and nothing else is merged');
   assert.deepEqual(result.cameras, [
     [1, 7680000, 45070000, 0, 'fixed', [90], 'wall', null, null, 'Comune di Torino', null, '2025-08-02', '2026-01-02'],
     [3, 7682000, 45070000, 1, null, null, null, null, null, null, 'ZTL di prova', null, '2026-01-02'],

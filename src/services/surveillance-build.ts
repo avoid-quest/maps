@@ -211,8 +211,9 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
     };
   });
 
-  // One point per site. A military area usually holds several mapped buildings, and a police
-  // office is often both a point and a building: the area, then the named object, stands for them.
+  // One point per site. A military area stands for the mapped buildings within 150 m of its
+  // centre, and a police office mapped as a point and as its building, under one name and within
+  // 40 m, is one office. Nothing else is merged: two named barracks side by side stay two.
   const candidates: { row: SiteRow; area: boolean }[] = [];
   for (const element of data.elements) {
     const tags = element.tags ?? {};
@@ -228,9 +229,11 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
   candidates.sort((a, b) => Number(b.area) - Number(a.area) || Number(!!b.row[4]) - Number(!!a.row[4]) || (a.row[0] < b.row[0] ? -1 : 1));
   const sites: SiteRow[] = [];
   const apart = (a: SiteRow, b: SiteRow) => Math.hypot((a[1] - b[1]) * Math.cos(a[2] / 1e6 * Math.PI / 180), a[2] - b[2]) * 0.111;
-  for (const { row } of candidates) {
-    const reach = row[3] === 'military' ? 150 : 40;
-    if (!sites.some(other => other[3] === row[3] && apart(other, row) < reach && (row[3] === 'military' || !row[4] || !other[4] || other[4] === row[4]))) sites.push(row);
+  const areas = new Set(candidates.filter(candidate => candidate.area).map(candidate => candidate.row[0]));
+  for (const { row, area } of candidates) {
+    const covered = row[3] === 'military' ? !area && sites.some(other => areas.has(other[0]) && apart(other, row) < 150)
+      : row[3] === 'police' && !!row[4] && sites.some(other => other[3] === 'police' && other[4] === row[4] && apart(other, row) < 40);
+    if (!covered) sites.push(row);
   }
   sites.sort((a, b) => a[0] < b[0] ? -1 : 1);
 
