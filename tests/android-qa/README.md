@@ -14,7 +14,7 @@ Release builds are unchanged: without the build variable every provider keeps it
 | `fossgis` | `https://routing.openstreetmap.de` | `/fossgis/routed-foot/route/v1/driving/…` | Road previews (JavaScript) and Android route requests, Start and rerouting (`RoadRequestCoordinator.kt`) |
 | `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), nearby stops, stop boards, stop codes, lines and alerts |
 | `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards |
-| `overpass` | `https://overpass-api.de` | `/overpass/api/interpreter` (`POST`) | The camera, enforcement and zone extract the phone refreshes |
+| `overpass` | `https://ovp.dresel.systems` | `/overpass/api/interpreter` (`POST`) | The camera, enforcement and zone extract the phone refreshes |
 | `torino5t` | `https://opendata.5t.torino.it` | `/torino5t/get_access_control` | Turin's ZTL gate file the phone refreshes |
 
 Not routed:

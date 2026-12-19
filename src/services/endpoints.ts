@@ -12,8 +12,12 @@ export const PROVIDER_ORIGINS = {
   fossgis: 'https://routing.openstreetmap.de',
   mato: 'https://mapi.5t.torino.it',
   transitous: 'https://api.transitous.org',
-  /** Whole-region data refreshes (src/services/data-updates.ts): one fixed request, the same for every user. */
-  overpass: 'https://overpass-api.de',
+  /**
+   * Whole-region data refreshes (src/services/data-updates.ts): one fixed request, the same for every user.
+   * A public Overpass instance for Europe that is free for apps identifying themselves; the main
+   * instance (overpass-api.de) asks apps that only read OpenStreetMap data not to use it.
+   */
+  overpass: 'https://ovp.dresel.systems',
   torino5t: 'https://opendata.5t.torino.it',
 } as const;
 export type EndpointProvider = keyof typeof PROVIDER_ORIGINS;
