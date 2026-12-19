@@ -65,6 +65,8 @@ export function parseParking(xml: string, retrievedAt: number): ParkingData {
 export function createParking(now: () => number = Date.now) {
   let snapshot: ParkingSnapshot = { data: null, loading: false, error: '' };
   let flight: { promise: Promise<void>; controller: AbortController } | undefined;
+  /** When the source last answered, with numbers or with an error. */
+  let answeredAt = -Infinity;
   const listeners = new Set<() => void>();
   function update(next: Partial<ParkingSnapshot>) {
     snapshot = { ...snapshot, ...next };
@@ -73,19 +75,28 @@ export function createParking(now: () => number = Date.now) {
   return {
     getSnapshot: () => snapshot,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    /** Asks the source, unless an answer under a minute old is in hand. A failure keeps the last answer. */
+    /**
+     * Asks the source, unless it answered under a minute ago: an error from it is not asked about
+     * again sooner either. Without a connection nothing reached it, so the next try is free.
+     * A failure keeps the last numbers.
+     */
     refresh(): Promise<void> {
       if (flight) return flight.promise;
-      if (snapshot.data && now() - snapshot.data.retrievedAt < MIN_INTERVAL_MS) return Promise.resolve();
+      if (now() - answeredAt < MIN_INTERVAL_MS) return Promise.resolve();
       const controller = new AbortController();
       update({ loading: true });
       const promise = (async () => {
         try {
           const response = await fetchResponse(providerUrl('torino5t', PARKING_PATH), { signal: controller.signal });
+          answeredAt = now();
           update({ data: parseParking(decodeUtf8(await response.arrayBuffer()), now()), loading: false, error: '' });
         } catch (error) {
           // Leaving the app is not a failure: the next look asks again.
-          update({ loading: false, ...(controller.signal.aborted ? {} : { error: isOffline(error) ? 'offline' as const : 'failed' as const }) });
+          if (controller.signal.aborted) update({ loading: false });
+          else {
+            if (!isOffline(error)) answeredAt = now();
+            update({ loading: false, error: isOffline(error) ? 'offline' : 'failed' });
+          }
         } finally { flight = undefined; }
       })();
       flight = { promise, controller };

@@ -54,12 +54,15 @@ test('the feed is asked at most once a minute, a failure keeps the last numbers,
     answer = () => new Response('down', { status: 500 });
     await store.refresh();
     assert.deepEqual([calls, store.getSnapshot().error, store.getSnapshot().data?.lots.length, store.getSnapshot().loading], [2, 'failed', 4, false]);
+    await store.refresh();
+    assert.equal(calls, 2, 'an error from the source is not asked about again within a minute either');
+    now += 61_000;
     answer = () => new Response(FEED, { status: 200 });
     const leaving = store.refresh();
     store.cancel();
     await leaving;
-    assert.deepEqual([store.getSnapshot().error, store.getSnapshot().loading], ['failed', false], 'a cancelled request changes nothing');
+    assert.deepEqual([calls, store.getSnapshot().error, store.getSnapshot().loading], [3, 'failed', false], 'a cancelled request changes nothing');
     await store.refresh();
-    assert.deepEqual([store.getSnapshot().error, store.getSnapshot().data?.retrievedAt], ['', now]);
+    assert.deepEqual([calls, store.getSnapshot().error, store.getSnapshot().data?.retrievedAt], [4, '', now], 'and is not counted as an answer');
   } finally { globalThis.fetch = original; }
 });

@@ -42,7 +42,7 @@ const label = (value: unknown, max: number): value is string =>
  * device position and disputed branches are never kept. */
 function publishedPlace(value: unknown) {
   const place = savedPlace(value);
-  if (!place || !/^(?:osm|overture|locality|rail|geonames):./.test(place.id) || disputedPin(place)) return;
+  if (!place || !/^(?:osm|overture|locality|rail|geonames|parking):./.test(place.id) || disputedPin(place)) return;
   return JSON.stringify(place).length <= MAX_PLACE_BYTES ? place : undefined;
 }
 

@@ -51,7 +51,9 @@ export function LayersSheet() {
   const lots = useSyncExternalStore(parking.subscribe, parking.getSnapshot, parking.getSnapshot);
   const parkingStatus = !snapshot.layers.parking ? "Posti liberi nei parcheggi monitorati dal Comune: acceso, chiede i numeri a 5T ogni 5 minuti"
     : lots.data ? `${count(lots.data.lots.length)} parcheggi, posti liberi ${lots.data.measuredAt ? `misurati alle ${journeyTime(lots.data.measuredAt)}` : `ricevuti alle ${journeyTime(lots.data.retrievedAt)}`}`
-      : lots.error === "offline" ? "Serve una connessione per i posti liberi" : lots.error ? "Posti liberi non disponibili da 5T" : "Chiedo i posti liberi a 5T…";
+      : lots.loading ? "Chiedo i posti liberi a 5T…" : lots.error === "offline" ? "Serve una connessione per i posti liberi" : lots.error ? "Posti liberi non disponibili da 5T"
+        // On again after a restart with automatic updates off: nothing asks until the user does.
+        : "Posti liberi non richiesti: spegni e riaccendi Parcheggi per chiederli";
   return (
     <View className="pb-6">
       <Group title="I tuoi luoghi" />
