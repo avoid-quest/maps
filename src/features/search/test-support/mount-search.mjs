@@ -41,20 +41,27 @@ const extra = [
   { id: 'gtt:778', code: '778', name: 'MADAMA CRISTINA', coordinate: { latitude: 45.0601, longitude: 7.6851 }, lines: ['18'], mode: 'bus' },
   { id: 'gtt:3333', code: '3333', name: 'SANTA RITA', coordinate: { latitude: 45.0459, longitude: 7.6461 }, lines: ['17'], mode: 'bus' },
 ];
-const network = [...fixtureStops, ...extra];
+// The list on the device, standing in for the bundled one: stop names and codes are read from it.
+const listed = [...fixtureStops, ...extra];
 const areaCalls = [];
-const offlineCodes = new Set();
+const { distanceMeters } = await import('../../../services/geo');
+mock.module('../../../services/stop-list', () => ({
+  stopsAround: (center, radius) => { areaCalls.push(center); return listed.filter(stop => distanceMeters(center, stop.coordinate) <= radius); },
+  stopByCode: code => listed.find(stop => stop.id === `gtt:${code}`) ?? null,
+  stopListDay: () => '19/12/2026',
+}));
+const offlineLines = new Set();
+let lineCalls = 0;
 mock.module('../../../services/mato-transit', () => ({
   ...mato,
-  fetchAreaStops: async center => { areaCalls.push(center); return network; },
-  fetchStopByCode: async code => {
-    if (offlineCodes.delete(code)) throw new ServiceError(OFFLINE_MESSAGE);
-    return network.find(stop => stop.id === `gtt:${code}`) ?? null;
+  fetchLineStops: async name => {
+    lineCalls++;
+    if (offlineLines.delete(name)) throw new ServiceError(OFFLINE_MESSAGE);
+    return name === '4' ? line4 : null;
   },
-  fetchLineStops: async name => name === '4' ? line4 : null,
 }));
 const { lookupDelays } = await import('../../transit/useAreaStops');
-Object.assign(lookupDelays, { settleMs: 0, typingMs: 0 });
+lookupDelays.typingMs = 0;
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 const { useSearch } = await import('../useSearch');
 const { usePlaceLookup } = await import('../usePlaceLookup');
@@ -487,24 +494,24 @@ assert.equal(search.result.coverage.extent, 'outside');
 await act(async () => { search.changeQuery('472 vicino a me'); });
 await settle();
 assert.equal(search.transit.code?.code, '472');
-// A map showing another part of the city: MATO receives its centre, never the device fix.
-const mapArea = { latitude: 45.1, longitude: 7.7 };
-camera.searchCenter = mapArea;
-areaCalls.length = 0;
+// Stop names and codes come from the list on the device: MATO is asked nothing for them.
+lineCalls = 0;
 await act(async () => { search.changeQuery('fermate vicino a me'); });
 await settle();
-assert.ok(areaCalls.length > 0);
-assert.ok(areaCalls.every(point => point.latitude === mapArea.latitude && point.longitude === mapArea.longitude),
-  'MATO receives the map centre, never the device position');
 assert.ok(search.transit.named.length && search.transit.named.every(stop => Math.abs(stop.coordinate.latitude - center.latitude) < 0.02),
   'nearby stops are chosen by the device distance on the phone');
-offlineCodes.add('245');
 await act(async () => { search.changeQuery('245'); });
+assert.equal(search.transit.code?.code, '245', 'a typed code is answered at once');
+assert.equal(search.result.warnings.join(' '), '');
+// Only a line still needs MATO, and says so when it cannot be reached.
+offlineLines.add('4');
+await act(async () => { search.changeQuery('linea 4'); });
 await settle();
-assert.match(search.result.warnings.join(' '), /Serve una connessione per cercare fermate e linee/);
+assert.match(search.result.warnings.join(' '), /Serve una connessione per cercare le linee/);
 await act(async () => { search.retry(); });
 await settle();
-assert.equal(search.transit.code?.code, '245', 'retrying the search also retries the stop lookup');
+assert.equal(search.transit.line?.name, '4', 'retrying the search also retries the line lookup');
+assert.equal(lineCalls, 2);
 camera.searchCenter = other;
 await act(async () => { search.changeQuery('472 vicino a me'); });
 await settle();

@@ -125,7 +125,8 @@ def rail_station_board(ctx):
 
 
 # ------------------------------------------------------------------------------------------------
-# GTT stops and boards, answered on demand by MATO (src/services/mato-transit.ts).
+# Stops from the list on the device (src/services/stop-list.ts) and their boards, answered on
+# demand by MATO (src/services/mato-transit.ts).
 
 CASTELLO_STOP = (45.0705, 7.6851)  # between the public stops 471 and 472 Castello
 STOP_472 = r"(?:Linea [^,]+, )?CASTELLO, Fermata 472.*"
@@ -147,20 +148,19 @@ def open_castello_board(ctx):
     ui.wait(literal("Riduci scheda"), timeout=10)
 
 
-@scenario("transit.nearby_stops", "transit", "Trasporti lists nearby GTT stops from MATO around a rounded centre",
+@scenario("transit.nearby_stops", "transit", "Trasporti lists nearby stops from the list on the device, offline and without a request",
           permission="precise", gps=CASTELLO_STOP)
 def nearby_stops(ctx):
-    ui, mock = ctx.ui, ctx.mock
+    ui, mock, device = ctx.ui, ctx.mock, ctx.device
+    ui.wait_gone(literal("Ricerca della posizione…"), timeout=40)
+    since = mock.mark()
+    device.set_airplane(True)
     ui.tap(literal(TRANSPORT), clickable=True)
-    ui.wait_all(STOP_472, r"(?:Linea [^,]+, )?CASTELLO, Fermata 471.*", timeout=40)
-    areas = mock.requests("mato", operation="stopsByRadius")
-    ctx.check(areas, "No stopsByRadius request")
-    for entry in areas:
-        variables = entry.get("variables") or {}
-        for key in ("lat", "lon"):
-            value = variables.get(key)
-            ctx.check(isinstance(value, (int, float)) and round(value, 3) == value,
-                      f"Area centre {key}={value!r} is not rounded to 3 decimals")
+    ui.wait_all(STOP_472, r"(?:Linea [^,]+, )?CASTELLO, Fermata 471.*", timeout=20)
+    device.set_airplane(False)
+    # No place, map centre or stop reaches MATO for the list: only the weekly whole list may.
+    asked = [entry for entry in mock.requests("mato", since) if entry.get("operations") != ["stops"]]
+    ctx.check(not asked, f"Nearby stops asked MATO: {asked[:2]}")
 
 
 @scenario("transit.stop_board_rows", "transit", "Stop board: predicted, scheduled and cancelled rows, alerts and attribution",

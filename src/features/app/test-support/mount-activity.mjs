@@ -21,11 +21,11 @@ const app = {
   },
 };
 mock.module('react-native', () => ({ AppState: app, Keyboard: { dismiss: noOp } }));
-const arrivals = [], stations = [], searches = [], areas = [];
+const arrivals = [], stations = [], searches = [];
 const request = (calls, signal) => new Promise(resolve => calls.push({ signal, resolve }));
 const mato = await import('../../../services/mato-transit');
 mock.module('../../../services/mato-transit', () => ({
-  ...mato, fetchStopBoard: (_, signal) => request(arrivals, signal), fetchAreaStops: (_, signal) => request(areas, signal),
+  ...mato, fetchStopBoard: (_, signal) => request(arrivals, signal),
 }));
 // Provider spacing uses monotonic time. Advance it explicitly without waiting on timers.
 let now = 0;

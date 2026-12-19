@@ -1,4 +1,4 @@
-import type { Coordinate, Stop, StopMode, TransitAlert } from '../domain/types';
+import type { Stop, StopMode, TransitAlert } from '../domain/types';
 import { matoGraphqlUrl } from './endpoints';
 import { validCoordinate } from './geo';
 import { checkAbort, fetchJSON, parseServiceData, requestQueue, ServiceError } from './network';
@@ -6,14 +6,13 @@ import { webAddress } from './place-contacts';
 import { romeDateTime } from './transit-time';
 
 /**
- * Stops, departures and lines from MATO (5T's keyless regional OpenTripPlanner), on demand.
- * Requests (to `matoGraphqlUrl()`) carry a stop ID, a public line name or a map centre rounded to
- * 3 decimals; never the device position. Times are seconds since `serviceDay`, the start of the service day.
+ * Departures, lines and the stop list from MATO (5T's keyless regional OpenTripPlanner).
+ * Requests (to `matoGraphqlUrl()`) carry a stop ID or a public line name, never a position: nearby
+ * stops and stop names are answered from the list on the device (src/services/stop-list.ts).
+ * Times are seconds since `serviceDay`, the start of the service day.
  */
 export const MATO_SOURCE = 'MATO / 5T';
 export const MATO_URL = 'https://mato.muoversiatorino.it/';
-export const AREA_RADIUS_METERS = 1500;
-const AREA_LIMIT = 50;
 /** Departures requested per pattern (line and direction) at a stop. */
 export const PATTERN_DEPARTURES = 5;
 /** A departure that just passed stays requested, so a due vehicle survives a refresh. */
@@ -96,13 +95,13 @@ function shared<T>(key: string, run: (signal: AbortSignal) => Promise<T>, signal
 interface GraphQLResponse { data?: Record<string, unknown> | null; errors?: unknown[] }
 function invalid(): never { throw new ServiceError('MATO ha restituito dati non validi.', 'invalid'); }
 
-async function query(text: string, variables: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+async function query(text: string, variables: Record<string, unknown>, signal: AbortSignal, provider: 'mato-stops' | 'mato-stop-list' = 'mato-stops'): Promise<Record<string, unknown>> {
   const body = JSON.stringify({ query: text, variables });
   const response = await queue(() => fetchJSON<GraphQLResponse>(matoGraphqlUrl(), {
     method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body,
-  }, 'mato-stops'), signal);
+  }, provider), signal);
   checkAbort(signal);
-  return parseServiceData('mato-stops', () => {
+  return parseServiceData(provider, () => {
     if (!response || typeof response !== 'object') invalid();
     if (Array.isArray(response.errors) && response.errors.length) {
       throw new ServiceError('MATO non è riuscito a rispondere. Riprova più tardi.', 'unavailable');
@@ -147,23 +146,6 @@ export function parseStop(value: unknown): Stop | null {
   }
   const mode = RANK.find(candidate => modes.has(candidate)) ?? modeOf(item.vehicleMode);
   return { id, code, name, coordinate, lines: [...lines].sort(byLine), ...(mode ? { mode } : {}) };
-}
-
-/** Rail stations keep their Transitous boards. A stop without a public code or service is not listed. */
-export function parseAreaStops(data: Record<string, unknown>): Stop[] {
-  const connection = record(data.stopsByRadius);
-  if (!connection || !Array.isArray(connection.edges)) invalid();
-  const nearest = new Map<string, Stop & { distanceMeters: number }>();
-  for (const edge of connection.edges) {
-    const node = record(record(edge)?.node);
-    const stop = parseStop(node?.stop);
-    const distance = node?.distance;
-    if (!stop || !stop.code || !stop.lines.length || stop.mode === 'rail' || typeof distance !== 'number' || !(distance >= 0)) continue;
-    // MATO can list one stop twice (once per street access). Keep the shorter walk.
-    const known = nearest.get(stop.id);
-    if (!known || distance < known.distanceMeters) nearest.set(stop.id, { ...stop, distanceMeters: distance });
-  }
-  return [...nearest.values()].sort((a, b) => a.distanceMeters - b.distanceMeters);
 }
 
 /** Service date of a service day start, in Europe/Rome. Noon avoids DST edges. */
@@ -308,20 +290,9 @@ export function parseLineStops(data: Record<string, unknown>): LineStops {
 
 export const lineKey = (name: string) => name.toLowerCase().replace(/\s+/g, '');
 
-/** About 110 m north–south and 80 m east–west in Turin. */
-export function roundedArea(point: Coordinate): Coordinate {
-  return { latitude: Math.round(point.latitude * 1000) / 1000, longitude: Math.round(point.longitude * 1000) / 1000 };
-}
-export const areaKey = (point: Coordinate) => {
-  const { latitude, longitude } = roundedArea(point);
-  return `${latitude.toFixed(3)},${longitude.toFixed(3)}`;
-};
-
 const STOP_FIELDS = 'gtfsId code name lat lon vehicleMode routes { shortName mode }';
 const ALERT_FIELDS = 'id alertHeaderText alertDescriptionText alertUrl effectiveStartDate effectiveEndDate';
-const AREA_QUERY = `query Area($lat: Float!, $lon: Float!) {
-  stopsByRadius(lat: $lat, lon: $lon, radius: ${AREA_RADIUS_METERS}, first: ${AREA_LIMIT}) { edges { node { distance stop { ${STOP_FIELDS} } } } }
-}`;
+const STOP_LIST_QUERY = `{ stops { ${STOP_FIELDS} } }`;
 // OTP omits cancelled trips by default (live schema, 2026-12-15): a board must show them.
 const BOARD_QUERY = `query Board($id: String!, $start: Long!) { stop(id: $id) {
   gtfsId code name lat lon vehicleMode alerts { ${ALERT_FIELDS} }
@@ -331,17 +302,17 @@ const BOARD_QUERY = `query Board($id: String!, $start: Long!) { stop(id: $id) {
     stoptimes { scheduledDeparture realtimeDeparture realtime realtimeState serviceDay stopSequence headsign trip { gtfsId } }
   }
 } }`;
-const STOP_QUERY = `query Stop($id: String!) { stop(id: $id) { ${STOP_FIELDS} } }`;
 const LINES_QUERY = 'query Lines($name: String!) { routes(name: $name, feeds: ["gtt"]) { gtfsId shortName mode } }';
 const LINE_QUERY = `query Line($id: String!) {
   route(id: $id) { gtfsId shortName mode patterns { directionId headsign stops { gtfsId code name lat lon } } }
 }`;
 
-/** Stops within walking distance of a rounded map centre, nearest first. */
-export function fetchAreaStops(center: Coordinate, signal?: AbortSignal): Promise<Stop[]> {
-  const { latitude: lat, longitude: lon } = roundedArea(center);
-  if (!validCoordinate(center)) return Promise.reject(new ServiceError('Posizione non valida.', 'invalid'));
-  return shared(`area:${areaKey(center)}`, async inner => parseAreaStops(await query(AREA_QUERY, { lat, lon }, inner)), signal);
+/**
+ * Every stop MATO lists, in one answer of a few megabytes: the weekly refresh of the list on the
+ * device (src/services/data-updates.ts). The request names no place and no stop.
+ */
+export function fetchStopList(signal: AbortSignal): Promise<Record<string, unknown>> {
+  return query(STOP_LIST_QUERY, {}, signal, 'mato-stop-list');
 }
 
 export function fetchStopBoard(stopId: string, signal?: AbortSignal): Promise<StopBoard> {
@@ -350,15 +321,6 @@ export function fetchStopBoard(stopId: string, signal?: AbortSignal): Promise<St
     const start = Math.floor(Date.now() / 1000) - LOOKBACK_SECONDS;
     const data = await query(BOARD_QUERY, { id: stopId, start }, inner);
     return parseServiceData('mato-stops', () => parseStopBoard(data, Date.now()));
-  }, signal);
-}
-
-/** A public GTT stop code, as printed at the stop. */
-export function fetchStopByCode(code: string, signal?: AbortSignal): Promise<Stop | null> {
-  if (!/^\d{1,6}$/.test(code)) return Promise.resolve(null);
-  return shared(`code:${code}`, async inner => {
-    const data = await query(STOP_QUERY, { id: `gtt:${code}` }, inner);
-    return data.stop === null ? null : parseServiceData('mato-stops', () => parseStop(data.stop) ?? invalid());
   }, signal);
 }
 

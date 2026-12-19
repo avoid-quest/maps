@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { mock } from 'bun:test';
 import { act, createElement, useEffect } from 'react';
-import area from '../../../../tests/fixtures/mato/area-castello.json';
 import board472 from '../../../../tests/fixtures/mato/board-472.json';
 import { createEmptyRoot } from '../../app/test-support/empty-root.mjs';
 import { savedTravel, STOPS_STORAGE_KEY } from '../../../services/saved-travel';
@@ -14,10 +13,8 @@ const root = createEmptyRoot();
 mock.module('react-native', () => ({ Keyboard: { dismiss: noOp } }));
 mock.module('expo-constants', () => ({ default: { expoConfig: { version: '0.0.0' } } }));
 const { useTransit } = await import('../useTransit');
-const { lookupDelays } = await import('../useAreaStops');
-lookupDelays.settleMs = 60;
 Date.now = () => Date.parse('2026-12-15T03:30:00Z');
-let answer = name => name === 'Area' ? area : name === 'Board' ? board472 : undefined;
+let answer = name => name === 'Board' ? board472 : undefined;
 const requests = installMato((name, variables) => answer(name, variables));
 
 // A stop saved with the bundled timetable (GTT stop_id 3019 is public stop 472).
@@ -45,31 +42,17 @@ assert.deepEqual(transit.nearbyStops, []);
 for (let i = 0; i < 2; i++) { await render(false); await render(true); }
 assert.equal(requests.length, 0, 'nothing is requested outside Trasporti');
 
+// Nearby stops are read from the list on the device the moment Trasporti opens: nothing is asked.
 await act(async () => { tasks.dispatch({ type: 'openTab', tab: 'transit' }); });
-assert.equal(transit.nearby.loading, true, 'waiting for the map to settle already counts as loading');
-assert.equal(requests.length, 0, 'the request waits for the map to settle');
-await wait(120);
-assert.equal(requests.length, 1);
-assert.equal(requests[0].name, 'Area');
-assert.deepEqual(requests[0].variables, { lat: 45.071, lon: 7.686 }, 'MATO receives only the rounded centre');
 assert.equal(transit.nearbyStops.length, 15);
-assert.deepEqual(transit.nearbyStops.slice(0, 2).map(stop => stop.id), ['gtt:471', 'gtt:472']);
-assert.equal(transit.nearby.loading, false);
-
-// Small pans reuse the answer; a new area waits for the map to settle again.
-camera.viewCenter = { latitude: 45.0718, longitude: 7.6868 };
-await render(); await wait(120);
-assert.equal(requests.length, 1, 'a 120 m pan keeps the same stops');
-answer = name => name === 'Area' ? new TypeError('Network request failed') : name === 'Board' ? board472 : undefined;
+assert.deepEqual(transit.nearbyStops.slice(0, 2).map(stop => stop.id).sort(), ['gtt:471', 'gtt:472']);
 camera.viewCenter = { latitude: 45.0809, longitude: 7.6858 };
-await render(); await wait(550);
-assert.equal(requests.length, 2);
-assert.equal(transit.nearby.error, 'offline');
-assert.deepEqual(transit.nearbyStops, [], 'a kilometre away the earlier stops are not offered');
+await render();
+assert.ok(transit.nearbyStops.length && !transit.nearbyStops.some(item => item.code === '472'), 'a kilometre away the list is read again');
 camera.viewCenter = { latitude: 45.0709, longitude: 7.6858 };
-await render(); await wait(50);
-assert.equal(transit.nearbyStops.length, 15, 'back in the answered area, its stops return without a request');
-assert.equal(requests.length, 2);
+await render();
+assert.equal(transit.nearbyStops.length, 15);
+assert.equal(requests.length, 0, 'no stop list is asked of MATO, wherever the map goes');
 
 // A board opens on a line, asks MATO for that stop once, and filters on the device.
 const stop = transit.nearbyStops.find(item => item.code === '472');

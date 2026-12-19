@@ -4,8 +4,9 @@ import { MATO_SOURCE, MATO_URL, type LineStops } from './mato-transit';
 import { RAIL_PILOT_DATA, type RailPilotStation } from './transitous-stations';
 
 /**
- * What a typed query asks of public transport, read from its words alone. Stop codes, lines and
- * stop names are then looked up on MATO; the typed text itself is never sent there.
+ * What a typed query asks of public transport, read from its words alone. Stop codes and stop
+ * names are then looked up in the list on the device and lines on MATO; the typed text itself is
+ * never sent there.
  */
 export interface TransitIntent {
   /** Transport words or a code/line-shaped query: answered only by transport lookups, never a geocoder. */
@@ -16,7 +17,7 @@ export interface TransitIntent {
   code?: { value: string; words: string[] };
   /** A line by public name, qualified by a direction (headsign) or by stop names. */
   line?: { name: string; words: string[]; direction: boolean };
-  /** Stops named by every word, among one line's stops or the stops around the map centre. */
+  /** Stops named by every word, among one line's stops or the listed stops around the map centre. */
   named?: { words: string[]; mode?: StopMode; line?: string };
   /** Limit results to about 1.8 km ("vicino a me", "in zona"). */
   nearby: boolean;
@@ -26,7 +27,7 @@ export interface TransitIntent {
   citywide?: boolean;
 }
 
-/** Stops and lines named by a search, resolved from MATO answers. */
+/** Stops and lines named by a search, resolved from the stop list and MATO's line answer. */
 export interface TransitSearch {
   /** The stop whose code was typed ("472", "fermata 472"). */
   code: Stop | null;
@@ -220,7 +221,7 @@ export function isTransitQuery(query: string): boolean {
   return parseTransitQuery(query)?.only === true;
 }
 
-/** What to fetch for an intent: a stop code, a line, and whether stops around the centre are needed. */
+/** What an intent needs: a stop code, a line, and whether stops around the centre are needed. */
 export function transitLookups(intent: TransitIntent | null) {
   return {
     code: intent?.code?.value,
@@ -235,7 +236,13 @@ export function stopTitle(stop: Pick<Stop, 'name' | 'code'>): string {
   return match && match[1] === stop.code ? match[2]! : stop.name;
 }
 
-const titleWords = (stop: Stop) => normalize(stopTitle(stop)).replace(/^metro /, '').split(' ');
+// Names are matched against a few thousand stops of the list on the device: each title is read once.
+const titles = new WeakMap<Stop, string[]>();
+function titleWords(stop: Stop): string[] {
+  let words = titles.get(stop);
+  if (!words) titles.set(stop, words = normalize(stopTitle(stop)).replace(/^metro /, '').split(' '));
+  return words;
+}
 const matchesWords = (query: string[], words: string[]) =>
   query.every(token => /^\d+$/.test(token) ? words.includes(token) : words.some(word => word.startsWith(token)));
 const byDistance = (stops: readonly Stop[], center: Coordinate) => stops
@@ -265,7 +272,7 @@ function resolveLine(intent: NonNullable<TransitIntent['line']>, line: LineStops
   return stops.length ? { name: line.name, ...(line.mode ? { mode: line.mode } : {}), stops: lineStops(line, stops, center) } : null;
 }
 
-/** Combine the MATO answers for an intent. Missing answers leave their part empty. */
+/** Combine the answers for an intent. Missing answers leave their part empty. */
 export interface TransitAnswers { code?: Stop | null; line?: LineStops | null; area?: readonly Stop[] }
 export function resolveTransitSearch(intent: TransitIntent | null, data: TransitAnswers, center: Coordinate): TransitSearch {
   if (!intent) return EMPTY_TRANSIT_SEARCH;

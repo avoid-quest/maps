@@ -3,8 +3,7 @@ import { disputedPin } from "../../services/branch-review";
 import { pointAsPlace } from "../../services/coordinate-query";
 import { validCoordinate } from "../../services/geo";
 import { enrichMapPlace } from "../../services/search";
-import { roundedArea } from "../../services/mato-transit";
-import { transitCache } from "../../services/transit-cache";
+import { stopsAround } from "../../services/stop-list";
 import { stopAsPlace } from "../../services/transit-search";
 import { matchJourneyStop } from "../../services/transit-stop-matching";
 import { dataUpdates } from "../../services/data-updates";
@@ -148,10 +147,9 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     else if (selectable) places.openPlace(pointAsPlace(coordinate, "Punto scelto sulla mappa"));
   }
   function selectPoi(place: Place, point: MapScreenPoint) {
-    // A stop label opens its board only when stops around it are already known; otherwise its
-    // place sheet lists the nearby departures.
-    const known = stopLabel(place) ? [...transit.nearbyStops, ...transitCache.area(roundedArea(place.coordinate))?.stops ?? []] : [];
-    const stop = known.length ? matchingStop(place, known.filter((item, index) => known.findIndex(other => other.id === item.id) === index)) : null;
+    // A stop label opens the board of the one listed stop it names; otherwise its place sheet
+    // lists the nearby departures.
+    const stop = stopLabel(place) ? matchingStop(place, stopsAround(place.coordinate, 50)) : null;
     if (picking) {
       const endpoint = stop ? stopAsPlace(stop) : place;
       choosePoint(point, endpoint.coordinate, endpoint);

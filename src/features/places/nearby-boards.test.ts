@@ -3,7 +3,7 @@ import test from 'node:test';
 import areaCastello from '../../../tests/fixtures/mato/area-castello.json';
 import areaPortaNuova from '../../../tests/fixtures/mato/area-porta-nuova.json';
 import type { Stop } from '../../domain/types';
-import { parseAreaStops } from '../../services/mato-transit';
+import { recordedStops } from '../../services/transit-search.test-support';
 import { initialTaskState, taskReducer, topTask } from '../app/task-model';
 import { matchingStop, renderedPlace } from '../map/map-selection';
 import { nearbyBoards, wantsNearbyBoards } from './nearby-boards';
@@ -13,8 +13,8 @@ function label(name: string, subclass: string, latitude: number, longitude: numb
   const coordinates: [number, number] = [longitude, latitude];
   return renderedPlace([{ properties: { name, subclass }, geometry: { type: 'Point', coordinates } }], coordinates)!;
 }
-const castello = parseAreaStops(areaCastello.data as never);
-const portaNuova = parseAreaStops(areaPortaNuova.data as never);
+const castello = recordedStops(areaCastello);
+const portaNuova = recordedStops(areaPortaNuova);
 
 test('a stop label with two platforms keeps both, with distances from the tapped point', () => {
   const place = label('Castello', 'bus_stop', 45.07052, 7.68515);

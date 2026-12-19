@@ -96,13 +96,13 @@ test('MATO stop boards: departures relative to now, with SCHEDULED, UPDATED and 
   assert.ok(((await mato(BOARD, { id: 'gtt:253' })).body.data!.stop.stoptimesWithoutPatterns as Stoptime[]).some(time => time.trip.gtfsId === tram));
 });
 
-test('MATO stop search, nearby stops, lines and alerts follow the requested selection', async () => {
+test('MATO stop search, the whole stop list, lines and alerts follow the requested selection', async () => {
   mock.setScenario({ name: 'alerts-active' });
-  const nearby = await mato(`{ stopsByRadius(lat: 45.0706, lon: 7.6851, radius: 400, first: 3) {
-    edges { node { distance stop { gtfsId code name lat lon vehicleMode routes { shortName } } } } } }`);
-  const edges = nearby.body.data!.stopsByRadius.edges as { node: { distance: number; stop: { gtfsId: string } } }[];
-  assert.deepEqual(edges.map(edge => edge.node.stop.gtfsId).slice(0, 2).sort(), ['gtt:471', 'gtt:472']);
-  assert.ok(edges.every((edge, index) => Number.isInteger(edge.node.distance) && (!index || edge.node.distance >= edges[index - 1]!.node.distance)));
+  const listed = (await mato('{ stops { gtfsId code name lat lon vehicleMode routes { shortName mode } } }')).body.data!.stops as { gtfsId: string; routes: { shortName: string }[] }[];
+  assert.ok(listed.length > 6000 && new Set(listed.map(stop => stop.gtfsId)).size === listed.length, 'every bundled stop once');
+  assert.ok(listed.find(stop => stop.gtfsId === 'gtt:253')!.routes.some(route => route.shortName === '4'));
+  assert.ok(listed.some(stop => stop.gtfsId === '4:999001'));
+  assert.equal(mock.requests('mato').at(-1)?.mode, 'normal', 'the whole list follows the datasets mode');
 
   const search = await mato('{ byName: stops(name: "castello") { gtfsId code } byCode: stops(name: "472") { gtfsId } lines: routes(name: "13") { gtfsId shortName mode longName } }');
   assert.deepEqual(search.body.data, {
