@@ -85,9 +85,10 @@ export function PlaceDetail({ place, fullName }: { place: Place; fullName: boole
   const bookmark = () => {
     const change = () => { void toggleSaved(place); };
     // Removing a save also discards what the user wrote about it: ask first.
-    const kept = localName ?? ([written?.role ? ROLE_LABELS[written.role] : "", written?.list ? `Lista ${written.list}` : "", written?.note ? "Nota privata" : ""].filter(Boolean).join(" · ") || undefined);
+    const annotated = [written?.role ? ROLE_LABELS[written.role] : "", written?.list ? `Lista ${written.list}` : "", written?.note ? "Nota privata" : ""].filter(Boolean);
+    const kept = [localName, ...annotated].filter(Boolean).join(" · ");
     if (!kept) { change(); return; }
-    const question = localName ? 'Rimuovere il segnaposto e il suo nome?' : 'Rimuovere il luogo e ciò che hai annotato?';
+    const question = localName && !annotated.length ? 'Rimuovere il segnaposto e il suo nome?' : 'Rimuovere il luogo e ciò che hai annotato?';
     if (Platform.OS === "web") {
       if (window.confirm(question + "\n" + kept)) change();
     } else Alert.alert(question, kept, [

@@ -103,6 +103,12 @@ test('the generator keeps only what is mapped and never guesses', () => {
     exempt: ['motorcycle'], note: null, website: 'https://example.org/ztl', checked: null, edited: '2026-05-30', inner: [], rings: 1,
   }]);
   assert.ok(!JSON.stringify(result).includes('mapper'));
+  // A condition the builder cannot read must not leave the plain value standing as the whole rule.
+  const zone = (tags: Record<string, string>) => build({ elements: [{ type: 'way', id: 50, tags: { boundary: 'limited_traffic_zone', ...tags },
+    geometry: [{ lon: 7.68, lat: 45.07 }, { lon: 7.69, lat: 45.07 }, { lon: 7.69, lat: 45.08 }, { lon: 7.68, lat: 45.07 }] }] }, '2026-12-19').zones[0]!;
+  assert.deepEqual([zone({ motor_vehicle: 'yes' }).access, zone({ motor_vehicle: 'yes' }).conditional], ['yes', null]);
+  const unreadable = zone({ motor_vehicle: 'yes', 'motor_vehicle:conditional': 'no @ Mo-Fr 07:30-10:30' });
+  assert.deepEqual([unreadable.access, unreadable.conditional], [null, null]);
 });
 
 test('a refreshed extract replaces the copy in use only when it is whole', () => {
@@ -113,7 +119,10 @@ test('a refreshed extract replaces the copy in use only when it is whole', () =>
   assert.ok(!acceptableUpdate({ ...copy, cameras: data.cameras.slice(0, 100) }, data));
   assert.ok(!acceptableUpdate({ ...copy, enforcement: [] }, data));
   assert.ok(!acceptableUpdate({ ...copy, zones: [] }, data));
+  assert.ok(!acceptableUpdate({ ...copy, zones: data.zones.slice(1) }, data), 'no zone may vanish, however many remain');
   assert.ok(!acceptableUpdate({ ...copy, osmBase: null }, data), 'an answer without a database date is not an extract');
+  assert.ok(!acceptableUpdate({ ...copy, osmBase: 'yesterday' }, data));
+  assert.ok(!acceptableUpdate({ ...copy, osmBase: '2020-01-01T00:00:00Z' }, data), 'a mirror behind the copy in use is a step back');
   assert.ok(!acceptableUpdate({ ...copy, schemaVersion: 2 as never }, data));
   assert.ok(!acceptableUpdate({ ...copy, bounds: [0, 0, 1, 1] as never }, data));
 });

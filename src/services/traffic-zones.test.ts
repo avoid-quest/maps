@@ -40,6 +40,27 @@ test('a restriction that runs past midnight covers the early hours of the next d
   assert.equal(zoneState(evening, rome('2026-12-20', '09:59')), 'open');
   assert.equal(zoneState(evening, rome('2026-12-20', '10:00')), 'restricted');
   assert.deepEqual(zoneSchedule(evening).lines, ['lun–sab · 19:30–01:30 (giorno dopo)', 'dom · 10:00–01:30 (giorno dopo)', 'festivi · 10:00–01:30 (giorno dopo)']);
+  // A holiday the rule does not name leaves doubt only while its night span could still be running.
+  const nights = { access: 'yes', conditional: ['permit', 'Mo-Su 22:00-02:00'] as [string, string] };
+  // 2026-12-08 is a holiday; the 9th is an ordinary Wednesday.
+  assert.equal(zoneState(nights, rome('2026-12-09', '01:00')), 'unknown');
+  assert.equal(zoneState(nights, rome('2026-12-09', '12:00')), 'open');
+  assert.equal(zoneState(nights, rome('2026-12-09', '23:00')), 'restricted');
+});
+
+test('Easter Sunday is a holiday, and partial holiday hours are stated', () => {
+  // 2026-04-05 is Easter Sunday: a Sunday rule alone does not settle it.
+  assert.equal(zoneState({ access: 'yes', conditional: ['permit', 'Su 10:00-18:00'] }, rome('2026-04-05', '12:00', true)), 'unknown');
+  assert.equal(zoneState({ access: 'yes', conditional: ['permit', 'Su 10:00-18:00'] }, rome('2026-04-12', '12:00', true)), 'restricted');
+  assert.deepEqual(zoneSchedule({ access: 'permit', conditional: ['yes', 'Mo-Su 00:00-07:30; PH 00:00-10:00'] }).lines,
+    ['lun–dom · 07:30–24:00', 'Festivi: accesso libero solo 00:00–10:00']);
+});
+
+test('the next change keeps its wall-clock time across a clock change', () => {
+  // Clocks go forward on 2026-03-29 at 02:00 and back on 2026-10-25 at 03:00, both Sundays.
+  assert.equal(zoneStatusLine(evening, rome('2026-03-28', '23:00')), 'Permesso richiesto ora · fino alle 01:30');
+  assert.equal(zoneStatusLine(evening, rome('2026-03-29', '01:45')), 'Accesso libero ora · permesso dalle 10:00');
+  assert.equal(zoneStatusLine(evening, rome('2026-10-25', '01:45', true)), 'Accesso libero ora · permesso dalle 10:00');
 });
 
 test('the status line names the next change only when the rule yields one', () => {

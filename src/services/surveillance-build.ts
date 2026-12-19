@@ -35,7 +35,12 @@ interface OverpassRelation {
   type: 'relation'; id: number; tags?: Tags; timestamp?: string;
   members: { type: string; ref: number; role: string; geometry?: { lat: number; lon: number }[] }[];
 }
-export interface OverpassExport { osm3s?: { timestamp_osm_base?: string }; elements: (OverpassNode | OverpassWay | OverpassRelation)[] }
+export interface OverpassExport {
+  osm3s?: { timestamp_osm_base?: string };
+  /** Set when the server gave up part-way (a timeout, a memory limit): the elements are then a fragment. */
+  remark?: string;
+  elements: (OverpassNode | OverpassWay | OverpassRelation)[];
+}
 
 export type CameraRow = [id: number, x: number, y: number, plateReader: 0 | 1, type: 'fixed' | 'dome' | 'panning' | null, directions: number[] | null,
   mount: string | null, zone: string | null, scope: string | null, operator: string | null, name: string | null, surveyed: string | null, edited: string | null];
@@ -185,9 +190,12 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
     // "ZTL Torino - Centrale": the only place the municipality is written down.
     const city = /^ZTL (.+?) - /.exec(tags.alt_name ?? '')?.[1] ?? null;
     const key = ['motor_vehicle', 'vehicle'].find(name => tags[name] || tags[`${name}:conditional`]);
+    const condition = key ? tags[`${key}:conditional`] : undefined;
+    const hours = conditional(condition);
     return {
       id, name: text(tags.name, 80) ?? 'ZTL', city: text(city, 60),
-      access: key ? text(tags[key], 20) : null, conditional: key ? conditional(tags[`${key}:conditional`]) : null,
+      // A condition the app cannot read leaves the whole rule unknown: the plain value alone would hide it.
+      access: key && (condition === undefined || hours) ? text(tags[key], 20) : null, conditional: hours,
       exempt: EXEMPT.filter(name => tags[name] === 'yes'),
       note: text(tags.note, 400), website: /^https:\/\/[^\s]+$/.test(tags.website ?? '') ? tags.website! : null,
       checked: day(tags.check_date), edited: day(element.timestamp), outer, inner,
@@ -222,9 +230,13 @@ export function build(data: OverpassExport, retrievedAt: string, inputSha256?: s
  * answer a busy moment with a partial result that still parses: a count that collapses against
  * the previous copy is treated as that, and the previous copy stays.
  */
-export function acceptableUpdate(next: SurveillancePackage, previous: Pick<SurveillancePackage, 'cameras' | 'enforcement' | 'zones'>): boolean {
-  if (next.schemaVersion !== 1 || !next.osmBase || next.bounds.join() !== BOUNDS.join()) return false;
-  const kept = (now: number, before: number) => now >= Math.ceil(before * 0.6);
+export function acceptableUpdate(next: SurveillancePackage, previous: Pick<SurveillancePackage, 'osmBase' | 'cameras' | 'enforcement' | 'zones'>): boolean {
+  if (next.schemaVersion !== 1 || next.bounds.join() !== BOUNDS.join()) return false;
+  // A mirror that lags behind the copy in use, or states no readable date, is a step back.
+  const base = Date.parse(next.osmBase ?? ''), before = Date.parse(previous.osmBase ?? '');
+  if (!Number.isFinite(base) || base < before) return false;
+  const kept = (now: number, earlier: number) => now >= Math.ceil(earlier * 0.6);
+  // The zones are few and each one matters: none may vanish.
   return kept(next.cameras.length, previous.cameras.length) && kept(next.enforcement.length, previous.enforcement.length)
-    && kept(next.zones.length, previous.zones.length);
+    && previous.zones.every(zone => next.zones.some(other => other.id === zone.id));
 }

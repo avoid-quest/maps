@@ -64,12 +64,12 @@ export function AppProviders({ children }: { children: ReactNode }) {
     void transitCache.load(AsyncStorage);
   }, []);
   // Whole-region data files refresh only with the app in front, a little after it opens, and only
-  // when a copy is over a week old and automatic updates are on. Leaving the app cancels the request.
+  // when a copy is over a week old and automatic updates are on. Leaving the app cancels any refresh,
+  // including one started from the settings.
   useEffect(() => {
     if (!appActive) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => { void dataUpdates.refresh({ signal: controller.signal }); }, DATA_REFRESH_DELAY_MS);
-    return () => { clearTimeout(timer); controller.abort(); };
+    const timer = setTimeout(() => { void dataUpdates.refresh(); }, DATA_REFRESH_DELAY_MS);
+    return () => { clearTimeout(timer); dataUpdates.cancel(); };
   }, [appActive]);
   return (
     <TaskStateProvider value={tasks.state}>

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { RouteNotices } from '../../services/route-notices';
 import type { EnforcementDevice, TrafficZone, WatchCamera } from '../../services/surveillance';
 import { routeNoticeLines } from './route-notice-text';
+import { dataDates } from '../../services/surveillance';
 
 const coordinate = { latitude: 45.07, longitude: 7.68 };
 const zone: TrafficZone = {
@@ -45,11 +46,11 @@ test('walking and cycling report only cameras, and nothing mapped means no line 
 test('published camera gates on the line are named with their zone, or on their own when no zone is entered', () => {
   const withGates = { ...notices, gates: [gate('Carlo Alberto'), gate('Plana'), gate('Plana')], enforcement: [], cameras: [] };
   assert.deepEqual(routeNoticeLines(withGates, 'car', mondayMorning).map(line => line.text), [
-    'Il percorso entra in ZTL Centrale · Torino. Permesso richiesto ora · fino alle 10:30. Varchi con telecamera sul percorso: Carlo Alberto, Plana. Regola da OpenStreetMap: valgono i cartelli.',
+    `Il percorso entra in ZTL Centrale · Torino. Permesso richiesto ora · fino alle 10:30. Varchi con telecamera entro 20 m (elenco del Comune del ${dataDates().gates}): Carlo Alberto, Plana. Regola da OpenStreetMap: valgono i cartelli.`,
   ]);
   assert.deepEqual(routeNoticeLines({ ...withGates, zones: [] }, 'car', mondayMorning), [{
     layer: 'zones', tone: 'info',
-    text: 'Il percorso passa da un varco con telecamera di ZTL Centrale · Torino: Carlo Alberto, Plana. Controllo indicato nei giorni feriali 07:30–10:30. Valgono i cartelli.',
+    text: `Il percorso passa entro 20 m da un varco con telecamera di ZTL Centrale · Torino (elenco del Comune del ${dataDates().gates}): Carlo Alberto, Plana. Valgono i cartelli.`,
   }]);
   assert.deepEqual(routeNoticeLines({ ...withGates, zones: [] }, 'bicycle', mondayMorning), [], 'gates concern motor vehicles');
 });

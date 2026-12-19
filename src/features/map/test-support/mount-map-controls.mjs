@@ -56,7 +56,7 @@ mock.module('@maplibre/maplibre-react-native', () => ({
   Layer: props => { if (props.id.startsWith('journey-')) lineLayers.set(props.id, props.beforeId); return null; },
 }));
 mock.module('../guidance-puck', () => ({ GUIDANCE_IMAGES: {}, puckImage: noop, puckLayout: noop }));
-mock.module('../map-icons', () => ({ MAP_ICONS: {}, mapIcon: noop }));
+mock.module('../map-icons', () => ({ MAP_ICONS: {} }));
 mock.module('../../../theme', () => ({ useTheme: () => ({ scheme: 'light', map: {}, colors: {}, mapStyleJson: 'normal' }) }));
 mock.module('../../../theme/ThemeProvider', () => ({ useThemeColors: () => ({}) }));
 mock.module('../../../ui/Text', () => ({ Text: props => {

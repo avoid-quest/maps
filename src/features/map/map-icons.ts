@@ -1,12 +1,8 @@
-import type { ColorScheme } from '../../theme/palette';
-
 /**
  * Map-symbol artwork rendered by scripts/render-map-icons.mjs on a 32 dp canvas whose centre is
  * the map position. Own places (saved, home, work) are ink discs; public things are edge-coloured
  * discs with an ink outline; `speed` is an empty sign ring for the limit drawn as map text.
  */
-export type MapIconName = 'saved' | 'home' | 'work' | 'water' | 'toilets' | 'camera' | 'plate' | 'speed' | 'redlight';
-
 export const MAP_ICONS: Record<string, number> = {
   'saved-light': require('../../../assets/map/saved-light.png'),
   'saved-dark': require('../../../assets/map/saved-dark.png'),
@@ -27,5 +23,3 @@ export const MAP_ICONS: Record<string, number> = {
   'redlight-light': require('../../../assets/map/redlight-light.png'),
   'redlight-dark': require('../../../assets/map/redlight-dark.png'),
 };
-
-export const mapIcon = (name: MapIconName, scheme: ColorScheme) => `${name}-${scheme}`;

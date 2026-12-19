@@ -27,6 +27,9 @@ export function LayersSheet() {
   const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
   const watch = useMemo(() => { try { return { ...watchData(), gates: gateData().gates.length, dates: dataDates(), source: gateFreshness() }; } catch { return null; } }, [revision]);
+  // Named only while the data in use still lack them: a refresh can bring a newly mapped zone.
+  const absent = ["Area Romana", "ZTL Valentino"].filter(name => !watch?.zones.some(zone => zone.name.toLowerCase().includes(name.replace("ZTL ", "").toLowerCase())));
+  const missing = `A Torino questi dati non coprono ${[...absent, "le strade riservate ai mezzi pubblici", "le aree pedonali"].join(", ")}: `;
   const row = (id: MapLayerId, label: string, status: string) => (
     <PreferenceSwitch key={id} label={label} status={status} value={snapshot.layers[id]} disabled={!snapshot.ready}
       onChange={value => { void layerPreferences.setLayer(id, value).then(stored => setFailed(!stored)); }} />
@@ -59,7 +62,7 @@ export function LayersSheet() {
         </Text>
         {watch ? <Text className="text-sm leading-5 text-secondary">Varchi ZTL. {watch.source}</Text> : null}
         <Text className="text-sm leading-5 text-secondary">
-          A Torino mancano da questi dati Area Romana, le strade riservate ai mezzi pubblici, le aree pedonali e la ZTL Valentino: l’app non può dire che un percorso sia libero da ZTL o telecamere.
+          {missing}l’app non può dire che un percorso sia libero da ZTL o telecamere.
         </Text>
         <Text className="text-sm leading-5 text-secondary">
           Il settore davanti a una telecamera indica solo la direzione mappata: portata e ampiezza non sono note. I livelli usano dati già sul dispositivo e non inviano nulla.

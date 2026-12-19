@@ -49,8 +49,10 @@ export function overpassExport(now: number, partial: boolean): OverpassExport {
   }));
   return {
     osm3s: { timestamp_osm_base: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z') },
-    // A busy public instance can answer 200 with a fraction of the result.
-    elements: partial ? nodes.slice(0, 100) : [...nodes, ...zones],
+    // A query the public instance cuts short still answers 200: a remark, and whatever it had
+    // collected. Here that is nearly everything, so only the remark tells it from a whole answer.
+    ...(partial ? { remark: 'runtime error: Query timed out in "query" at line 1 after 91 seconds.' } : {}),
+    elements: partial ? [...nodes.slice(0, -40), ...zones] : [...nodes, ...zones],
   };
 }
 

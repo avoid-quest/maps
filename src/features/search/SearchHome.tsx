@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Keyboard, ScrollView, View } from "react-native";
 import { disputedPin } from "../../services/branch-review";
 import { ROLE_LABELS, type PlaceRole } from "../../services/pin-names";
 import { placeVisit, type HistoryEntry } from "../../services/search-history";
@@ -62,8 +62,12 @@ export function SearchHome() {
           const place = roles[role];
           return <Chip key={role} label={ROLE_LABELS[role]} icon={icon} selected={!!place}
             accessibilityLabel={place ? `Indicazioni per ${ROLE_LABELS[role]}` : unset}
-            onPress={() => place ? void beginRoute(place)
-              : report(`Per impostare ${ROLE_LABELS[role]}: salva un luogo e tocca ${ROLE_LABELS[role]} nella sua scheda.`)} />;
+            onPress={() => {
+              if (place) { void beginRoute(place); return; }
+              // The hint is hidden behind the keyboard: close it first.
+              Keyboard.dismiss();
+              report(`Per impostare ${ROLE_LABELS[role]}: salva un luogo e tocca ${ROLE_LABELS[role]} nella sua scheda.`);
+            }} />;
         })}
         {stops.map(({ current, line }) => (
           <Chip key={current.id + (line ?? "")} icon="bus-outline" label={[current.name, line].filter(Boolean).join(" · ")}

@@ -75,9 +75,10 @@ export function parseAccessControl(xml: string, retrievedAt: string): ZtlFeedPac
   };
 }
 
-/** A refreshed feed replaces the copy in use only if it still describes the zones it described before. */
-export function acceptableFeed(next: ZtlFeedPackage, previous: Pick<ZtlFeedPackage, 'zones'>): boolean {
+/** A refreshed feed replaces the copy in use only if it is no older and still describes the zones it described before. */
+export function acceptableFeed(next: ZtlFeedPackage, previous: Pick<ZtlFeedPackage, 'zones' | 'generatedAt'>): boolean {
   if (next.schemaVersion !== 1) return false;
+  if (previous.generatedAt && !(next.generatedAt && next.generatedAt >= previous.generatedAt)) return false;
   const gates = (feed: Pick<ZtlFeedPackage, 'zones'>) => feed.zones.reduce((sum, zone) => sum + zone.gates.length, 0);
-  return next.zones.length >= previous.zones.length && gates(next) >= Math.ceil(gates(previous) * 0.6);
+  return previous.zones.every(zone => next.zones.some(other => other.id === zone.id)) && gates(next) >= Math.ceil(gates(previous) * 0.6);
 }

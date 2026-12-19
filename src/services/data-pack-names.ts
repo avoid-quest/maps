@@ -9,4 +9,4 @@ export const DATA_PACKS = names as readonly DataPack[];
  * Packs the phone can refresh for itself (src/services/data-updates.ts). The bundled copy is the
  * first-launch and offline seed; a validated newer copy in app storage is read instead.
  */
-export const REFRESHABLE_PACKS: readonly DataPack[] = ['osm-surveillance', 'ztl-gates'];
+export const REFRESHABLE_PACKS = ['osm-surveillance', 'ztl-gates'] as const satisfies readonly DataPack[];

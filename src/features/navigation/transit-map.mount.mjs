@@ -55,7 +55,7 @@ mock.module('@maplibre/maplibre-react-native', () => ({
   GeoJSONSource: props => { sources[props.id] = props; return null; },
 }));
 mock.module('../map/guidance-puck', () => ({ GUIDANCE_IMAGES: {}, puckImage: noop, puckLayout: noop }));
-mock.module('../map/map-icons', () => ({ MAP_ICONS: {}, mapIcon: noop }));
+mock.module('../map/map-icons', () => ({ MAP_ICONS: {} }));
 mock.module('../../theme', () => ({ useTheme: () => ({ map: {}, colors: {} }), useThemeColors: () => ({}) }));
 mock.module('../../ui', () => ({
   Icon: noop, IconButton: noop, Notice: noop, Num: noop, Text: noop, TransitLineBadge: noop,

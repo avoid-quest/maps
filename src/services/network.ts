@@ -73,7 +73,8 @@ export async function fetchResponse(url: string, options: RequestInit = {}, prov
   options.signal?.addEventListener('abort', cancel, { once: true });
   // Interactive name lookups have immediate local results and a stop board refreshes on its own.
   // Leave time for a slow mobile link without holding them to a route planning deadline.
-  const timer = setTimeout(() => { timedOut = true; cancel(); }, provider === 'photon' ? 6_000 : provider === 'mato-stops' ? 10_000 : 18_000);
+  // The weekly extract is one large answer from a shared public server that may queue the query first.
+  const timer = setTimeout(() => { timedOut = true; cancel(); }, provider === 'photon' ? 6_000 : provider === 'mato-stops' ? 10_000 : provider === 'overpass' ? 60_000 : 18_000);
   try {
     return await Promise.race([aborted, (async () => {
       // No provider needs cookies: 'omit' makes React Native use OkHttp's NO_COOKIES jar (never sent or stored).

@@ -27,11 +27,3 @@ test('every MAP_ICONS key has its 1×, 2× and 3× PNG, and every rendered PNG i
   const rendered = readdirSync(new URL('assets/map/', root)).filter(file => !file.includes('@')).map(file => file.replace(/\.png$/, ''));
   assert.deepEqual(rendered.sort(), keys);
 });
-
-test('MapIconName lists exactly the rendered icons, each in both schemes', () => {
-  const union = source.match(/export type MapIconName = ([^;]+);/)?.[1];
-  assert.ok(union, 'MapIconName is a string-literal union');
-  const names = [...union.matchAll(/'([^']+)'/g)].map(match => match[1]!);
-  const keys = entries.map(entry => entry.key).sort();
-  assert.deepEqual(names.flatMap(name => [`${name}-dark`, `${name}-light`]).sort(), keys);
-});

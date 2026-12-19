@@ -54,4 +54,8 @@ test('anything that is not the feed is refused whole, and a thinner feed does no
   assert.ok(acceptableFeed(same, bundled));
   assert.ok(!acceptableFeed({ ...same, zones: [{ ...same.zones[0]!, gates: same.zones[0]!.gates.slice(0, 5) }] }, bundled));
   assert.ok(!acceptableFeed({ ...same, zones: [] }, bundled));
+  assert.ok(!acceptableFeed({ ...same, zones: [{ ...same.zones[0]!, id: '9', name: 'Altra zona' }] }, bundled), 'another zone is not the same file');
+  assert.ok(!acceptableFeed({ ...same, generatedAt: '2023-01-01' }, bundled), 'an older file is a step back');
+  assert.ok(!acceptableFeed({ ...same, generatedAt: null }, bundled));
+  assert.ok(acceptableFeed({ ...same, generatedAt: '2027-01-01' }, bundled));
 });

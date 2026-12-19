@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useWindowDimensions, View } from "react-native";
 import type { Place } from "../../domain/types";
 import { copyText } from "../../platform/clipboard";
+import { dataUpdates } from "../../services/data-updates";
 import { cameraFacts, compassPoint, GATE_SOURCE_URL, gateFreshness, osmObjectUrl, watchFeature, watchFreshness, zoneGates, type EnforcementDevice, type TrafficZone, type WatchCamera, type ZoneGate } from "../../services/surveillance";
 import { zoneSchedule, zoneState, zoneStatusLine } from "../../services/traffic-zones";
 import { Display, ListRow } from "../../ui";
@@ -51,6 +52,7 @@ function ZoneBody({ zone, now }: { zone: TrafficZone; now: number }) {
     {zone.note ? <Note>{`Nota su OpenStreetMap: ${zone.note}`}</Note> : null}
     {gates.length ? <Note>{`Varchi con telecamera pubblicati dal Comune: ${gates.length}. ${gateFreshness()}`}</Note> : null}
     <Note>{`Regola e confine come indicati su OpenStreetMap${zone.checked ? `, verificati il ${zone.checked.split("-").reverse().join("/")}` : ""}. Sospensioni, varchi e permessi cambiano: valgono i cartelli e gli avvisi del Comune.`}</Note>
+    {watchFreshness({ surveyed: zone.checked, edited: zone.edited }).slice(1).map(line => <Note key={line}>{line}</Note>)}
   </>;
 }
 
@@ -68,7 +70,10 @@ function GateBody({ gate }: { gate: ZoneGate }) {
 export function WatchDetail({ place, fullName, now }: { place: Place; fullName: boolean; now: number }) {
   const { openLink, report } = useFeedback();
   const { fontScale } = useWindowDimensions();
-  const feature = useMemo(() => { try { return watchFeature(place.id); } catch { return null; } }, [place.id]);
+  // A refreshed copy can change or drop the object under an open sheet.
+  const revision = useSyncExternalStore(dataUpdates.subscribe, () => dataUpdates.getSnapshot().revision, () => dataUpdates.getSnapshot().revision);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copy read inside.
+  const feature = useMemo(() => { try { return watchFeature(place.id); } catch { return null; } }, [place.id, revision]);
   const [copied, setCopied] = useState(false);
   async function copyCoordinates() {
     try {

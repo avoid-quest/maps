@@ -62,8 +62,12 @@ export function useProviderBoard({ identity, enabled, active, load, intervalMs =
   const activity = useRef(active);
   activity.current = active;
   const key = enabled ? identity : '';
+  const shown = useRef('');
   useLayoutEffect(() => {
     update({ type: 'identity', identity: key });
+    // The pace can change under an open board. Stopping it must not cost one more request.
+    const sameBoard = shown.current === key;
+    shown.current = key;
     if (!key) return;
     const next = createActiveRefresh<TransitBoardSnapshot>({
       intervalMs,
@@ -75,7 +79,7 @@ export function useProviderBoard({ identity, enabled, active, load, intervalMs =
     });
     controller.current = next;
     next.setActive(activity.current);
-    next.refresh();
+    if (!sameBoard || intervalMs !== null) next.refresh();
     return () => { next.dispose(); if (controller.current === next) controller.current = null; };
   }, [key, intervalMs]);
   useLayoutEffect(() => { controller.current?.setActive(active); }, [active, key]);

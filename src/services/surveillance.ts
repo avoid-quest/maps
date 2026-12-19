@@ -214,14 +214,20 @@ export function watchFreshness(item: { surveyed: string | null; edited: string |
   if (item.surveyed) lines.push(`Verificata sul posto il ${italianDay(item.surveyed)}`);
   else lines.push('Nessuna verifica sul posto registrata');
   if (item.edited) lines.push(`Ultima modifica su OpenStreetMap: ${italianDay(item.edited)}`);
-  lines.push(`Estratto del ${italianDay(watchData().retrievedAt)}`);
+  lines.push(`Dati OpenStreetMap del ${extractDay()}`);
   return lines;
+}
+
+/** The day of the OpenStreetMap database the extract was cut from: a fresh download of an old database is still old. */
+function extractDay() {
+  const watch = watchData();
+  return italianDay((watch.osmBase ?? watch.retrievedAt).slice(0, 10));
 }
 
 /** The date each refreshable file describes: the OpenStreetMap database it was cut from, and the day the municipality produced its feed. */
 export function dataDates() {
-  const watch = watchData(), feed = gateData();
-  return { extract: italianDay((watch.osmBase ?? watch.retrievedAt).slice(0, 10)), gates: feed.generatedAt ? italianDay(feed.generatedAt) : 'data non indicata' };
+  const feed = gateData();
+  return { extract: extractDay(), gates: feed.generatedAt ? italianDay(feed.generatedAt) : 'data non indicata' };
 }
 
 /** Where the gates come from and how old the source says its file is: a fresh download of an old file is still old. */

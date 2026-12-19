@@ -54,7 +54,8 @@ function within(rules: readonly ZoneRule[], at: Date): boolean | null {
   const today = dayRules(rules, now.weekday, now.holiday);
   if (!today) return null;
   if (today.some(rule => rule.spans.some(([start, end]) => end > start ? start <= now.minute && now.minute < end : now.minute >= start))) return true;
-  if (!rules.some(rule => rule.spans.some(([start, end]) => end < start))) return false;
+  // Yesterday matters only while one of its spans can still be running past midnight.
+  if (!rules.some(rule => rule.spans.some(([start, end]) => end < start && now.minute < end))) return false;
   const before = previousRomeDay(now);
   const yesterday = dayRules(rules, before.weekday, before.holiday);
   if (!yesterday) return null;
@@ -88,7 +89,9 @@ export function zoneChange(zone: Pick<TrafficZone, 'access' | 'conditional'>, at
   const edges = [...new Set(rules.flatMap(rule => rule.spans.flatMap(([start, end]) => [start % 1440, end % 1440])))];
   const ahead = edges.flatMap(edge => [edge - now, edge - now + 1440]).filter(delta => delta > 0 && delta <= 1440).sort((a, b) => a - b);
   for (const delta of ahead) {
-    const moment = new Date(at.getTime() + delta * 60_000);
+    let moment = new Date(at.getTime() + delta * 60_000);
+    // A clock change on the way moves the wall time by an hour: land on the edge itself.
+    moment = new Date(moment.getTime() - ((romeMoment(moment).minute - now - delta + 3600) % 1440 - 720) * 60_000);
     const next = zoneState(zone, moment);
     if (next === state) continue;
     // A change into an unknown day (a holiday the rule does not name) is not a time to promise.
@@ -158,10 +161,9 @@ export function zoneSchedule(zone: Pick<TrafficZone, 'access' | 'conditional'>):
   const holidays = rules.filter(rule => rule.holidays);
   if (!holidays.length) lines.push('Festivi: regola non indicata');
   else if (holidays.some(rule => rule.spans.some(([start, end]) => start === 0 && end === 1440))) lines.push('Festivi: accesso libero');
+  else lines.push(`Festivi: accesso libero solo ${holidays.flatMap(rule => rule.spans.map(spanLabel)).join(', ')}`);
   return { kind: 'hours', lines };
 }
-
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** A one-line status for lists and the map sheet. It always names OpenStreetMap as the source of the rule. */
 export function zoneStatusLine(zone: Pick<TrafficZone, 'access' | 'conditional'>, at: Date = new Date()): string {
@@ -171,5 +173,3 @@ export function zoneStatusLine(zone: Pick<TrafficZone, 'access' | 'conditional'>
   if (state === 'restricted') return `Permesso richiesto ora${change ? ` · fino alle ${change}` : ''}`;
   return `Accesso libero ora${change ? ` · permesso dalle ${change}` : ''}`;
 }
-
-export const zoneScheduleLines = (zone: Pick<TrafficZone, 'access' | 'conditional'>) => zoneSchedule(zone).lines.map(capital);

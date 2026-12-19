@@ -7,7 +7,7 @@ const folder = () => new Directory(Paths.document, 'avoid-data');
 const refreshed = (name: DataPack) => new File(folder(), `${name}.json`);
 
 function load(name: DataPack): unknown {
-  if (REFRESHABLE_PACKS.includes(name)) {
+  if ((REFRESHABLE_PACKS as readonly DataPack[]).includes(name)) {
     // A copy cut short by a full disk or a killed process must never hide the bundled one.
     try {
       const copy = refreshed(name);
@@ -25,16 +25,17 @@ export function readPack<T>(name: DataPack): T {
 
 /**
  * Keeps a refreshed copy in app storage, which Android's backups never include, and uses it from
- * now on. The caller validates it first. If the file cannot be written the copy still serves this session.
+ * now on. The caller validates it first. A copy that cannot be written is not put in use either:
+ * what the app shows now is what it will show after a restart.
  */
 export function storePack(name: DataPack, value: unknown): void {
-  cache.set(name, value);
-  revision++;
   const directory = folder();
   if (!directory.exists) directory.create({ intermediates: true });
   const file = refreshed(name);
   if (!file.exists) file.create();
   file.write(JSON.stringify(value));
+  cache.set(name, value);
+  revision++;
 }
 
 /** Back to the bundled copies, as after installing a newer app whose seed may be the fresher one. */

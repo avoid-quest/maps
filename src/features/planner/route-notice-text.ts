@@ -1,6 +1,6 @@
 import type { TravelMode } from '../../domain/types';
-import { CAMERA_REACH_METERS, type RouteNotices } from '../../services/route-notices';
-import { zoneTitle } from '../../services/surveillance';
+import { CAMERA_REACH_METERS, GATE_REACH_METERS, type RouteNotices } from '../../services/route-notices';
+import { dataDates, zoneTitle } from '../../services/surveillance';
 import { zoneState, zoneStatusLine } from '../../services/traffic-zones';
 
 export interface RouteNoticeLine {
@@ -22,22 +22,24 @@ export function routeNoticeLines(notices: RouteNotices, mode: Exclude<TravelMode
   const lines: RouteNoticeLine[] = [];
   if (mode === 'car') {
     const through = (name: string, city: string | null) => city === 'Torino' ? [...new Set(notices.gates.filter(item => item.gate.zone.name === name).map(item => item.gate.name))] : [];
+    // Gates are matched by distance from the line, out of a municipal list that states its own date.
+    const list = () => `elenco del Comune del ${dataDates().gates}`;
     const named = new Set<string>();
     for (const { zone, startsInside } of notices.zones) {
       const gates = through(zone.name, zone.city);
       if (gates.length) named.add(zone.name);
       lines.push({
         layer: 'zones', tone: zoneState(zone, at) === 'restricted' ? 'caution' : 'info',
-        text: `Il percorso ${startsInside ? 'parte dentro' : 'entra in'} ${zoneTitle(zone)}. ${zoneStatusLine(zone, at)}.${gates.length ? ` Varchi con telecamera sul percorso: ${gates.join(', ')}.` : ''} Regola da OpenStreetMap: valgono i cartelli.`,
+        text: `Il percorso ${startsInside ? 'parte dentro' : 'entra in'} ${zoneTitle(zone)}. ${zoneStatusLine(zone, at)}.${gates.length ? ` Varchi con telecamera entro ${GATE_REACH_METERS} m (${list()}): ${gates.join(', ')}.` : ''} Regola da OpenStreetMap: valgono i cartelli.`,
       });
     }
     // A gate on the line with no mapped zone entered: the route skirts the outline or the zone is not mapped.
     for (const name of new Set(notices.gates.map(item => item.gate.zone.name))) {
       if (named.has(name)) continue;
-      const { zone } = notices.gates.find(item => item.gate.zone.name === name)!.gate;
+      // The hours in the gate file belong on the gate's own sheet.
       lines.push({
         layer: 'zones', tone: 'info',
-        text: `Il percorso passa da un varco con telecamera di ${zoneTitle({ name, city: 'Torino' })}: ${through(name, 'Torino').join(', ')}.${zone.weekday ? ` Controllo indicato nei giorni feriali ${zone.weekday[0]}–${zone.weekday[1]}.` : ''} Valgono i cartelli.`,
+        text: `Il percorso passa entro ${GATE_REACH_METERS} m da un varco con telecamera di ${zoneTitle({ name, city: 'Torino' })} (${list()}): ${through(name, 'Torino').join(', ')}. Valgono i cartelli.`,
       });
     }
     const speed = notices.enforcement.filter(item => item.device.kind === 'speed');

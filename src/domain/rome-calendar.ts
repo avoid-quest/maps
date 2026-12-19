@@ -2,14 +2,14 @@ const formatter = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
-/** Italian national holidays and Turin's patron saint, when a weekly schedule may not apply. */
+/** Italian national holidays, Easter Sunday and Turin's patron saint, when a weekly schedule may not apply. */
 export function italianHoliday(year: number, monthDay: string) {
   if (['01-01', '01-06', '04-25', '05-01', '06-02', '06-24', '08-15', '11-01', '12-08', '12-25', '12-26'].includes(monthDay)) return true;
   const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
   const g = Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
   const l = (32 + 2 * e + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
   const easter = Date.UTC(year, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
-  return new Date(easter + 86_400_000).toISOString().slice(5, 10) === monthDay;
+  return [easter, easter + 86_400_000].some(day => new Date(day).toISOString().slice(5, 10) === monthDay);
 }
 
 export interface RomeMoment {

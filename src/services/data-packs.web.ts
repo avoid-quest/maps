@@ -32,4 +32,3 @@ export function discardStoredPacks(names: readonly DataPack[]): void {
   revision++;
 }
 export const packRevision = () => revision;
-export const loadedPacks = (): DataPack[] => [...refreshed.keys()];

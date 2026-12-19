@@ -486,41 +486,51 @@ export function createSavedTravel(options: StoreOptions = {}) {
     clearStops: () => stops.mutate(() => [], true),
     /** Everything saved, in the encodings the store itself writes and validates, for a backup file. */
     exportAll(): { stops: SavedStop[]; journeys: string[] } {
+      // An empty list from a store still loading or unreadable would pass for "nothing saved".
+      if (stops.state().status !== 'ready' || journeys.state().status !== 'ready') invalid('not-ready');
       return { stops: stops.state().value.slice(), journeys: journeys.state().value.map(encodeJourney) };
     },
     /**
      * Adds the stops and journeys of a backup that are not saved yet, each through the store's own
-     * validation. Nothing saved is replaced or removed, and what does not fit is left out.
+     * validation. Nothing saved is replaced or removed. What is damaged or does not fit is left out,
+     * and `failed` says so: only an entry already saved is skipped silently.
      */
     async importAll(input: { stops?: unknown; journeys?: unknown }): Promise<{ stops: number; journeys: number; failed: boolean }> {
       const newStops: SavedStop[] = [], newJourneys: SavedJourney[] = [];
-      for (const value of Array.isArray(input.stops) ? input.stops.slice(0, MAX_SAVED_STOPS) : []) {
-        try { newStops.push(savedStop(value)); } catch { /* One damaged entry does not stop the rest. */ }
+      const listed = (value: unknown) => Array.isArray(value) ? value : [];
+      let damaged = listed(input.stops).length > MAX_SAVED_STOPS || listed(input.journeys).length > MAX_SAVED_JOURNEYS;
+      for (const value of listed(input.stops).slice(0, MAX_SAVED_STOPS)) {
+        try { newStops.push(savedStop(value)); } catch { damaged = true; /* One damaged entry does not stop the rest. */ }
       }
-      for (const value of Array.isArray(input.journeys) ? input.journeys.slice(0, MAX_SAVED_JOURNEYS) : []) {
-        try { newJourneys.push(readJourney(text(value, MAX_JOURNEY_BYTES))); } catch { /* As above. */ }
+      for (const value of listed(input.journeys).slice(0, MAX_SAVED_JOURNEYS)) {
+        try { newJourneys.push(readJourney(text(value, MAX_JOURNEY_BYTES))); } catch { damaged = true; }
       }
-      let addedStops = 0, addedJourneys = 0;
+      let addedStops = 0, addedJourneys = 0, stopsLeft = false, journeysLeft = false;
       const stopsStored = !newStops.length || await stops.mutate(previous => {
         const next = previous.slice();
-        addedStops = 0;
+        addedStops = 0; stopsLeft = false;
         for (const item of newStops) {
-          if (next.length >= MAX_SAVED_STOPS || next.some(other => other.id === item.id)) continue;
+          if (next.some(other => other.id === item.id)) continue;
+          if (next.length >= MAX_SAVED_STOPS) { stopsLeft = true; continue; }
           next.push(item); addedStops++;
         }
         return next;
       }, false, true);
       const journeysStored = !newJourneys.length || await journeys.mutate(previous => {
         let next = previous.slice();
-        addedJourneys = 0;
+        addedJourneys = 0; journeysLeft = false;
         for (const item of newJourneys) {
-          if (next.length >= MAX_SAVED_JOURNEYS || next.some(other => journeyKey(other) === journeyKey(item))) continue;
-          try { encodeJourneys([...next, item]); } catch { continue; }
+          if (next.some(other => journeyKey(other) === journeyKey(item))) continue;
+          if (next.length >= MAX_SAVED_JOURNEYS) { journeysLeft = true; continue; }
+          try { encodeJourneys([...next, item]); } catch { journeysLeft = true; continue; }
           next = [...next, item]; addedJourneys++;
         }
         return next;
       }, next => next.length === 0, true);
-      return { stops: stopsStored ? addedStops : 0, journeys: journeysStored ? addedJourneys : 0, failed: !stopsStored || !journeysStored };
+      return {
+        stops: stopsStored ? addedStops : 0, journeys: journeysStored ? addedJourneys : 0,
+        failed: !stopsStored || !journeysStored || damaged || stopsLeft || journeysLeft,
+      };
     },
   };
 }

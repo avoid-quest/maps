@@ -10,7 +10,7 @@ The [machine-readable file](../../src/data/osm-surveillance.json) at this revisi
 
 One [Overpass API](https://overpass-api.de/) request, made on 2026-12-19 against a database dated 2026-12-19 02:32 UTC, for the rectangle of the [OSM lookup data](osm-places.md) (7.430–7.929° E, 44.941–45.210° N). The exact query is the `QUERY` constant in [the builder](../../src/services/surveillance-build.ts) and is recorded in the output. The raw export is 396,528 bytes with SHA-256 `471d86945b20ed386ff46ccd413ec79e36799fd24c9fea647868276e6bead024`. Keep it outside Git: `out meta` includes mapper names, which the generator never copies.
 
-The request sends only that fixed rectangle and the tag filters. It is made once by a developer while preparing data, never by the app.
+The request sends only that fixed rectangle and the tag filters. A developer makes it once to prepare the bundled copy; with automatic updates on, the app repeats the same request about weekly ([below](#refreshing-on-the-phone)).
 
 | Output | Count | Selection |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ A device is listed once: a camera that is an enforcement device appears only as 
 
 Only allowlisted values are kept: camera type (`fixed`, `dome`, `panning`), mount, watched zone, scope, operator, name, the survey date (`survey:date` or `check_date`) and the day of the object's last edit. A direction is kept only as mapped degrees or a compass point; relative values such as `forward` are dropped because they mean nothing without the road. Mapper identity, notes to other mappers, image references and raw tags are not copied. A mapper's `fixme` on an enforcement device becomes a single "position unverified" flag: several red-light cameras in Turin were mapped from a news report and still need a survey.
 
-For a zone the generator keeps `motor_vehicle` or `vehicle`, the matching `:conditional` rule split into who may pass and when, the classes tagged `yes` (motorcycles, bicycles, public transport, disabled, emergency), the mapper's note, an `https` website and `check_date`. The municipality comes from the `ZTL <city> - <name>` form of `alt_name` when present.
+For a zone the generator keeps `motor_vehicle` or `vehicle`, the matching `:conditional` rule split into who may pass and when, the classes tagged `yes` (motorcycles, bicycles, public transport, disabled, emergency), the mapper's note, an `https` website and `check_date`. A `:conditional` value it cannot split leaves the zone without a rule, so its state is unknown rather than taken from the plain value alone. The municipality comes from the `ZTL <city> - <name>` form of `alt_name` when present.
 
 ## Camera gates from the City of Turin
 
@@ -45,7 +45,7 @@ Both files are refreshed by the app itself when automatic updates are on, throug
 ## How the app reads it
 
 - **Nothing is inferred.** A camera without a mapped direction has no shape on the map. A mapped direction is drawn as a short wedge of fixed size: it shows which way the camera was mapped as facing, not its range or its field of view, which OpenStreetMap does not record. A dome is not drawn as a circle.
-- **Zone state.** `src/services/traffic-zones.ts` reads only the weekly part of a conditional rule (`Mo-Fr 07:30-10:30`, lists, `PH`, spans past midnight) and evaluates it in Europe/Rome. Anything else — dates, seasons, comments — makes the rule unreadable and the state unknown. On an Italian public holiday or Turin's patron day a rule applies only if it names `PH`; otherwise the state is unknown. The app then says **Stato non determinabile · controlla i cartelli**.
+- **Zone state.** `src/services/traffic-zones.ts` reads only the weekly part of a conditional rule (`Mo-Fr 07:30-10:30`, lists, `PH`, spans past midnight) and evaluates it in Europe/Rome. Anything else — dates, seasons, comments — makes the rule unreadable and the state unknown. On an Italian public holiday, Easter Sunday or Turin's patron day a rule applies only if it names `PH`; otherwise the state is unknown. The app then says **Stato non determinabile · controlla i cartelli**.
 - **Along a route.** `src/services/route-notices.ts` works on the device from the route already shown. Published gates within 20 m, enforcement devices within 25 m and cameras within 30 m of the line are listed; a device can face the other carriageway, and the wording says so. A route enters a zone only when it reaches 25 m inside the outline (less for a narrow zone): mapped outlines usually follow the middle of the boundary streets, which stay open, so a route along one of them must not be reported. The state shown is the rule at the present time, labelled **ora**, never a forecast for the time of entry.
 
 ## Regeneration and checks

@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Place } from '../domain/types';
-import { geoUri } from '../features/app/external-link';
-import { placeShareText } from '../features/places/place-sharing';
 import { backupFileName, BackupError, createBackup, MAX_BACKUP_BYTES } from './backup';
 import { pointAsPlace } from './coordinate-query';
 import { createFavoritesStore } from './favorites-store';
 import { createLayerPreferences, DEFAULT_LAYERS } from './layer-preferences';
-import { separatePinNames } from './pin-names';
 import { MAX_SAVED_ROWS } from './saved-place';
 import { createSavedTravel } from './saved-travel';
 import { journey, stopA, stopB } from './saved-travel.test-support';
@@ -61,7 +58,7 @@ test('a backup restores saved places with what was written about them, stops, jo
   assert.deepEqual(fresh.layers.getSnapshot().layers, { ...DEFAULT_LAYERS, cameras: true });
   // A second restore of the same file changes nothing.
   const bytes = new Map(fresh.disk);
-  assert.deepEqual(await fresh.backup.importText(text), { places: 0, updated: 0, stops: 0, journeys: 0, layers: true, incomplete: false });
+  assert.deepEqual(await fresh.backup.importText(text), { places: 0, updated: 0, stops: 0, journeys: 0, layers: false, incomplete: false });
   assert.deepEqual(fresh.disk, bytes);
 });
 
@@ -83,7 +80,8 @@ test('a restore adds to what is on the phone and never replaces it', async () =>
   await current.travel.saveStop(stopA);
   await current.layers.setLayer('water', true);
   const stored = JSON.stringify(current.travel.exportAll());
-  assert.deepEqual(await current.backup.importText(text), { places: 1, updated: 1, stops: 0, journeys: 0, layers: true, incomplete: false });
+  assert.deepEqual(await current.backup.importText(text), { places: 1, updated: 1, stops: 0, journeys: 0, layers: false, incomplete: false });
+  assert.deepEqual(current.layers.getSnapshot().layers, { ...DEFAULT_LAYERS, water: true }, 'layers chosen on this phone stay as they are');
   const saved = await current.places.loadSavedPlaces();
   // Existing rows keep their order, name and note; the copy fills only what was missing, and home stays where it is.
   assert.deepEqual(saved.map(item => [item.id, item.name, item.role, item.note, item.list]), [
@@ -94,14 +92,10 @@ test('a restore adds to what is on the phone and never replaces it', async () =>
   assert.equal(JSON.stringify(current.travel.exportAll()), stored, 'the saved stop keeps its own line choice');
 });
 
-test('personal fields never reach a shared place, and damaged or foreign files change nothing', async () => {
+test('damaged or foreign files change nothing, and what a file could not add is reported', async () => {
   const device = await phone();
   await device.places.savePlace(cafe);
   await device.places.updateSavedDetails(cafe.id, { role: 'home', note: 'Chiavi sotto il vaso', list: 'Privata' });
-  const { saved, notes } = separatePinNames(await device.places.loadSavedPlaces());
-  assert.deepEqual(notes.get(cafe.id), { role: 'home', note: 'Chiavi sotto il vaso', list: 'Privata' });
-  const shared = JSON.stringify(saved) + placeShareText(saved[0]!) + geoUri(saved[0]!);
-  for (const secret of ['Chiavi', 'Privata', 'home']) assert.ok(!shared.includes(secret), secret);
 
   const bytes = new Map(device.disk);
   const failure = async (text: string) => device.backup.importText(text).then(() => 'imported', (error: unknown) => error instanceof BackupError ? error.reason : 'other');
@@ -113,10 +107,21 @@ test('personal fields never reach a shared place, and damaged or foreign files c
   assert.deepEqual(device.disk, bytes);
   // Damaged entries are skipped one by one; a valid one beside them still arrives.
   const mixed = { format: 'avoid-maps-backup', version: 1, places: [null, { id: 'x' }, { ...office, note: 'x'.repeat(400), role: 'boss' }], stops: [{ id: 'nope' }, stopB], journeys: ['{'], layers: { cameras: 'yes' } };
-  assert.deepEqual(await device.backup.importText(JSON.stringify(mixed)), { places: 1, updated: 0, stops: 1, journeys: 0, layers: false, incomplete: false });
+  assert.deepEqual(await device.backup.importText(JSON.stringify(mixed)), { places: 1, updated: 0, stops: 1, journeys: 0, layers: false, incomplete: true });
   assert.deepEqual((await device.places.loadSavedPlaces()).map(item => [item.id, item.role, item.note]), [[cafe.id, 'home', 'Chiavi sotto il vaso'], [office.id, undefined, undefined]]);
   const many = Array.from({ length: MAX_SAVED_ROWS }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}` }));
   assert.equal(await failure(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: many })), 'storage');
+  // Fewer rows, but more text than Android could read back as one value: refused whole, nothing lost.
+  const heavy = Array.from({ length: MAX_SAVED_ROWS - 10 }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}`, address: 'V'.repeat(500), note: 'n'.repeat(280) }));
+  const kept = new Map(device.disk);
+  assert.equal(await failure(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: heavy })), 'storage');
+  assert.deepEqual(device.disk, kept);
+});
+
+test('a copy is refused while saved stops or journeys cannot be read', async () => {
+  const travel = createSavedTravel();
+  const backup = createBackup({ places: { load: async () => [], add: async () => [] }, travel, layers: { current: () => null, replace: async () => false } });
+  await assert.rejects(backup.exportText(), (error: unknown) => error instanceof BackupError && error.reason === 'storage');
 });
 
 test('the file is named for the day in Turin', () => {

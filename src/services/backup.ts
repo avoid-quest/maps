@@ -1,4 +1,4 @@
-import { layerChoices, type LayerChoices } from './layer-preferences';
+import { DEFAULT_LAYERS, layerChoices, MAP_LAYERS, type LayerChoices } from './layer-preferences';
 import type { SavedPlace } from './pin-names';
 
 export const BACKUP_FORMAT = 'avoid-maps-backup';
@@ -10,6 +10,7 @@ export const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
 export interface BackupSources {
   places: { load(): Promise<SavedPlace[]>; add(rows: readonly unknown[]): Promise<SavedPlace[]> };
   travel: {
+    /** Throws while the saved stops or journeys cannot be read: a copy must never pass for complete without them. */
     exportAll(): { stops: unknown[]; journeys: string[] };
     importAll(input: { stops?: unknown; journeys?: unknown }): Promise<{ stops: number; journeys: number; failed: boolean }>;
   };
@@ -42,7 +43,8 @@ export function createBackup(sources: BackupSources, now: () => Date = () => new
     async exportText(): Promise<{ text: string; counts: BackupCounts }> {
       let places: SavedPlace[];
       try { places = await sources.places.load(); } catch { throw new BackupError('storage'); }
-      const travel = sources.travel.exportAll();
+      let travel: ReturnType<BackupSources['travel']['exportAll']>;
+      try { travel = sources.travel.exportAll(); } catch { throw new BackupError('storage'); }
       const layers = sources.layers.current();
       const text = JSON.stringify({
         format: BACKUP_FORMAT, version: BACKUP_VERSION, createdAt: now().toISOString(),
@@ -65,7 +67,11 @@ export function createBackup(sources: BackupSources, now: () => Date = () => new
       } catch { throw new BackupError('storage'); }
       const known = new Map(before.map(place => [place.id, written(place)]));
       const travel = await sources.travel.importAll({ stops: file.stops, journeys: file.journeys });
-      const layers = file.layers === undefined ? undefined : layerChoices(file.layers);
+      // Layer choices come back only on a phone still showing the defaults: a restore never changes a choice made here.
+      const current = sources.layers.current();
+      const untouched = !!current && MAP_LAYERS.every(id => current[id] === DEFAULT_LAYERS[id]);
+      const choices = untouched ? layerChoices(file.layers) : undefined;
+      const layers = choices && MAP_LAYERS.some(id => choices[id] !== DEFAULT_LAYERS[id]) ? choices : undefined;
       const layersStored = layers ? await sources.layers.replace(layers) : false;
       return {
         places: after.filter(place => !known.has(place.id)).length,
@@ -77,7 +83,7 @@ export function createBackup(sources: BackupSources, now: () => Date = () => new
   };
 }
 
-/** `avoid-maps-2026-12-19.json`: the day in Turin, so two copies of one day replace each other by name. */
+/** `avoid-maps-2026-12-19.json`: named for the day in Turin. Android numbers a second copy saved to the same folder. */
 export function backupFileName(at: Date = new Date()) {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit' }).format(at);
   return `avoid-maps-${day}.json`;

@@ -22,6 +22,7 @@ function button({ label, accessibilityLabel, onPress, onValueChange, disabled, c
 }
 mock.module('react-native', () => ({
   ActivityIndicator: empty, Pressable: button, ScrollView: container, Switch: button, TextInput: empty, View: container,
+  Keyboard: { dismiss: () => { keyboardClosed++; } },
   useWindowDimensions: () => ({ width: 360, fontScale: 1, scale: 2 }),
 }));
 mock.module('../../../theme', () => ({ useThemeColors: () => ({}) }));
@@ -36,6 +37,7 @@ const opened = [];
 let accepted = true, term;
 const places = { saved: [], roles: {}, isSaved: () => false, openPlace: place => opened.push(['place', place.id]) };
 const reported = [];
+let keyboardClosed = 0;
 const transit = { savedTravel: { stops: [] }, openStop: (value, line) => opened.push(line ? ['stop', value.id, line] : ['stop', value.id]) };
 const task = { editing: 'destination', origin: { ready: false }, destination: address };
 const planner = {
@@ -115,6 +117,7 @@ assert.ok(!controls.has(disputed.id), 'a disputed pin stays in Salvati only');
 // route in one tap, and a saved stop opens its board with the saved line.
 await tap('Casa');
 assert.match(reported.splice(0)[0], /Per impostare Casa/);
+assert.equal(keyboardClosed, 1, 'the hint is not left hidden behind the keyboard');
 assert.deepEqual(opened.splice(0), []);
 places.roles = { home: museum };
 transit.savedTravel = { stops: [{ current: stop, line: '4' }] };

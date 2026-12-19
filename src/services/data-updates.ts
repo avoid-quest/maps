@@ -12,8 +12,8 @@ export const DATA_UPDATES_KEY = '@avoid-maps/data-updates-v1';
 export const UPDATE_INTERVAL_MS = 7 * 86_400_000;
 /** After a failed attempt the app waits this long before trying again on its own. */
 export const RETRY_INTERVAL_MS = 86_400_000;
-export const DATASETS = ['osm-surveillance', 'ztl-gates'] as const;
-export type DatasetId = typeof DATASETS[number];
+const DATASETS = REFRESHABLE_PACKS;
+export type DatasetId = typeof REFRESHABLE_PACKS[number];
 /** `kept`: the source answered, but its data did not pass the checks and the copy in use stays. */
 export type UpdateOutcome = 'updated' | 'kept' | 'failed' | 'skipped';
 export interface DataUpdateStorage {
@@ -39,12 +39,13 @@ const OVERPASS_PATH = '/api/interpreter';
  * the first-launch and offline seed. A fetched copy replaces it only after the same builder and
  * checks accept it; any failure keeps the copy in use.
  */
-const sources: Record<DatasetId, (signal: AbortSignal | undefined, today: string) => Promise<boolean>> = {
+const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise<boolean>> = {
   async 'osm-surveillance'(signal, today) {
     const answer = await fetchJSON<OverpassExport>(providerUrl('overpass', OVERPASS_PATH), {
       method: 'POST', signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(QUERY)}`,
-    });
-    if (!answer || !Array.isArray(answer.elements)) return false;
+    }, 'overpass');
+    // A query the server cut short still answers 200, with a remark and whatever it had collected.
+    if (!answer || !Array.isArray(answer.elements) || answer.remark !== undefined) return false;
     const next = build(answer, today);
     if (!acceptableUpdate(next, readPack<SurveillancePackage>('osm-surveillance'))) return false;
     storePack('osm-surveillance', next);
@@ -66,7 +67,7 @@ export function createDataUpdates(now: () => number = Date.now) {
   let storage: DataUpdateStorage | undefined;
   let initialization: Promise<void> | undefined;
   let writes = Promise.resolve(true);
-  let running: Promise<Record<DatasetId, UpdateOutcome>> | undefined;
+  let running: { promise: Promise<Record<DatasetId, UpdateOutcome>>; manual: boolean; controller: AbortController } | undefined;
   const listeners = new Set<() => void>();
   function update(next: Partial<DataUpdatesSnapshot>) {
     snapshot = { ...snapshot, ...next, revision: packRevision() };
@@ -107,7 +108,11 @@ export function createDataUpdates(now: () => number = Date.now) {
             })) as Stored['checkedAt'];
             state = { version: 1, automatic: value.automatic, app: value.app, checkedAt: times(value.checkedAt), attemptedAt: times(value.attemptedAt) };
           }
-        } catch { known = false; }
+        } catch {
+          // Off is what gets written from here on: only the switch turns automatic requests back on.
+          known = false;
+          state = { ...state, automatic: false, app };
+        }
         if (known && state.app !== app) {
           discardStoredPacks(REFRESHABLE_PACKS);
           state = { ...state, app, checkedAt: {}, attemptedAt: {} };
@@ -122,39 +127,40 @@ export function createDataUpdates(now: () => number = Date.now) {
       if (!snapshot.ready) return Promise.resolve(false);
       state = { ...state, automatic };
       update({ automatic });
+      // Off also stops the request already on its way. One the user asked for goes on: a tap is a choice.
+      if (!automatic && running && !running.manual) running.controller.abort();
       return persist();
     },
-    /** Whether an automatic refresh would contact a source now. */
-    due(): boolean {
-      return snapshot.ready && snapshot.automatic && DATASETS.some(id => stale(id));
-    },
-    /**
-     * Refreshes what is due, or everything when the user asks. Never runs twice at once, and only
-     * while the app is in front: the caller aborts through `signal` when it is not.
-     */
-    refresh({ manual = false, signal }: { manual?: boolean; signal?: AbortSignal } = {}): Promise<Record<DatasetId, UpdateOutcome>> {
-      if (running) return running;
+    /** Stops a refresh in progress, asked for or not: the app left the foreground. */
+    cancel() { running?.controller.abort(); },
+    /** Refreshes what is due, or everything when the user asks. Never runs twice at once. */
+    refresh({ manual = false }: { manual?: boolean } = {}): Promise<Record<DatasetId, UpdateOutcome>> {
+      if (running) return running.promise;
       const skipped = Object.fromEntries(DATASETS.map(id => [id, 'skipped'])) as Record<DatasetId, UpdateOutcome>;
       if (!snapshot.ready || (!manual && !snapshot.automatic)) return Promise.resolve(skipped);
       const wanted = DATASETS.filter(id => manual || stale(id));
       if (!wanted.length) return Promise.resolve(skipped);
       update({ updating: true });
-      running = (async () => {
+      const controller = new AbortController();
+      const promise = (async () => {
         const outcome = { ...skipped };
         const today = romeMoment(new Date(now())).date;
         for (const id of wanted) {
-          state = { ...state, attemptedAt: { ...state.attemptedAt, [id]: now() } };
+          if (controller.signal.aborted) break;
           try {
-            const stored = await sources[id](signal, today);
+            const stored = await sources[id](controller.signal, today);
             outcome[id] = stored ? 'updated' : 'kept';
             if (stored) state = { ...state, checkedAt: { ...state.checkedAt, [id]: now() } };
           } catch { outcome[id] = 'failed'; }
-          if (signal?.aborted) break;
+          // A cancelled request is not a failed attempt: the next visit tries again.
+          if (controller.signal.aborted) { if (outcome[id] === 'failed') outcome[id] = 'skipped'; break; }
+          state = { ...state, attemptedAt: { ...state.attemptedAt, [id]: now() } };
         }
         await persist();
         return outcome;
       })().finally(() => { running = undefined; update({ updating: false }); });
-      return running;
+      running = { promise, manual, controller };
+      return promise;
     },
   };
   function stale(id: DatasetId): boolean {
