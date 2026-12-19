@@ -15,7 +15,7 @@ Release builds are unchanged: without the build variable every provider keeps it
 | `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), nearby stops, stop boards, stop codes, lines and alerts |
 | `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards |
 | `overpass` | `https://ovp.dresel.systems` | `/overpass/api/interpreter` (`POST`) | The camera, enforcement and zone extract the phone refreshes |
-| `torino5t` | `https://opendata.5t.torino.it` | `/torino5t/get_access_control` | Turin's ZTL gate file the phone refreshes |
+| `torino5t` | `https://opendata.5t.torino.it` | `/torino5t/get_access_control`, `/torino5t/get_pk` | Turin's ZTL gate file the phone refreshes; the free spaces of three car parks for the Parcheggi layer (one without a count), under the `datasets` mode |
 
 Not routed:
 
@@ -217,7 +217,7 @@ The map is drawn by MapLibre outside the accessibility tree, so a few checks rea
 | `appearance` | Android dark theme under Sistema; Scuro stored across a restart |
 | `links` | `geo:` point, labelled point (the sender's label is not trusted) and address query |
 | `history` | record, reopen, remove one, switch off, clear; history across a restart; Impostazioni pages and Back; 2.0× text |
-| `layers` | layers switch on from data on the device with no request, state their coverage limit and stay on after a restart; Back from Livelli returns to the map |
+| `layers` | layers switch on from data on the device with no request, state their coverage limit and stay on after a restart; Back from Livelli returns to the map; Parcheggi asks 5T once when switched on and says when its numbers were measured |
 | `personal` | a saved place becomes home with a note and a list, leads Salvati with a list filter and directions, survives a restart and plans from the search shortcut |
 | `data` | **Aggiorna ora** sends one request to each source, refuses a partial answer, puts the rebuilt data in use (a stop that only the refreshed list has is found by name with no request) and keeps them and the switch across a restart |
 | `guidance` | car guidance on the recorded car route: countdown, north-up toggle, Interrompi releasing the service and location requests; background and resume; every fix lost (silent providers) and recovered; Back asking before stopping |

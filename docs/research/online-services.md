@@ -138,6 +138,22 @@ All carry the app's User-Agent and no cookies, identifiers or position. The stop
 
 **Not measured on a phone.** The refresh was exercised on an emulator against the local mock, including the on-device rebuild, the weekly schedule and the switch. A request from a physical device to the public Overpass instance, its latency on a mobile connection and its behaviour under load were not; nor was the stop-list download on a mobile connection.
 
+## 5T parking availability
+
+Added 2026-12-19. **Livelli › Parcheggi** shows the free spaces of the car parks the City of Turin monitors, from the open feed 5T publishes ([`src/services/parking.ts`](../../src/services/parking.ts)).
+
+| Request | Sends | Answer (measured 2026-12-19) |
+|---|---|---|
+| `GET https://opendata.5t.torino.it/get_pk` | Nothing: no parameters, the same for every user | 5,190 bytes of XML, 42 car parks with name, position, capacity and, for 38 of them, free spaces; measured in five-minute periods; `Cache-Control: max-age=60, s-maxage=300` |
+
+**When.** Only for the layer or an open car park, with the app in front, and never more than once a minute. Switching the layer on asks once. While the layer stays on the app asks again every five minutes, which is how often the source measures; with **Aggiornamenti automatici** off it asks only on an explicit action (switching the layer on, **Aggiorna i posti liberi** in a car park's sheet). Leaving the app cancels a request under way, and that request is asked again on return. Nothing is asked for a layer that is off, and a restored backup never switches the layer on: only the user does.
+
+**What is shown.** The count as the source gives it, with the end of the period it measured, and a reminder that it changes quickly. A count older than 15 minutes is drawn as **?** on the map and its sheet gives the day as well as the time, so an old number never reads as current. A car park the source marks as not measured, or whose count exceeds its capacity, shows no count. The feed's `tendence` field is not shown: its meaning is not documented. The numbers are kept in memory only. A car park opens as an ordinary place, so it can be routed to and saved; a saved car park stores no count.
+
+**Terms.** The feed is listed on the [Muoversi a Torino open-data page](https://www.muoversiatorino.it/it/open-data/) under the Italian Open Data License 2.0; **Fonti e licenze** names the source and carries the licence. The service states no guarantee of availability.
+
+**Not measured on a phone.** Parsed and exercised against the real feed on a workstation and against the local mock on an emulator.
+
 ## Optional account-based services
 
 The [HeiGIT/openrouteservice plan page](https://account.heigit.org/info/plans), inspected through its browser-rendered interface, lists a €0 Standard account with 2,000 Directions V2/day and 40/minute, plus 3,000 geocoding/day and 100/minute. Its [terms](https://account.heigit.org/info/tos) require attribution, one account/person, respect for limits and current licences. They prohibit sending personal data outside account management; do not attach personal identifiers or assume a continuous identifiable location-tracking workload is within scope without clarifying that clause. No account/key or live routing request was made.

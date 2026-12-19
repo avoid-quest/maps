@@ -44,6 +44,7 @@ test('a backup restores saved places with what was written about them, stops, jo
   assert.ok(await old.travel.saveStop(stopB));
   assert.ok(await old.travel.saveJourney(journey()));
   assert.ok(await old.layers.setLayer('cameras', true));
+  assert.ok(await old.layers.setLayer('parking', true));
   const { text, counts } = await old.backup.exportText();
   assert.deepEqual(counts, { places: 3, stops: 2, journeys: 1 });
   const file = JSON.parse(text);
@@ -54,6 +55,8 @@ test('a backup restores saved places with what was written about them, stops, jo
   assert.deepEqual(await fresh.backup.importText(text), { places: 3, updated: 0, stops: 2, journeys: 1, layers: true, incomplete: false });
   assert.deepEqual(await fresh.places.loadSavedPlaces(), await old.places.loadSavedPlaces());
   assert.deepEqual(fresh.travel.exportAll(), old.travel.exportAll());
+  // Parcheggi asks a server while it is on: the file carries the choice, but only the user switches it on.
+  assert.equal(JSON.parse(text).layers.parking, true);
   assert.deepEqual(fresh.layers.getSnapshot().layers, { ...DEFAULT_LAYERS, cameras: true });
   // A second restore of the same file changes nothing.
   const bytes = new Map(fresh.disk);

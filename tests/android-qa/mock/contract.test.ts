@@ -5,6 +5,7 @@ import { discardStoredPacks, readPack } from '../../../src/services/data-packs';
 import { createDataUpdates, DATA_UPDATES_KEY } from '../../../src/services/data-updates';
 import { overrideEndpoints, providerUrl } from '../../../src/services/endpoints';
 import { fetchJSON, ServiceError } from '../../../src/services/network';
+import { createParking } from '../../../src/services/parking';
 import { parseRoadRoute, planRoutes } from '../../../src/services/routing';
 import { gateData, watchData } from '../../../src/services/surveillance';
 import type { SurveillancePackage } from '../../../src/services/surveillance-build';
@@ -261,6 +262,21 @@ test('the mock answers the app’s MATO stop queries in the shapes recorded from
       if (liveTypes.length && mockTypes.length) assert.deepEqual(mockTypes.sort(), liveTypes.sort(), `${file}: ${path} types`);
     }
   }
+});
+
+test('the parking feed gives free spaces, no count where the source has none, and a failure keeps the last numbers', async () => {
+  scenario({ name: 'normal' });
+  let clock = Date.now();
+  const store = createParking(() => clock);
+  await store.refresh();
+  const request = mock.requests('torino5t').at(-1)!;
+  assert.deepEqual([request.method, request.path, request.query], ['GET', '/get_pk', '']);
+  assert.deepEqual(store.getSnapshot().data!.lots.map(lot => [lot.name, lot.free, lot.total]), [['Bodoni', 12, 460], ['Bolzano', 480, 858], ['Racconigi', null, 100]]);
+  assert.ok(clock - store.getSnapshot().data!.measuredAt! < 300_000);
+  scenario({ name: 'datasets-error' });
+  clock += 61_000;
+  await store.refresh();
+  assert.deepEqual([store.getSnapshot().error, store.getSnapshot().data!.lots.length], ['failed', 3]);
 });
 
 test('a data refresh replaces the bundled copies only with whole answers, through the same builder', async () => {

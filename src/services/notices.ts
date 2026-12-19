@@ -28,6 +28,11 @@ export function providerNotices(revision?: unknown) {
       text: 'Varchi con telecamera e orario feriale della ZTL Centrale: Città di Torino / 5T, open data con licenza IODL 2.0. Il file dichiara la propria data di produzione e di validità, mostrate nell’app: può non essere aggiornato. Con gli aggiornamenti automatici attivi il telefono lo riscarica circa ogni settimana da opendata.5t.torino.it, con una richiesta uguale per tutti.',
       url: 'https://www.muoversiatorino.it/it/open-data/',
     },
+    {
+      name: 'Parcheggi di Torino',
+      text: 'Posti liberi nei parcheggi monitorati: Città di Torino / 5T, open data con licenza IODL 2.0. Richiesti solo con il livello Parcheggi acceso o da un parcheggio aperto, al massimo una volta al minuto: la richiesta è uguale per tutti e 5T vede l’indirizzo IP e l’ora, non la posizione. I numeri non restano sul dispositivo e possono non valere all’arrivo.',
+      url: 'https://www.muoversiatorino.it/it/open-data/',
+    },
     { name: 'Luoghi', text: `Overture Maps Foundation. Pacchetto di ${manifest.places.count.toLocaleString('it-IT')} record, release ${manifest.places.release}; estensione indicata dal confine tratteggiato sulla mappa. Dati incompleti; fonti e licenze conservate per ogni luogo.`, url: 'https://docs.overturemaps.org/attribution/' },
     { name: 'Ricerca online', text: 'Photon / OpenStreetMap: se la ricerca online è abilitata, il servizio riceve i nomi e gli indirizzi cercati e il centro della mappa arrotondato a due decimali. Se Photon non trova una ricerca che nomina un quartiere (per esempio «Eataly Lingotto»), una seconda richiesta invia le altre parole con il punto pubblico OpenStreetMap di quel quartiere al posto del centro mappa. Categorie, codici di fermata e linee non vengono mai inviati a Photon. Nessuna disponibilità garantita.', url: 'https://photon.komoot.io' },
     { name: 'Quartieri', text: `${localities.localities.length} nomi di quartiere con il loro punto OpenStreetMap (© OpenStreetMap contributors · ODbL), estratti il ${localities.retrievedAt}: servono a leggere ricerche come «bar San Salvario». Aree approssimate, non confini.`, url: 'https://www.openstreetmap.org/copyright' },
