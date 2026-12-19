@@ -152,6 +152,8 @@ def manual_refresh(ctx):
     mock.wait_request("overpass", since, status=200)
     mock.wait_request("torino5t", since, status=200)
     mock.wait_request("mato", since, operation="stops", status=200, timeout=40)
+    # The phone rebuilds a list of thousands of stops before the row offers a refresh again.
+    ui.wait(REFRESH, timeout=60)
     app.scroll_sheet_to(literal("Dati aggiornati."))
     ctx.check(mock.count("overpass", since) == 1 and mock.count("torino5t", since) == 1 and mock.count("mato", since) == 1,
               "A refresh must send one request to each source")
