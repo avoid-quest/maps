@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { GeoJSONSource, Layer } from '@maplibre/maplibre-react-native';
 import type { LineString } from 'geojson';
 import type { MapColors } from '../../theme';
@@ -14,6 +14,8 @@ const POI_LAYERS: { id: string; type: 'circle' | 'symbol' }[] = [
 ];
 
 const EMPTY = { type: 'FeatureCollection' as const, features: [] };
+const VISIBLE_LAYOUT = { visibility: 'visible' as const };
+const HIDDEN_LAYOUT = { visibility: 'none' as const };
 /**
  * Basemap adjustments during guidance (see `guidanceBasemap`): generic business dots and labels hidden
  * while driving or cycling, one-way chevrons shown while driving and supplied-height building extrusions
@@ -22,16 +24,16 @@ const EMPTY = { type: 'FeatureCollection' as const, features: [] };
  * their layers, after every style load (a live theme switch); standalone adopted layers would go stale.
  * This component stays mounted: unmounting an adopted layer removes it from the style.
  */
-export function BasemapGuidanceAdjustments({ reduceBusinesses, oneWayArrows, buildings }: GuidanceBasemap) {
-  const visibility = reduceBusinesses ? 'none' : 'visible';
+export const BasemapGuidanceAdjustments = memo(function BasemapGuidanceAdjustments({ reduceBusinesses, oneWayArrows, buildings }: GuidanceBasemap) {
+  const poiLayout = reduceBusinesses ? HIDDEN_LAYOUT : VISIBLE_LAYOUT;
   return <GeoJSONSource id="avoid-basemap-adjustments" data={EMPTY}>
     {POI_LAYERS.map(layer => layer.type === 'circle'
-      ? <Layer key={layer.id} id={layer.id} type="circle" layout={{ visibility }} />
-      : <Layer key={layer.id} id={layer.id} type="symbol" layout={{ visibility }} />)}
-    <Layer id="avoid_oneway" type="symbol" layout={{ visibility: oneWayArrows ? 'visible' : 'none' }} />
-    <Layer id={BUILDING_EXTRUSION_LAYER} type="fill-extrusion" layout={{ visibility: buildings ? 'visible' : 'none' }} />
+      ? <Layer key={layer.id} id={layer.id} type="circle" layout={poiLayout} />
+      : <Layer key={layer.id} id={layer.id} type="symbol" layout={poiLayout} />)}
+    <Layer id="avoid_oneway" type="symbol" layout={oneWayArrows ? VISIBLE_LAYOUT : HIDDEN_LAYOUT} />
+    <Layer id={BUILDING_EXTRUSION_LAYER} type="fill-extrusion" layout={buildings ? VISIBLE_LAYOUT : HIDDEN_LAYOUT} />
   </GeoJSONSource>;
-}
+});
 
 /**
  * Guidance route: a thin muted full route (the travelled part shows through), the active remaining

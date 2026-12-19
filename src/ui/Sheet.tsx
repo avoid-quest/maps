@@ -67,6 +67,10 @@ export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHe
     const target = logicalSnapAt(sizes, next, logical);
     if (target !== logical) change(target);
   }, []);
+  // Stable for the sheet's lifetime. The library rebuilds its content drag gesture whenever this callback
+  // changes; a list mounted in that same render can miss its link to the new gesture and then cannot scroll
+  // until the next render (seen after Back from a settings page).
+  const animate = useCallback((_from: number, to: number) => report(to), [report]);
   const step = useCallback((direction: 1 | -1) => {
     const { onSnapChange: change, snap: logical, heights: sizes } = latest.current;
     const target = distinctSnap(sizes, logical, direction);
@@ -92,7 +96,7 @@ export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHe
       backgroundStyle={{ backgroundColor: colors.surface, borderColor: colors.divider, borderWidth: StyleSheet.hairlineWidth, borderRadius: 20 }}
       handleComponent={SheetHandle}
       footerComponent={footer ? SheetFooter : undefined}
-      onAnimate={(_from, to) => report(to)}
+      onAnimate={animate}
       onChange={report}
       // The library's default makes the whole sheet one adjustable element, hiding its content from
       // TalkBack. Content stays individually reachable; the handle is the adjustable control.

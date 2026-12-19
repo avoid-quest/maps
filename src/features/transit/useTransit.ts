@@ -23,6 +23,7 @@ import { useStopBoard, type StopBoardState } from './useStopBoard';
 
 /** A little over the Transitous client's one-minute cache, so each refresh is a new answer. */
 const RAIL_REFRESH_MS = 75_000;
+const selectAutomaticUpdates = () => dataUpdates.getSnapshot().automatic;
 
 type StationOptions = { fromPlace?: boolean; event?: 'departure' | 'arrival' };
 const NEARBY_LIMIT = 15;
@@ -124,7 +125,7 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     requestRail(true);
   }, []);
   // An open station board follows its trains about once a minute, unless automatic updates are off.
-  const { automatic } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
+  const automatic = useSyncExternalStore(dataUpdates.subscribe, selectAutomaticUpdates, selectAutomaticUpdates);
   const railBoard = useProviderBoard({
     identity: railSource ? `${railSource.key}:${railEvent}` : '', enabled: requestedRail && !!railSource && consent.accepted,
     active: !!station && appActive && !navigationVisible && !tasks.state.settings,

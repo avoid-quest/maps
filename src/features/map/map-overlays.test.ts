@@ -5,9 +5,9 @@ import { loadedPacks } from '../../services/data-packs';
 import { distanceMeters } from '../../services/geo';
 import { watchData } from '../../services/surveillance';
 import { mapColorsFor, mapStyleFor } from '../../theme/map-style';
-import { CYCLEWAY_LAYER, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
+import { CYCLEWAY_LAYER, nextStopsWindow, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, STOPS_LAYER_HIDE_ZOOM, STOPS_LAYER_RADIUS_METERS, STOPS_LAYER_SHOW_ZOOM, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
 
-const off: MapOverlays = { saved: [], parking: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
+const off: MapOverlays = { saved: [], parking: [], stops: null, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
 
 test('a hidden layer reads no data, and each layer reads only its own pack', () => {
   // Other test files share this process and may have read packs already: compare with the start.
@@ -25,14 +25,28 @@ test('a hidden layer reads no data, and each layer reads only its own pack', () 
   assert.match(String(water.features[0]!.properties!.id), /^osm:[NWR]:\d+$/);
 });
 
-test('the stops layer draws every listed stop once, with the code printed at the stop', () => {
-  const stops = overlayData({ ...off, stops: true })['overlay-stops']!;
-  assert.ok(stops.features.length > 6000);
-  assert.equal(new Set(stops.features.map(feature => feature.properties!.id)).size, stops.features.length);
-  assert.deepEqual(stops.features.find(feature => feature.properties!.id === 'stop:gtt:472')?.properties, { id: 'stop:gtt:472', label: '472' });
-  assert.equal(stops.features.find(feature => feature.properties!.id === 'stop:gtt:8224')?.properties!.label, 'M', 'a metro station has no public code');
+test('the stops layer windows around the viewport from zoom 13.5 and keeps one stable object while inside', () => {
+  const castello = { latitude: 45.0709, longitude: 7.6858 };
+  const nearby = { latitude: 45.08, longitude: 7.6858 }; // ~1 km north
+  const far = { latitude: 45.105, longitude: 7.6858 }; // ~3.8 km north
+  assert.equal(nextStopsWindow(null, false, castello, 16), null);
+  assert.equal(nextStopsWindow(null, true, castello, 13), null, 'hidden below show zoom');
+  const first = nextStopsWindow(null, true, castello, STOPS_LAYER_SHOW_ZOOM)!;
+  assert.deepEqual(first, { center: castello, radiusMeters: STOPS_LAYER_RADIUS_METERS });
+  assert.equal(nextStopsWindow(first, true, nearby, 13), first, 'keeps window across hysteresis zoom band and short pans');
+  assert.equal(nextStopsWindow(first, true, castello, STOPS_LAYER_HIDE_ZOOM - 0.1), null, 'clears once zoomed well out');
+  const moved = nextStopsWindow(first, true, far, 15)!;
+  assert.notEqual(moved, first);
+  assert.deepEqual(moved.center, far);
+
+  const local = overlayData({ ...off, stops: first })['overlay-stops']!;
+  assert.ok(local.features.length > 500 && local.features.length < 4000, String(local.features.length));
+  assert.equal(new Set(local.features.map(feature => feature.properties!.id)).size, local.features.length);
+  assert.deepEqual(local.features.find(feature => feature.properties!.id === 'stop:gtt:472')?.properties, { id: 'stop:gtt:472', label: '472' });
+  assert.equal(local.features.find(feature => feature.properties!.id === 'stop:gtt:8224')?.properties!.label, 'M', 'a metro station has no public code');
+  assert.equal(local.features[0]!.id, undefined, 'no duplicate top-level feature id');
   assert.ok(PRESSABLE_OVERLAYS.includes('overlay-stops'));
-  assert.equal(overlayData({ ...off, stops: true })['overlay-stops'], stops);
+  assert.equal(overlayData({ ...off, stops: first })['overlay-stops'], local, 'same window reuses the built collection');
 });
 
 test('car parks are drawn only from an answer in hand, labelled with their free spaces', () => {

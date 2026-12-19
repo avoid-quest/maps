@@ -1,8 +1,10 @@
 import type { CircleLayerSpecification, FillLayerSpecification, LineLayerSpecification, SymbolLayerSpecification } from '@maplibre/maplibre-gl-style-spec';
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from 'geojson';
+import type { Coordinate, Stop } from '../../domain/types';
+import { distanceMeters } from '../../services/geo';
 import { osmFacilityPoints } from '../../services/osm-venues';
 import { packRevision } from '../../services/data-packs';
-import { listedStops } from '../../services/stop-list';
+import { stopsAround } from '../../services/stop-list';
 import { gateData, watchData, zoneTitle, type TrafficZone } from '../../services/surveillance';
 import { zoneState, type ZoneState } from '../../services/traffic-zones';
 import type { MapColors } from '../../theme';
@@ -14,12 +16,16 @@ import type { MapCoordinate } from './MapCanvas.types';
 export interface SavedPin { id: string; coordinate: MapCoordinate; icon: 'saved' | 'home' | 'work'; label: string }
 /** A car park with its free spaces as the label ("?" when the source reports none). */
 export interface ParkingPin { id: string; coordinate: MapCoordinate; label: string }
+/** Viewport window for the stops layer: keeps the GeoJSON to the visible area instead of the whole region. */
+export interface StopWindow { center: Coordinate; radiusMeters: number }
 /** Which optional layers the map draws. Everything comes from data already on the device, except the car parks' free spaces. */
 export interface MapOverlays {
   saved: readonly SavedPin[];
   /** Empty while the Parcheggi layer is off or has no answer yet. */
   parking: readonly ParkingPin[];
-  stops: boolean; water: boolean; toilets: boolean; zones: boolean; enforcement: boolean; cameras: boolean; sites: boolean; cycleways: boolean;
+  /** The stops around the viewport (the layer starts at zoom 14); null while the layer is off or zoomed out. */
+  stops: StopWindow | null;
+  water: boolean; toilets: boolean; zones: boolean; enforcement: boolean; cameras: boolean; sites: boolean; cycleways: boolean;
   /** The states of the bundled zones, in order: a change relabels their outlines. */
   zoneStates: string;
   /** The copy of the refreshable data in use: a refresh on the phone redraws the layers. */
@@ -34,9 +40,22 @@ export const CYCLEWAY_LAYER = 'avoid_cycleway';
 /** A mapped direction is drawn as a short wedge. Its size is a drawing choice, not the camera's range. */
 export const VIEW_METERS = 30;
 const VIEW_SPREAD = 60;
+/** Stops appear from zoom 14; preload slightly earlier with zoom and distance hysteresis so pans stay smooth. */
+export const STOPS_LAYER_RADIUS_METERS = 6_000;
+export const STOPS_LAYER_RECENTER_METERS = 2_500;
+export const STOPS_LAYER_SHOW_ZOOM = 13.5;
+export const STOPS_LAYER_HIDE_ZOOM = 12.5;
+
+/** Keeps the current window object when the map is still well inside it, avoiding redundant GeoJSON transfers. */
+export function nextStopsWindow(current: StopWindow | null, enabled: boolean, center: Coordinate, zoom: number): StopWindow | null {
+  if (!enabled || zoom < STOPS_LAYER_HIDE_ZOOM) return null;
+  if (!current) return zoom >= STOPS_LAYER_SHOW_ZOOM ? { center, radiusMeters: STOPS_LAYER_RADIUS_METERS } : null;
+  return distanceMeters(current.center, center) > STOPS_LAYER_RECENTER_METERS ? { center, radiusMeters: STOPS_LAYER_RADIUS_METERS } : current;
+}
+
 const collection = <T extends Point | Polygon | LineString>(features: Feature<T>[]): FeatureCollection<T> => ({ type: 'FeatureCollection', features });
 const point = (id: string, coordinates: MapCoordinate, properties: Record<string, unknown> = {}): Feature<Point> =>
-  ({ type: 'Feature', id, geometry: { type: 'Point', coordinates }, properties: { id, ...properties } });
+  ({ type: 'Feature', geometry: { type: 'Point', coordinates }, properties: { id, ...properties } });
 
 export function savedPoints(pins: readonly SavedPin[]): FeatureCollection<Point> {
   return collection(pins.map(pin => point(pin.id, pin.coordinate, { icon: pin.icon, label: pin.label })));
@@ -87,10 +106,17 @@ export function cameraViews(): FeatureCollection<Polygon> {
   }))));
 }
 
-/** Every stop of the list on the device, labelled with the code printed at the stop. Metro stations have none. */
-export function stopPoints(): FeatureCollection<Point> {
-  return once('stops', () => collection(listedStops().map(stop =>
-    point(`stop:${stop.id}`, [stop.coordinate.longitude, stop.coordinate.latitude], { label: stop.mode === 'metro' ? 'M' : stop.code }))));
+let windowedStops: { revision: number; window: StopWindow; data: FeatureCollection<Point> } | undefined;
+
+/** Stops of the list on the device, labelled with the code printed at the stop. Metro stations show M. */
+export function stopPoints(window: StopWindow): FeatureCollection<Point> {
+  const toFeature = (stop: Stop) =>
+    point(`stop:${stop.id}`, [stop.coordinate.longitude, stop.coordinate.latitude], { label: stop.mode === 'metro' ? 'M' : stop.code });
+  const revision = packRevision();
+  if (windowedStops?.revision === revision && windowedStops.window === window) return windowedStops.data;
+  const data = collection(stopsAround(window.center, window.radiusMeters, Infinity, false).map(toFeature));
+  windowedStops = { revision, window, data };
+  return data;
 }
 
 export function enforcementPoints(): FeatureCollection<Point> {
@@ -250,7 +276,7 @@ export function overlayData(overlays: MapOverlays) {
     'overlay-zone-areas': zones?.areas, 'overlay-zone-lines': zones?.lines, 'overlay-zone-gates': overlays.zones ? gatePoints() : undefined,
     'overlay-camera-views': overlays.cameras ? cameraViews() : undefined, 'overlay-cameras': overlays.cameras ? cameraPoints() : undefined,
     'overlay-enforcement': overlays.enforcement ? enforcementPoints() : undefined, 'overlay-sites': overlays.sites ? sitePoints() : undefined,
-    'overlay-stops': overlays.stops ? stopPoints() : undefined,
+    'overlay-stops': overlays.stops ? stopPoints(overlays.stops) : undefined,
     'overlay-water': overlays.water ? facilityPoints('drinking_water') : undefined, 'overlay-toilets': overlays.toilets ? facilityPoints('toilets') : undefined,
     'overlay-parking': overlays.parking.length ? parkingPoints(overlays.parking) : undefined,
     'overlay-saved': overlays.saved.length ? savedPoints(overlays.saved) : undefined,

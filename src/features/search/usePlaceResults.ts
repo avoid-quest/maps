@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Coordinate, Place, SearchPolicy } from '../../domain/types';
+import { preloadPack } from '../../services/data-packs';
 import { normalize } from '../../services/geo';
 import type { PinNames } from '../../services/pin-names';
 import { indexReady, prepareIndex, resolveSearchName } from '../../services/place-index';
@@ -64,9 +65,11 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
   const typing = needsIndex && !plan.categoryTerms.length && acceptedText !== term;
   useEffect(() => {
     if (!active || !typing) return;
+    // Decompress the 7 MB house-number pack off the JS thread during the typing pause once a street + digit appears.
+    if (plan.street >= 0 && /\d/.test(text)) void preloadPack('osm-civics');
     const timer = setTimeout(() => setAcceptedText(term), 130);
     return () => clearTimeout(timer);
-  }, [term, active, typing]);
+  }, [term, active, typing, plan.street, text]);
   // Which text, if any, looks for a stop code, a line or stop names.
   const transitQuery = useMemo((): { text: string; center?: Coordinate; radius?: number } | null => {
     // "bar" shouldn't add stops named Barolo and "Via Roma" isn't a request for a stop.

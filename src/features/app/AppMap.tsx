@@ -12,7 +12,7 @@ import { layerPreferences } from "../../services/layer-preferences";
 import { osmFacility } from "../../services/osm-venues";
 import { ROLE_LABELS } from "../../services/pin-names";
 import { watchData, watchFeature, watchPlace } from "../../services/surveillance";
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { toCoordinate, toMapCoordinate } from "../map/coordinates";
 import MapCanvas from "../map/MapCanvas";
@@ -20,7 +20,7 @@ import type { MapCompass } from "../map/map-compass";
 import type { MapCoordinate, MapMarker, MapRoute, MapScreenPoint } from "../map/MapCanvas.types";
 import { matchingStop, stopLabel } from "../map/map-selection";
 import { placeMarker, resultMarkers, stopMarker, taskMarkers } from "../map/map-layers";
-import { zoneStates, type MapOverlays, type OverlaySource, type ParkingPin, type SavedPin } from "../map/map-overlays";
+import { nextStopsWindow, zoneStates, type MapOverlays, type OverlaySource, type ParkingPin, type SavedPin, type StopWindow } from "../map/map-overlays";
 import { parkingStale } from "../map/parking-text";
 import { useParking } from "../map/useParking";
 import { placeResultFrame, plannerCoversPoint, resultFrameBounds } from "../map/map-presentation";
@@ -42,6 +42,9 @@ import { useTaskState } from "./useTaskModel";
 import { useSheet } from "./sheet";
 import { useNow } from "./useNow";
 import { useTheme } from "../../theme";
+
+const selectLayers = () => layerPreferences.getSnapshot().layers;
+const selectDataRevision = () => dataUpdates.getSnapshot().revision;
 
 /** The one mounted map: task pins, planning or guidance route, and camera intent. */
 export function AppMap({ height, compass, covered, padding, originAbove, attributionLeft, attributionTop, guidanceViewport }: {
@@ -160,10 +163,13 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     else places.openPlace(place.amenity?.unnamed ? place : enrichMapPlace(place));
   }
   // Optional layers: the user's places and what the bundled OpenStreetMap extracts know.
-  const { layers } = useSyncExternalStore(layerPreferences.subscribe, layerPreferences.getSnapshot, layerPreferences.getSnapshot);
+  const layers = useSyncExternalStore(layerPreferences.subscribe, selectLayers, selectLayers);
   // A copy refreshed on the phone redraws the layers built from the previous one.
-  const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
-  const now = useNow();
+  const revision = useSyncExternalStore(dataUpdates.subscribe, selectDataRevision, selectDataRevision);
+  // Car parks with their free spaces, asked of 5T only while the layer is on.
+  const parked = useParking(layers.parking && !navigating);
+  // Only tick the map when a time-dependent layer (ZTL rules or parking freshness) is actually drawn.
+  const now = useNow(30_000, !navigating && (layers.zones || (layers.parking && !!parked)));
   const zoneKey = useMemo(() => {
     if (!layers.zones) return "";
     try { return zoneStates(watchData().zones, new Date(now)); } catch { return ""; }
@@ -181,16 +187,17 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
       };
     });
   }, [layers.saved, saved, markers, places.saved, places.notes, places.pinNames]);
-  // Car parks with their free spaces, asked of 5T only while the layer is on.
-  const parked = useParking(layers.parking && !navigating).data;
   // A count the source measured a while ago is not drawn as if it were current.
   const parkedStale = !!parked && parkingStale(parked, now);
   const parkingPins = useMemo<ParkingPin[]>(() => layers.parking && parked ? parked.lots.map(lot =>
     ({ id: `parking:5t:${lot.id}`, coordinate: toMapCoordinate(lot.coordinate), label: lot.free === null || parkedStale ? "?" : String(lot.free) })) : [], [layers.parking, parked, parkedStale]);
+  const stopsWindowRef = useRef<StopWindow | null>(null);
+  const stopsWindow = nextStopsWindow(stopsWindowRef.current, !navigating && layers.stops, camera.viewCenter ?? camera.center, camera.viewZoom ?? camera.zoom ?? 14.5);
+  stopsWindowRef.current = stopsWindow;
   const overlays = useMemo<MapOverlays | null>(() => navigating ? null : {
-    saved: savedPins, parking: parkingPins, stops: layers.stops, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
+    saved: savedPins, parking: parkingPins, stops: stopsWindow, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
     cameras: layers.cameras, sites: layers.sites, cycleways: layers.cycleways, zoneStates: zoneKey, revision,
-  }, [navigating, savedPins, parkingPins, layers, zoneKey, revision]);
+  }, [navigating, savedPins, parkingPins, stopsWindow, layers, zoneKey, revision]);
   function pressOverlay(source: OverlaySource, id: string, at: MapCoordinate) {
     if (source === "overlay-saved") {
       const place = places.saved.find(item => item.id === id);

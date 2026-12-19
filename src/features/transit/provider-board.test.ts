@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TransitBoardRow } from '../../domain/types';
-import { boardModeBadge, providerRowView } from './provider-board';
+import { boardModeBadge, providerBoardStale, providerBoardStatus, providerRowView } from './provider-board';
 
 const T = Date.parse('2026-11-02T11:00:00Z');
 const min = (value: number) => T + value * 60_000;
@@ -62,5 +62,26 @@ test('a retained board ages on the visible time, including early or delayed trai
   const next = providerRowView(row({ scheduledAt: midnight + 60_000 }), midnight - 60_000);
   assert.equal(next.day, 'Domani');
   assert.match(next.accessibilityLabel, /Domani, alle 00:01/);
+});
+
+test('board status marks old boards, clocks moved backwards and boards from an earlier day', () => {
+  const fresh = providerBoardStatus({ retrievedAt: T }, T + 60_000);
+  assert.deepEqual([fresh.text, fresh.caution], ['Fonte online: Transitous · consultato alle 12:00', false]);
+  assert.equal(providerBoardStale({ retrievedAt: T }, T + 120_000), false);
+
+  const old = providerBoardStatus({ retrievedAt: T }, T + 120_001);
+  assert.deepEqual([old.text, old.caution], ['Fonte online: Transitous · consultato alle 12:00 · da aggiornare', true]);
+
+  const future = providerBoardStatus({ retrievedAt: T + 61_000 }, T);
+  assert.equal(providerBoardStale({ retrievedAt: T + 61_000 }, T), true, 'a clock moved backwards is not current data');
+  assert.deepEqual([future.text, future.caution], ['Fonte online: Transitous · consultato alle 12:01 · da aggiornare', true]);
+
+  // 23:30 CET on 14 Dec vs 00:30 CET on 15 Dec: Europe/Rome is already the next day.
+  const earlierDay = providerBoardStatus({ retrievedAt: Date.parse('2026-12-14T22:30:00Z') }, Date.parse('2026-12-14T23:30:00Z'));
+  assert.deepEqual([earlierDay.text, earlierDay.caution], ['Fonte online: Transitous · consultato il 14 dic 2026 alle 23:30 · da aggiornare', true]);
+
+  // Across midnight within two minutes: still shows the prior date without flagging stale yet.
+  const justBeforeMidnight = providerBoardStatus({ retrievedAt: Date.parse('2026-12-14T22:59:30Z') }, Date.parse('2026-12-14T23:00:30Z'));
+  assert.deepEqual([justBeforeMidnight.text, justBeforeMidnight.caution], ['Fonte online: Transitous · consultato il 14 dic 2026 alle 23:59', false]);
 });
 

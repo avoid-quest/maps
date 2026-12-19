@@ -63,7 +63,7 @@ function PrivacyPage() {
       <Group title="Trasporti" />
       <Paragraph>Le fermate vicine vengono dall’elenco sul dispositivo: Trasporti non chiede a nessuno dove sei né che cosa guardi. Una fermata aperta chiede le partenze a MATO (5T) ogni 30 secondi solo mentre la vedi. Le ultime partenze restano sul dispositivo per al massimo 6 ore per l’uso offline: non contengono la tua posizione, ma rivelano le fermate aperte di recente.</Paragraph>
       <Group title="Dati della mappa" />
-      <Paragraph>Telecamere, controlli, varchi ZTL ed elenco delle fermate sono file uguali per tutti: l’app ne include una copia e, con gli aggiornamenti automatici attivi, la rinnova circa ogni settimana mentre è aperta. La richiesta è sempre la stessa e non contiene la tua posizione né ciò che guardi; un server pubblico di dati OpenStreetMap (Overpass, dresel.systems), gli open data di 5T e MATO vedono il tuo indirizzo IP e l’ora. L’elenco incluso ha le fermate GTT; quello che il telefono scarica ha anche gli altri operatori. Un tabellone dei treni aperto si aggiorna circa ogni minuto.</Paragraph>
+      <Paragraph>Telecamere, controlli, varchi ZTL ed elenco delle fermate sono file uguali per tutti: l’app ne include una copia e, con gli aggiornamenti automatici attivi, la rinnova circa ogni settimana mentre è aperta. La richiesta è sempre la stessa e non contiene la tua posizione né ciò che guardi; un server pubblico di dati OpenStreetMap (Overpass, dresel.systems), gli open data di 5T e MATO vedono il tuo indirizzo IP e l’ora. Un tabellone dei treni aperto si aggiorna circa ogni minuto.</Paragraph>
       <Paragraph>Il livello Parcheggi, finché è acceso e l’app è aperta, chiede a 5T i posti liberi ogni 5 minuti: la richiesta è uguale per tutti e non contiene la tua posizione. Con gli aggiornamenti automatici spenti li chiede solo quando accendi il livello o tocchi Aggiorna.</Paragraph>
       <Paragraph>Puoi spegnere gli aggiornamenti automatici in Impostazioni: restano i dati già sul dispositivo, con la loro data, e Aggiorna ora quando lo scegli tu. Mappe, ricerca, percorsi e partenze continuano a usare i loro servizi quando li usi.</Paragraph>
       <Group title="Servizi online" />
@@ -135,10 +135,10 @@ function SettingsList() {
   );
 }
 
-export function SettingsSheet({ page }: { page?: SettingsPage }) {
+export function SettingsSheet({ page, now }: { page?: SettingsPage; now: number }) {
   if (page === "privacy") return <PrivacyPage />;
   if (page === "sources") return <SourcesPage />;
   if (page === "diagnostics") return <DiagnosticsPanel />;
-  if (page === "layers") return <LayersSheet />;
+  if (page === "layers") return <LayersSheet now={now} />;
   return <SettingsList />;
 }

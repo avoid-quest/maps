@@ -236,15 +236,20 @@ export function stopTitle(stop: Pick<Stop, 'name' | 'code'>): string {
   return match && match[1] === stop.code ? match[2]! : stop.name;
 }
 
-// Names are matched against a few thousand stops of the list on the device: each title is read once.
-const titles = new WeakMap<Stop, string[]>();
-function titleWords(stop: Stop): string[] {
-  let words = titles.get(stop);
-  if (!words) titles.set(stop, words = normalize(stopTitle(stop)).replace(/^metro /, '').split(' '));
-  return words;
+// Names are matched against thousands of stops of the list on the device: cache one space-padded
+// normalized string per stop so per-keystroke matching needs no word-array or closure allocations.
+const titles = new WeakMap<Stop, string>();
+const pad = (text: string) => ` ${normalize(text).replace(/^metro /, '')} `;
+function titleText(stop: Stop): string {
+  let value = titles.get(stop);
+  if (value === undefined) titles.set(stop, value = pad(stopTitle(stop)));
+  return value;
 }
-const matchesWords = (query: string[], words: string[]) =>
-  query.every(token => /^\d+$/.test(token) ? words.includes(token) : words.some(word => word.startsWith(token)));
+const compileTokens = (query: readonly string[]) => query.map(token => /^\d+$/.test(token) ? ` ${token} ` : ` ${token}`);
+function matchesTokens(haystack: string, needles: readonly string[]): boolean {
+  for (let i = 0; i < needles.length; i++) if (!haystack.includes(needles[i]!)) return false;
+  return true;
+}
 const byDistance = (stops: readonly Stop[], center: Coordinate) => stops
   .map(stop => ({ stop, distance: distanceMeters(center, stop.coordinate) }))
   .sort((a, b) => a.distance - b.distance || a.stop.id.localeCompare(b.stop.id));
@@ -266,9 +271,10 @@ function lineStops(line: LineStops, stops: LineStops['stops'], center: Coordinat
 /** Directions name a published headsign; other words name the boarding stop. */
 function resolveLine(intent: NonNullable<TransitIntent['line']>, line: LineStops, center: Coordinate) {
   const words = intent.direction ? metroSpelling(intent.words) : intent.words;
-  const stops = !words.length ? line.stops : line.stops.filter(item => intent.direction
-    ? item.directions.some(({ headsign }) => matchesWords(words, normalize(headsign).replace(/^metro /, '').split(' ')))
-    : matchesWords(words, titleWords(item.stop)));
+  const needles = compileTokens(words);
+  const stops = !needles.length ? line.stops : line.stops.filter(item => intent.direction
+    ? item.directions.some(({ headsign }) => matchesTokens(pad(headsign), needles))
+    : matchesTokens(titleText(item.stop), needles));
   return stops.length ? { name: line.name, ...(line.mode ? { mode: line.mode } : {}), stops: lineStops(line, stops, center) } : null;
 }
 
@@ -277,7 +283,7 @@ export interface TransitAnswers { code?: Stop | null; line?: LineStops | null; a
 export function resolveTransitSearch(intent: TransitIntent | null, data: TransitAnswers, center: Coordinate): TransitSearch {
   if (!intent) return EMPTY_TRANSIT_SEARCH;
   const within = (stop: Stop, meters: number) => distanceMeters(center, stop.coordinate) <= meters;
-  let code = intent.code && data.code && (!intent.code.words.length || matchesWords(intent.code.words, titleWords(data.code))) ? data.code : null;
+  let code = intent.code && data.code && (!intent.code.words.length || matchesTokens(titleText(data.code), compileTokens(intent.code.words))) ? data.code : null;
   if (code && intent.nearby && !within(code, NEARBY_METERS)) code = null;
   let line = intent.line && data.line ? resolveLine(intent.line, data.line, center) : null;
   if (line && (intent.nearby || (line.name === 'M1' && !intent.line!.words.length && !intent.citywide))) {
@@ -290,10 +296,18 @@ export function resolveTransitSearch(intent: TransitIntent | null, data: Transit
     const { words, mode } = intent.named;
     const source = data.area ?? [];
     const generic = !words.length;
-    named = byDistance(source.filter(stop => (!mode || stop.mode === mode || (mode === 'metro' && stop.lines.includes('M1')))
-      && (generic || matchesWords(words, titleWords(stop)))), center)
-      .filter(item => !(generic || intent.nearby) || item.distance <= NEARBY_METERS)
-      .slice(0, NAMED_LIMIT).map(item => item.stop);
+    const needles = generic ? [] : compileTokens(words);
+    const maxDistance = generic || intent.nearby ? NEARBY_METERS : Infinity;
+    const matched: { stop: Stop; distance: number }[] = [];
+    for (let i = 0; i < source.length; i++) {
+      const stop = source[i]!;
+      if (mode && stop.mode !== mode && !(mode === 'metro' && stop.lines.includes('M1'))) continue;
+      if (!generic && !matchesTokens(titleText(stop), needles)) continue;
+      const distance = distanceMeters(center, stop.coordinate);
+      if (distance <= maxDistance) matched.push({ stop, distance });
+    }
+    matched.sort((a, b) => a.distance - b.distance || a.stop.id.localeCompare(b.stop.id));
+    named = matched.slice(0, NAMED_LIMIT).map(item => item.stop);
   }
   const preferLine = !!line && !!code && !!intent.preferLine;
   return { code, line, named, explicit: intent.explicit, ...(preferLine ? { preferLine } : {}) };

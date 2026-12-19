@@ -27,7 +27,6 @@ import { useSheet } from "./sheet";
 import { defaultSnap, peekContentHeight, resolveSnap, sheetHeights, stopBoardHeight } from "./sheet-model";
 import { hasTaskAboveRoot, ORIGIN_LABELS, sheetVisible, topTask } from "./task-model";
 import { TaskSheet } from "./TaskSheet";
-import { useNow } from "./useNow";
 import { useKeyboardFrame } from "./useKeyboardFrame";
 import { mapWindowSize } from "./keyboard-frame";
 import { useShellActions } from "./useShellActions";
@@ -54,7 +53,6 @@ export function AppShell() {
   const shortcutText = 128 * Math.max(1, fontScale);
   const compactShortcuts = width < shortcutText + 180;
   const shortcutIcons = width >= shortcutText + 148;
-  const now = useNow();
   const tasks = useTaskState();
   const sheet = useSheet();
   const search = useSearchContext();
@@ -205,7 +203,7 @@ export function AppShell() {
               <Button variant="quiet" compact={compactPicker} onPress={planner.closeEndpointEditor}>Annulla</Button>
             </View>
           ) : panelVisible ? (
-            <TaskSheet snap={snap} resting={resting} heights={heights} typing={typing} now={now} windowHeight={availableHeight}
+            <TaskSheet snap={snap} resting={resting} heights={heights} typing={typing} windowHeight={availableHeight}
               width={sheetWidth} plannerLayout={layout}
               notice={message && !keyboard.visible && freeHeight <= 180 ? <Notice tone="caution" text={message} onDismiss={dismissMessage} {...messageAction} /> : null} />
           ) : (

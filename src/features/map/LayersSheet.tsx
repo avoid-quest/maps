@@ -11,7 +11,7 @@ import { Text } from "../../ui/Text";
 import { useFeedback } from "../app/feedback";
 import { usePlacesContext } from "../places/usePlaces";
 import { PreferenceSwitch } from "../settings/PreferenceSwitch";
-import { parkingWhen } from "./parking-text";
+import { parkingStale, parkingWhen } from "./parking-text";
 
 const count = (value: number) => value.toLocaleString("it-IT");
 function siteCounts(sites: readonly WatchSite[]) {
@@ -25,7 +25,7 @@ const Group = ({ title }: { title: string }) => <Text accessibilityRole="header"
  * comes from data already on the device, so its switch sends nothing anywhere. Counts say
  * "mappati": the absence of a symbol is never evidence that nothing is there.
  */
-export function LayersSheet() {
+export function LayersSheet({ now }: { now: number }) {
   const snapshot = useSyncExternalStore(layerPreferences.subscribe, layerPreferences.getSnapshot, layerPreferences.getSnapshot);
   const { saved } = usePlacesContext();
   const { openLink } = useFeedback();
@@ -50,9 +50,10 @@ export function LayersSheet() {
   );
   const lots = useSyncExternalStore(parking.subscribe, parking.getSnapshot, parking.getSnapshot);
   const trouble = lots.loading ? " · aggiorno…" : lots.error === "offline" ? " · senza connessione" : lots.error ? " · aggiornamento non riuscito" : "";
+  const stale = lots.data && !trouble && parkingStale(lots.data, now) ? " · da aggiornare" : "";
   const parkingStatus = !snapshot.layers.parking
     ? `Posti liberi nei parcheggi monitorati dal Comune: acceso, chiede i numeri a 5T ${automatic ? "ogni 5 minuti" : "una volta, perché gli aggiornamenti automatici sono spenti"}`
-    : lots.data ? `${count(lots.data.lots.length)} parcheggi, posti liberi ${parkingWhen(lots.data, Date.now())}${trouble}`
+    : lots.data ? `${count(lots.data.lots.length)} parcheggi, posti liberi ${parkingWhen(lots.data, now)}${stale}${trouble}`
       : lots.loading ? "Chiedo i posti liberi a 5T…" : lots.error === "offline" ? "Serve una connessione per i posti liberi" : lots.error ? "Posti liberi non disponibili da 5T"
         // On again after a restart with automatic updates off: nothing asks until the user does.
         : "Posti liberi non richiesti: spegni e riaccendi Parcheggi per chiederli";

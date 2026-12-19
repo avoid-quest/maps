@@ -57,7 +57,7 @@ function NearbyDepartures({ place }: { place: Place }) {
   </>;
 }
 
-export function PlaceDetail({ place, fullName }: { place: Place; fullName: boolean }) {
+export function PlaceDetail({ place, fullName, now }: { place: Place; fullName: boolean; now: number }) {
   const { isSaved, toggleSaved, pinNames, notes } = usePlacesContext();
   const { beginRoute } = usePlannerContext();
   const { findHouseNumber, openLocalQuery } = useSearchContext();
@@ -173,7 +173,7 @@ export function PlaceDetail({ place, fullName }: { place: Place; fullName: boole
       ) : null}
       <SheetDetails collapsed={peek}>
         {saved && !addressToCheck ? <SavedNotes id={place.id} /> : null}
-        {isParkingPlace(place) ? <ParkingStatus place={place} /> : null}
+        {isParkingPlace(place) ? <ParkingStatus place={place} now={now} /> : null}
         {station ? <ListRow icon="train-outline" title="Partenze e arrivi" subtitle={station.name} onPress={() => openStation(station)} /> : !addressToCheck ? <NearbyDepartures place={place} /> : null}
         {message ? <Text className="px-4 py-2 text-sm leading-5 text-secondary">{message}</Text> : null}
         {website ? <ListRow kind="external" icon="globe-outline" title={websiteAction(website)} subtitle={websiteLabel(website)} subtitleLines={1} onPress={() => openLink(website)} /> : null}

@@ -12,6 +12,7 @@ import {
 } from './street-index';
 import { cityKey, joinInitials, roadTypes, romanNumeral, streetWords } from './street-index-language';
 import { RAIL_PILOT_STATIONS } from './transitous-stations';
+import type { DataPack } from './data-pack-names';
 import { readPack } from './data-packs';
 
 // Keep numbered rows packed until a street name and civic match a directory key.
@@ -27,9 +28,10 @@ export interface HouseNumbers {
 const railNames = new Set(RAIL_PILOT_STATIONS.map(row => normalize(row.name)).filter(name => name.startsWith('torino ')));
 const coordinate = (x: number, y: number) => ({ longitude: x / 1e6, latitude: y / 1e6 });
 
-function* buildIndex(): Generator<void, Index> {
+function* buildIndex(): Generator<DataPack, Index> {
+  yield 'osm-streets.index';
   const packed = readPack<PackedStreetIndex>('osm-streets.index');
-  yield;
+  yield 'osm-streets';
   const directory = readPack<Directory>('osm-streets');
   return readStreetIndex(directory, packed);
 }
