@@ -40,6 +40,7 @@ const extra = [
   { id: 'gtt:740', code: '740', name: 'CARDUCCI', coordinate: { latitude: 45.0412, longitude: 7.6722 }, lines: ['18'], mode: 'bus' },
   { id: 'gtt:778', code: '778', name: 'MADAMA CRISTINA', coordinate: { latitude: 45.0601, longitude: 7.6851 }, lines: ['18'], mode: 'bus' },
   { id: 'gtt:3333', code: '3333', name: 'SANTA RITA', coordinate: { latitude: 45.0459, longitude: 7.6461 }, lines: ['17'], mode: 'bus' },
+  { id: 'gtt:8225', code: '8225', name: 'METRO MARCONI', coordinate: { latitude: 45.05713, longitude: 7.67693 }, lines: ['M1'], mode: 'metro' },
 ];
 // The list on the device, standing in for the bundled one: stop names and codes are read from it.
 const listed = [...fixtureStops, ...extra];
@@ -462,6 +463,11 @@ await settle();
 assert.equal(search.transit.named[0].code, '740', 'an actual matching boarding point still leads');
 assert.equal(lookup.places[0].category, 'Fermata');
 assert.ok(lookup.places.some(place => place.name === 'Fermata Carducci'));
+// A metro station named beside a possible business is found across town, 1.7 km away, without MATO.
+await act(async () => { search.changeQuery('Marconi metro'); });
+// A name that may also be a place waits for typing to pause.
+await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+assert.deepEqual(search.transit.named.map(stop => stop.code), ['8225']);
 await act(async () => { search.changeQuery('778'); });
 await settle();
 assert.equal(search.transit.code.code, '778');

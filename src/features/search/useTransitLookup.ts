@@ -71,11 +71,11 @@ export function useTransitLookup(text: string | null, center: Coordinate, option
   // One or two digits are more often a line, and a line's name is public.
   const lineName = code && intent?.code && !intent.preferLine ? undefined : wanted.line;
   const line = useAnswer<LineStops>(lineName && `line:${lineName.toLowerCase()}`, attempt, signal => fetchLineStops(lineName!, signal));
-  // "fermate vicino a me" looks around the reference point, a name around the map: "fermata Castello" wherever
-  // the stop is in town, "Castello" beside places only within a walk.
+  // "fermate vicino a me" looks around the reference point, a name around the map: "fermata Castello" and a
+  // metro station ("Marconi metro") wherever they are in town, "Castello" beside places only within a walk.
   const named = !!intent?.named?.words.length;
-  const area = useAreaStops(!wanted.area ? null : intent?.nearby || !named ? center : mapCenter,
-    intent?.only && named && !intent.nearby ? STATION_SEARCH_RADIUS_METERS : AREA_RADIUS_METERS);
+  const townwide = named && !intent.nearby && (intent.only || intent.named?.mode === 'metro');
+  const area = useAreaStops(!wanted.area ? null : intent?.nearby || !named ? center : mapCenter, townwide ? STATION_SEARCH_RADIUS_METERS : AREA_RADIUS_METERS);
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const { latitude, longitude } = center;
   const result = useMemo(() => {
