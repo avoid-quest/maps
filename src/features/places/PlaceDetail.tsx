@@ -35,9 +35,9 @@ import { SavedNotes } from "./SavedNotes";
 /** Selecting a transport label can leave several plausible platforms or a station entrance. */
 function NearbyDepartures({ place }: { place: Place }) {
   const { openStop, openStation } = useTransitContext();
-  // Only a transport label asks MATO, with the label's public position rounded like any map centre.
-  const area = useAreaStops(wantsNearbyBoards(place) ? place.coordinate : null);
-  const boards = useMemo(() => nearbyBoards(place, area.stops), [place, area.stops]);
+  // The platforms beside a transport label come from the stop list on the device.
+  const area = useAreaStops(wantsNearbyBoards(place) ? place.coordinate : null, 300);
+  const boards = useMemo(() => nearbyBoards(place, area), [place, area]);
   if (!boards) return null;
   const { station, stops } = boards;
   return <>

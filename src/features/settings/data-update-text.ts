@@ -1,8 +1,10 @@
 import type { DatasetId, UpdateOutcome } from '../../services/data-updates';
 
-const NAMES: Record<DatasetId, string> = { 'osm-surveillance': 'Telecamere e controlli', 'ztl-gates': 'Varchi ZTL' };
-const OUTCOMES: Record<UpdateOutcome, string> = {
-  updated: 'aggiornati', kept: 'risposta incompleta, restano i dati di prima', failed: 'servizio non raggiungibile, restano i dati di prima',
+const NAMES: Record<DatasetId, [name: string, updated: string]> = {
+  'osm-surveillance': ['Telecamere e controlli', 'aggiornati'], 'ztl-gates': ['Varchi ZTL', 'aggiornati'], 'transit-stops': ['Fermate', 'aggiornate'],
+};
+const OUTCOMES: Record<Exclude<UpdateOutcome, 'updated'>, string> = {
+  kept: 'risposta incompleta, restano i dati di prima', failed: 'servizio non raggiungibile, restano i dati di prima',
   skipped: 'aggiornamento interrotto, restano i dati di prima',
 };
 
@@ -11,5 +13,6 @@ export function updateSummary(outcome: Record<DatasetId, UpdateOutcome>): { ok: 
   const ids = Object.keys(NAMES) as DatasetId[];
   if (ids.every(id => outcome[id] === 'skipped')) return { ok: false, text: 'Aggiornamento interrotto: restano i dati di prima.' };
   if (ids.every(id => outcome[id] === 'updated')) return { ok: true, text: 'Dati aggiornati.' };
-  return { ok: false, text: `${ids.map(id => `${NAMES[id]}: ${OUTCOMES[outcome[id]]}`).join('. ')}.` };
+  const clause = (id: DatasetId) => { const result = outcome[id]; return result === 'updated' ? NAMES[id][1] : OUTCOMES[result]; };
+  return { ok: false, text: `${ids.map(id => `${NAMES[id][0]}: ${clause(id)}`).join('. ')}.` };
 }

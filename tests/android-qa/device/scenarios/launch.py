@@ -25,8 +25,11 @@ def cold_map_ready(ctx):
     ctx.check(app.search_text(screen) == "", "The search field is not empty at launch")
     free = app.map_free_area(screen)
     wait_map_rendered(device, inner(free))
-    for provider in ("photon", "osrm", "mato", "transitous"):
+    for provider in ("photon", "osrm", "transitous"):
         ctx.mock.assert_not_called(provider, why="at launch without an action")
+    # The weekly refresh of the whole stop list names no place; nothing else reaches MATO unasked.
+    asked = [entry for entry in ctx.mock.requests("mato") if entry.get("operations") != ["stops"]]
+    ctx.check(not asked, f"mato was called at launch without an action: {asked[:2]}")
 
 
 @scenario("launch.precise_fix_on_launch", "launch", "Authorized launch acquires a fresh fix and centres the map on it",

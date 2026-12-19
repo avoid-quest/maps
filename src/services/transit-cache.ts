@@ -1,20 +1,15 @@
-import type { Coordinate, Stop, StopMode, TransitAlert } from '../domain/types';
-import { distanceMeters, validCoordinate } from './geo';
-import { areaKey, isMatoId, type Departure, type PatternWindow, type StopBoard } from './mato-transit';
+import type { Stop, StopMode, TransitAlert } from '../domain/types';
+import { validCoordinate } from './geo';
+import { isMatoId, type Departure, type PatternWindow, type StopBoard } from './mato-transit';
 
 /**
- * The last successful MATO answers, for a disconnected or failing network. Memory holds boards per
- * stop and stop lists per rounded map centre. The device keeps at most 20 boards and 6 stop lists,
- * each under 6 hours old, and never a map centre or the device position: an offline stop list is
- * chosen by the distance of its own public stops. The stored stops still reveal recently opened
- * stops and viewed areas, which Impostazioni can clear.
+ * The last successful MATO boards, for a disconnected or failing network. The device keeps at
+ * most 20, each under 6 hours old. They reveal which stops were opened recently, which
+ * Impostazioni can clear. Stop lists are not kept here: nearby stops come from the list on the device.
  */
 export const TRANSIT_CACHE_KEY = '@avoid-maps/transit-cache-v1';
 export const CACHE_MAX_AGE_MS = 6 * 3_600_000;
 const MAX_BOARDS = 20;
-const MAX_AREAS = 6;
-/** A stored stop list answers a centre with one of its stops this close. */
-const AREA_MATCH_METERS = 400;
 /** A board refreshed every 30 s reaches storage at most this often. */
 const BOARD_WRITE_INTERVAL_MS = 5 * 60_000;
 const MAX_BYTES = 512 * 1024;
@@ -24,7 +19,6 @@ export interface CacheStorage {
   setItem(key: string, value: string): Promise<unknown>;
   removeItem(key: string): Promise<unknown>;
 }
-export interface CachedArea { stops: Stop[]; fetchedAt: number; exact: boolean }
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -90,7 +84,6 @@ function storedBoard(value: unknown): StopBoard | null {
 export function createTransitCache(options: { now?: () => number; writeDelayMs?: number } = {}) {
   const now = options.now ?? (() => Date.now());
   const boards = new Map<string, StopBoard>();
-  const areas = new Map<string, { stops: Stop[]; fetchedAt: number }>();
   const written = new Map<string, number>();
   let storage: CacheStorage | undefined;
   let loading: Promise<void> | undefined;
@@ -100,9 +93,7 @@ export function createTransitCache(options: { now?: () => number; writeDelayMs?:
 
   function prune() {
     for (const [key, board] of boards) if (!fresh(board.fetchedAt)) boards.delete(key);
-    for (const [key, area] of areas) if (!fresh(area.fetchedAt)) areas.delete(key);
     while (boards.size > MAX_BOARDS) boards.delete(boards.keys().next().value!);
-    while (areas.size > 30) areas.delete(areas.keys().next().value!);
   }
   function persist() {
     if (!storage) return;
@@ -111,8 +102,7 @@ export function createTransitCache(options: { now?: () => number; writeDelayMs?:
     timer = setTimeout(() => {
       if (started !== generation) return;
       prune();
-      const stored = [...areas.values()].slice(-MAX_AREAS);
-      const value = JSON.stringify({ version: 1, boards: [...boards.values()], areas: stored });
+      const value = JSON.stringify({ version: 1, boards: [...boards.values()] });
       if (value.length > MAX_BYTES) return;
       for (const board of boards.values()) written.set(board.stop.id, board.fetchedAt);
       void target.setItem(TRANSIT_CACHE_KEY, value).catch(() => undefined);
@@ -132,13 +122,6 @@ export function createTransitCache(options: { now?: () => number; writeDelayMs?:
             const board = storedBoard(item);
             if (board && fresh(board.fetchedAt) && !boards.has(board.stop.id)) boards.set(board.stop.id, board);
           }
-          for (const [index, item] of (Array.isArray(value.areas) ? value.areas.slice(-MAX_AREAS) : []).entries()) {
-            const area = record(item);
-            const stops = Array.isArray(area?.stops) ? area.stops.map(storedStop) : [];
-            if (!area || !instant(area.fetchedAt) || !fresh(area.fetchedAt) || !stops.length || stops.includes(null)) continue;
-            // Stored lists are found by their stops, never by a stored centre.
-            if (!areas.has(`stored:${index}`)) areas.set(`stored:${index}`, { stops: stops as Stop[], fetchedAt: area.fetchedAt });
-          }
         } catch { /* An unreadable cache is ignored and replaced by the next answer. */ }
       })();
       return loading;
@@ -154,28 +137,10 @@ export function createTransitCache(options: { now?: () => number; writeDelayMs?:
       const last = written.get(board.stop.id);
       if (last === undefined || board.fetchedAt - last >= BOARD_WRITE_INTERVAL_MS) persist();
     },
-    /** The answer for this rounded centre, else (offline) a stored list with a stop nearby. */
-    area(center: Coordinate): CachedArea | undefined {
-      const exact = areas.get(areaKey(center));
-      if (exact && fresh(exact.fetchedAt)) return { ...exact, exact: true };
-      let best: { stops: Stop[]; fetchedAt: number } | undefined;
-      for (const area of areas.values()) {
-        if (!fresh(area.fetchedAt) || (best && best.fetchedAt >= area.fetchedAt)) continue;
-        if (area.stops.some(stop => distanceMeters(center, stop.coordinate) <= AREA_MATCH_METERS)) best = area;
-      }
-      return best && { ...best, exact: false };
-    },
-    putArea(center: Coordinate, stops: Stop[], fetchedAt = now()) {
-      const key = areaKey(center);
-      areas.delete(key);
-      areas.set(key, { stops, fetchedAt });
-      prune();
-      if (stops.length) persist();
-    },
     clear(): Promise<void> {
       generation++;
       clearTimeout(timer);
-      boards.clear(); areas.clear(); written.clear();
+      boards.clear(); written.clear();
       return storage ? storage.removeItem(TRANSIT_CACHE_KEY).then(() => undefined) : Promise.resolve();
     },
   };

@@ -52,7 +52,9 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     if (pinNames !== null) keptLocal.current = personal ? text : '';
   }, [text, personal, pinNames]);
   // Categories stay on the device, including in a town outside the bundled data.
-  const searchPolicy = area || plan.nearMe || plan.nearbyName !== undefined || personal ? 'local-only' : policy;
+  // Searches that stay on the device whatever the preference says.
+  const deviceOnly = area || plan.nearMe || plan.nearbyName !== undefined || personal;
+  const searchPolicy = deviceOnly ? 'local-only' : policy;
   const { latitude, longitude } = center;
   const needsIndex = plan.normalized.length >= 2 && !plan.onlyTransit && !plan.onlyRail;
   // Do not rank thousands of “Vi” or “Torino P” candidates in the keystroke
@@ -65,12 +67,11 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     const timer = setTimeout(() => setAcceptedText(term), 130);
     return () => clearTimeout(timer);
   }, [term, active, typing]);
-  // Which text, if any, asks MATO for a stop code, a line or nearby stop names.
+  // Which text, if any, looks for a stop code, a line or stop names.
   const transitQuery = useMemo((): { text: string; center?: Coordinate; radius?: number } | null => {
     // "bar" shouldn't add stops named Barolo and "Via Roma" isn't a request for a stop.
-    // A restored search waits for the user before asking MATO again.
-    // With local search only, a place name does not also ask MATO for stops around the map.
-    if (!active || resumed || typing || !text || (searchPolicy === 'local-only' && !plan.onlyTransit) || plan.pin || plan.onlyRail || plan.cityCenter ||
+    // A restored search waits for the user before asking MATO for a line again.
+    if (!active || resumed || typing || !text || (deviceOnly && !plan.onlyTransit) || plan.pin || plan.onlyRail || plan.cityCenter ||
         (!plan.onlyTransit && (plan.categoryTerms.length || plan.street === 0 || STREET.has(plan.normalized)))) return null;
     if (plan.nearbyName !== undefined) {
       // Nearby business names must not pull in a remote boarding point.
@@ -85,8 +86,8 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
       return { text: plan.namedDistrict, center: coordinate, radius: radiusMeters };
     }
     return { text };
-  }, [text, plan, typing, active, resumed, searchPolicy]);
-  // MATO receives the map's own centre; a device fix only ranks and limits stops on the phone.
+  }, [text, plan, typing, active, resumed, deviceOnly]);
+  // Stop names are looked for around the map's own centre; a device fix ranks and limits them.
   const foundTransit = useTransitLookup(transitQuery?.text ?? null, transitQuery?.center ?? { latitude, longitude },
     { mapCenter: transitQuery?.center ?? mapCenter, radiusMeters: transitQuery?.radius });
   const storePending = possibleStoreName(plan) && index !== 'ready';
@@ -129,8 +130,8 @@ export function usePlaceResults(text: string, mapCenter: Coordinate, active: boo
     const shown = plan.pin ? listed : withNamedPins(listed, pins.ids, candidates, { latitude, longitude });
     const warnings = [
       ...(fallback ? ['Posizione non disponibile. Cerco dal centro della mappa.'] : []),
-      ...(unavailable === 'offline' ? ['Serve una connessione per cercare fermate e linee.']
-        : unavailable ? ['Fermate e linee non disponibili da MATO. Riprova più tardi.'] : []),
+      ...(unavailable === 'offline' ? ['Serve una connessione per cercare le linee.']
+        : unavailable ? ['Linee non disponibili da MATO. Riprova più tardi.'] : []),
     ];
     return warnings.length ? { ...shown, warnings: [...warnings, ...shown.warnings] } : shown;
   }, [source, saved, plan, latitude, longitude, transit, fallback, awaitingLocal, pins, unavailable]);

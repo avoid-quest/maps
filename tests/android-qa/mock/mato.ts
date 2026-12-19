@@ -1,16 +1,17 @@
+import { stopList } from './datasets';
 import { GraphQLError, parseQuery, project, type Field, type GraphValue } from './graphql';
 import { PATTERNS, ROUTES, routeById, STOPS, stopById, type FixturePattern, type FixtureRoute, type FixtureStop } from './gtt-fixtures';
 import type { Modes } from './scenarios';
 import { addDays, compactDate, distanceMeters, encodePolyline, hash, romeEpoch, romeParts, serviceDayLength, serviceDayStart, type Coordinate } from './time';
 
 /**
- * MATO (OpenTripPlanner, Digitransit GraphQL) answers for `plan`, `stop`, `stops`, `stopsByRadius`,
+ * MATO (OpenTripPlanner, Digitransit GraphQL) answers for `plan`, `stop`, `stops`,
  * `routes`, `route` and `alerts`, shaped by the request's own selection set. Field names, enums and
  * units follow the OTP GTFS GraphQL schema: `Stoptime` times are seconds from `serviceDay` (epoch
  * seconds of noon minus 12 h), plan and leg times are epoch milliseconds, delays are seconds.
  */
 export interface MatoContext { modes: Modes; now: number; unknownFields: Set<string> }
-export type MatoArea = 'plan' | 'stops';
+export type MatoArea = 'plan' | 'stops' | 'datasets';
 
 const FEED = 'gtt';
 const WALK_SPEED = 1.25;
@@ -311,20 +312,16 @@ const normalize = (text: string) => text.normalize('NFD').replace(/[\u0300-\u036
 const ROOTS: Record<string, (args: Record<string, GraphValue>, context: MatoContext) => unknown> = {
   plan,
   stop: (args, context) => { const stop = stopByGtfs(args.id); return stop ? stopObject(stop, context) : null; },
-  /** As live MATO: `name` matches only an exact public code (names find nothing); `ids` selects GTFS IDs. */
+  /**
+   * As live MATO: `name` matches only an exact public code (names find nothing); `ids` selects GTFS
+   * IDs. With no selection it is the whole list the app refreshes weekly, rebuilt from the bundled
+   * one and governed by the `datasets` mode.
+   */
   stops: (args, context) => {
     const ids = Array.isArray(args.ids) ? new Set(args.ids) : undefined;
     const name = typeof args.name === 'string' ? args.name.trim() : undefined;
+    if (!ids && name === undefined) return stopList(context.modes.datasets === 'partial');
     return STOPS.filter(stop => (!ids || ids.has(stopGtfs(stop))) && (name === undefined || stopCode(stop) === name)).map(stop => stopObject(stop, context));
-  },
-  stopsByRadius: (args, context) => {
-    const center = { latitude: asNumber(args.lat, NaN), longitude: asNumber(args.lon, NaN) };
-    if (!Number.isFinite(center.latitude) || !Number.isFinite(center.longitude)) throw new GraphQLError('stopsByRadius needs lat and lon');
-    const radius = asNumber(args.radius, 2000);
-    const edges = STOPS.map(stop => ({ stop, straight: distanceMeters(center, at(stop)) })).filter(entry => entry.straight <= radius)
-      .sort((a, b) => a.straight - b.straight).slice(0, Math.max(0, asNumber(args.first, STOPS.length)))
-      .map(({ stop, straight }) => ({ cursor: b64(`stop:${stop.id}`), node: { __typename: 'stopAtDistance', id: b64(`stopAtDistance:${stop.id}`), distance: Math.round(straight * WALK_DETOUR), stop: stopObject(stop, context) } }));
-    return { __typename: 'stopAtDistanceConnection', edges, pageInfo: { hasNextPage: false, hasPreviousPage: false, startCursor: edges[0]?.cursor ?? null, endCursor: edges.at(-1)?.cursor ?? null } };
   },
   /** As live MATO: a case-insensitive prefix of the short name ("4" also returns 40–49 and 4N). */
   routes: (args, context) => {
@@ -336,8 +333,11 @@ const ROOTS: Record<string, (args: Record<string, GraphValue>, context: MatoCont
   alerts: (_args, context) => alertsFor(context).map(alert => alertObject(alert, context)),
 };
 
-/** Which scenario mode governs a request: `plan` when it plans a journey, otherwise `stops`. */
-export function matoArea(fields: readonly Field[]): MatoArea { return fields.some(field => field.name === 'plan') ? 'plan' : 'stops'; }
+/** Which scenario mode governs a request: `plan` when it plans a journey, `datasets` for the whole stop list, otherwise `stops`. */
+export function matoArea(fields: readonly Field[]): MatoArea {
+  if (fields.length === 1 && fields[0]!.name === 'stops' && !Object.keys(fields[0]!.args).length) return 'datasets';
+  return fields.some(field => field.name === 'plan') ? 'plan' : 'stops';
+}
 export function parseMatoRequest(body: unknown): Field[] {
   if (!body || typeof body !== 'object' || typeof (body as { query?: unknown }).query !== 'string') throw new GraphQLError('Expected a JSON body with a query string');
   const { query, variables } = body as { query: string; variables?: unknown };

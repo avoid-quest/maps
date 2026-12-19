@@ -1,17 +1,31 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { StopListPackage } from '../../../src/services/stop-list-build';
 import type { OverpassExport, SurveillancePackage } from '../../../src/services/surveillance-build';
 import type { ZtlFeedPackage } from '../../../src/services/ztl-feed';
 
 /**
- * Stand-ins for the two whole-region data sources. Both are rebuilt from the copies bundled with
- * the app, so an on-device refresh passes the app's "counts did not collapse" check, plus one
- * marked test object each and a database date of today, so a test can see that the refresh happened.
+ * Stand-ins for the whole-region data sources. Each is rebuilt from the copy bundled with the app,
+ * so an on-device refresh passes the app's "counts did not collapse" check, plus one marked test
+ * object each (and a database date of today), so a test can see that the refresh happened.
  */
 const data = (name: string) => JSON.parse(readFileSync(join(__dirname, '../../../src/data', name), 'utf8')) as unknown;
 /** A public point in Piazza Castello, Turin. */
 export const TEST_CAMERA = { id: 9_000_000_001, lat: 45.07095, lon: 7.68525, name: 'Telecamera di prova' };
 export const TEST_GATE = { id: '999', name: 'Varco di prova', lat: 45.0703, lon: 7.6861 };
+/** A stop of another operator than GTT, in the Pellerina park: the bundled list does not have it, a phone's own refresh does. */
+export const TEST_STOP = { gtfsId: '4:999001', code: '999001', name: 'COLLAUDO', lat: 45.0865, lon: 7.64 };
+const VEHICLE = { metro: 'SUBWAY', tram: 'TRAM', bus: 'BUS', rail: 'RAIL' } as const;
+
+/** MATO's whole stop list: every bundled stop and the test stop. Partial is a cut-short answer of a few stops. */
+export function stopList(partial: boolean) {
+  const bundled = data('transit-stops.json') as StopListPackage;
+  const rows = bundled.stops.map(([gtfsId, code, name, x, y, mode, lines]) => {
+    const vehicleMode = mode ? VEHICLE[mode] : null;
+    return { gtfsId, code, name, lat: y / 1e6, lon: x / 1e6, vehicleMode, routes: lines.map(shortName => ({ shortName, mode: vehicleMode })) };
+  });
+  return partial ? rows.slice(0, 40) : [...rows, { ...TEST_STOP, vehicleMode: 'BUS', routes: [{ shortName: 'QA1', mode: 'BUS' }] }];
+}
 
 export function overpassExport(now: number, partial: boolean): OverpassExport {
   const bundled = data('osm-surveillance.json') as SurveillancePackage;

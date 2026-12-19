@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import areaCastello from '../../../tests/fixtures/mato/area-castello.json';
-import { parseAreaStops } from '../../services/mato-transit';
+import { recordedStops } from '../../services/transit-search.test-support';
 import { stopAsPlace } from '../../services/transit-search';
 import { nearestRailPilotStations } from '../../services/transitous-stations';
 import { nearbyRows, nearbyStopSubtitle, stopDescription, stopTitle } from './stop-labels';
 
 const center = { latitude: 45.0709, longitude: 7.6858 };
-const stops = parseAreaStops(areaCastello.data as never).slice(0, 15);
+const stops = recordedStops(areaCastello).slice(0, 15);
 
 test('nearby transport puts the closest MATO stops first and keeps a nearby railway station reachable', () => {
   const rail = nearestRailPilotStations(center, { radiusMeters: 3000 });

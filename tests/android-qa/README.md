@@ -66,7 +66,7 @@ Control routes, on the same port:
 | `GET /__requests?provider=mato` | Request log, optionally for one provider (`photon`, `osrm`, `mato`, `transitous`) |
 | `GET /__scenarios` | Every provider mode and preset |
 
-Each log entry records the provider, path, query, MATO root fields (`operations`, for example `["plan"]`) and GraphQL `variables` (a board's stop ID, the rounded area centre), the mode applied, the status (0 for a dropped connection) and the duration. The log stays in memory, capped at 500 entries. Its queries and variables contain the coordinates the app sent. Use public test points only.
+Each log entry records the provider, path, query, MATO root fields (`operations`, for example `["plan"]`) and GraphQL `variables` (a board's stop ID), the mode applied, the status (0 for a dropped connection) and the duration. The log stays in memory, capped at 500 entries. Its queries and variables contain the coordinates the app sent. Use public test points only.
 
 **Connections.** By default every answer carries `Connection: close` and the socket closes after it, so no test depends on when a client reuses an idle connection. `keepAliveMs` above 0 keeps connections open and closes them from the server after that many idle milliseconds, as production servers do; the `stale-keepalive` preset sets 5000. A client must treat such a dropped idle socket as a reason to reconnect, not as an outage.
 
@@ -123,7 +123,7 @@ Other in-trip times and all headways are fixture choices. Service runs all day, 
   - `delayed` adds +180 s to the trams.
   - `cancelled` cancels the tram 4 leg.
   - `missed-connection` makes the metro arrive two minutes after the tram leaves. The legs then overlap and the app discards that journey with a warning.
-- As on the live server (probed 2026-12-15), a GTT stop's ID is its public code (`gtt:472`), its name has no `Fermata 472 - ` prefix, and metro stations have `code: null` (`gtt:8224`). `stop(id:)` returns the stop with `stoptimesForPatterns` (the next departures of each line and direction), `stoptimesWithoutPatterns`, `routes`, `patterns` and `alerts`. `stopsByRadius` returns a connection of `{ distance, stop }` nodes. `stops(name:)` matches only an exact public code, as live: names find nothing (the live `stopsByName` fails server-side). `routes(name:)` matches the start of the short name, case-insensitively. `route` and `alerts` are also served.
+- As on the live server (probed 2026-12-15), a GTT stop's ID is its public code (`gtt:472`), its name has no `Fermata 472 - ` prefix, and metro stations have `code: null` (`gtt:8224`). `stop(id:)` returns the stop with `stoptimesForPatterns` (the next departures of each line and direction), `stoptimesWithoutPatterns`, `routes`, `patterns` and `alerts`. `stops(name:)` matches only an exact public code, as live: names find nothing (the live `stopsByName` fails server-side). `stops` with no selection is the whole list the app refreshes weekly: every stop of the bundled list plus one marked stop of another operator, governed by the `datasets` mode (`partial` answers a few stops). `routes(name:)` matches the start of the short name, case-insensitively. `route` and `alerts` are also served.
 - Departure times are seconds from `serviceDay`, as OTP defines them: noon minus 12 h, which differs from midnight on DST change days.
   - In `normal`, departures due within 30 minutes are `UPDATED` with a delay of −30 to +120 s. Later departures are `SCHEDULED`.
   - The metro is always `SCHEDULED`, because GTT publishes no metro predictions.
@@ -140,7 +140,7 @@ Other in-trip times and all headways are fixture choices. Service runs all day, 
 
 1. Start the mock on the host. Install the QA APK on an emulator whose clock follows the host. Use the Europe/Rome time zone if the test asserts displayed times.
 2. Before each journey, `POST /__reset` and then `POST /__scenario`. From the host this is `http://127.0.0.1:8787`; from the emulator it is `http://10.0.2.2:8787`.
-3. Drive the UI. Assert the labels for the state the scenario selects, not absolute clock times, because fixtures move with the current time. Also assert the requests the app made: `GET /__requests?provider=mato` shows one `plan` per search, a `stopsByRadius` per newly settled Trasporti area and a `stop` board query per open board and 30-second refresh.
+3. Drive the UI. Assert the labels for the state the scenario selects, not absolute clock times, because fixtures move with the current time. Also assert the requests the app made: `GET /__requests?provider=mato` shows one `plan` per search and a `stop` board query per open board and 30-second refresh. Nearby stops and stop search make no request; `stops` appears only for a refresh of the whole list.
 4. To change behaviour mid-journey, for example to make a retry succeed after an error, post a new scenario and act on the UI.
 
 Simulated GPS positions, permissions and network state remain emulator controls; the device suite below sets them for each scenario. A passing QA run shows how the app handles these provider answers. It says nothing about the live providers' current behaviour or on-device GPS reception.
@@ -211,7 +211,7 @@ The map is drawn by MapLibre outside the accessibility tree, so a few checks rea
 | `directions` | walk, bike and car profiles; swap; destination change; a mode change after a server-closed idle connection |
 | `location` | planner origin with precise, approximate (Android's precise-location dialog refused or accepted), denied, location off and no fix; Android's permission dialog followed by a fix; permission revoked while running |
 | `reliability` | slow route, routing 500 then Riprova, 429 respected for its cooldown, every provider down, airplane-mode cold start and reconnection |
-| `transit` | MATO direct and transfer journeys, cancelled leg, missed connection, boarding stop board and Back; nearby GTT stops, board rows, alerts, line filter, a board going stale offline, a cached board in an offline cold start; Transitous rail board and arrivals |
+| `transit` | MATO direct and transfer journeys, cancelled leg, missed connection, boarding stop board and Back; nearby stops from the list on the device while offline, board rows, alerts, line filter, a board going stale offline, a cached board in an offline cold start; Transitous rail board and arrivals |
 | `lifecycle` | warm resume film without black frames; process death restores the open place |
 | `layout` | compact screen with 2.0× text for search, place, planner and transit |
 | `appearance` | Android dark theme under Sistema; Scuro stored across a restart |
@@ -219,7 +219,7 @@ The map is drawn by MapLibre outside the accessibility tree, so a few checks rea
 | `history` | record, reopen, remove one, switch off, clear; history across a restart; Impostazioni pages and Back; 2.0× text |
 | `layers` | layers switch on from data on the device with no request, state their coverage limit and stay on after a restart; Back from Livelli returns to the map |
 | `personal` | a saved place becomes home with a note and a list, leads Salvati with a list filter and directions, survives a restart and plans from the search shortcut |
-| `data` | **Aggiorna ora** sends one request to each source, refuses a partial answer, puts the rebuilt data in use and keeps them and the switch across a restart |
+| `data` | **Aggiorna ora** sends one request to each source, refuses a partial answer, puts the rebuilt data in use (a stop that only the refreshed list has is found by name with no request) and keeps them and the switch across a restart |
 | `guidance` | car guidance on the recorded car route: countdown, north-up toggle, Interrompi releasing the service and location requests; background and resume; every fix lost (silent providers) and recovered; Back asking before stopping |
 
 The guidance scenarios use the GPS replay tools in `tests/android-qa/gps`: the seed-1 car trace from `generate.ts` (cached under `.local/android-qa/traces/`), played in real time as NMEA by `play.py`. They feed the trace's ground truth rather than its error model, because they check guidance states, not filter quality (`analyze.py` measures that). For GPS loss the providers go silent while the car drives on, as through a tunnel, and fixes resume further along the route. Following a transit trip is listed as `pending` and runs only with `--run-pending`.

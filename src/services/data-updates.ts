@@ -2,7 +2,9 @@ import { romeMoment } from '../domain/rome-calendar';
 import { REFRESHABLE_PACKS } from './data-pack-names';
 import { discardStoredPacks, packRevision, readPack, storePack } from './data-packs';
 import { providerUrl } from './endpoints';
+import { fetchStopList } from './mato-transit';
 import { fetchJSON, fetchResponse } from './network';
+import { acceptableStopList, buildStopList, type StopListPackage } from './stop-list-build';
 import { acceptableUpdate, build, QUERY, type OverpassExport, type SurveillancePackage } from './surveillance-build';
 import { decodeUtf8 } from './utf8';
 import { acceptableFeed, parseAccessControl, ZTL_FEED_PATH, type ZtlFeedPackage } from './ztl-feed';
@@ -57,6 +59,14 @@ const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise
     try { next = parseAccessControl(decodeUtf8(await response.arrayBuffer()), today); } catch { return false; }
     if (!acceptableFeed(next, readPack<ZtlFeedPackage>('ztl-gates'))) return false;
     storePack('ztl-gates', next);
+    return true;
+  },
+  async 'transit-stops'(signal, today) {
+    const answer = await fetchStopList(signal);
+    let next: StopListPackage;
+    try { next = buildStopList(answer, today); } catch { return false; }
+    if (!acceptableStopList(next, readPack<StopListPackage>('transit-stops'))) return false;
+    storePack('transit-stops', next);
     return true;
   },
 };

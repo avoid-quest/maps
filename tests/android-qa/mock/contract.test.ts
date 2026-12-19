@@ -9,10 +9,12 @@ import { parseRoadRoute, planRoutes } from '../../../src/services/routing';
 import { gateData, watchData } from '../../../src/services/surveillance';
 import type { SurveillancePackage } from '../../../src/services/surveillance-build';
 import { searchPlaces } from '../../../src/services/search';
-import { boardDepartures, fetchAreaStops, fetchLineStops, fetchStopBoard, fetchStopByCode } from '../../../src/services/mato-transit';
+import { boardDepartures, fetchLineStops, fetchStopBoard, fetchStopList } from '../../../src/services/mato-transit';
+import { stopByCode, stopsAround } from '../../../src/services/stop-list';
+import type { StopListPackage } from '../../../src/services/stop-list-build';
 import { createTransitousClient, transitousUserAgent } from '../../../src/services/transitous';
 import { getRailPilotStation } from '../../../src/services/transitous-stations';
-import { TEST_CAMERA, TEST_GATE } from './datasets';
+import { TEST_CAMERA, TEST_GATE, TEST_STOP } from './datasets';
 import { startMockServer, type MockServer } from './mock';
 import type { ScenarioRequest } from './scenarios';
 import { advanceMonotonicClock } from './test-clock';
@@ -165,11 +167,8 @@ test('MATO plan fixtures give a direct and a one-transfer journey on GTT lines',
   for (const plan of arriving) assert.ok(plan.arrivalAt! <= deadline && plan.arrivalAt! > deadline - 15 * 60_000, 'arrive-by journeys end just before the requested time');
 });
 
-test('MATO stop fixtures reach nearby stops, boards with predictions and cancellations, codes and lines', async () => {
+test('MATO stop fixtures reach boards with predictions and cancellations, and lines', async () => {
   scenario({ name: 'normal' });
-  const nearby = await fetchAreaStops(CASTELLO);
-  assert.deepEqual(mock.requests('mato').at(-1)?.operations, ['stopsByRadius']);
-  assert.deepEqual(nearby.slice(0, 2).map(stop => stop.id).sort(), ['gtt:471', 'gtt:472']);
   const board = await fetchStopBoard('gtt:472');
   assert.deepEqual([board.stop.code, board.stop.name], ['472', 'CASTELLO']);
   assert.ok(boardDepartures(board).length > 0);
@@ -179,8 +178,6 @@ test('MATO stop fixtures reach nearby stops, boards with predictions and cancell
   scenario({ name: 'stops-no-realtime' });
   assert.ok((await fetchStopBoard('gtt:253')).departures.every(row => row.state === 'scheduled'));
   scenario({ name: 'normal' });
-  assert.equal((await fetchStopByCode('472'))?.id, 'gtt:472');
-  assert.equal(await fetchStopByCode('99999'), null);
   const line = await fetchLineStops('13');
   assert.deepEqual([line?.id, line?.mode], ['gtt:13U', 'tram']);
   assert.ok(line!.stops.some(item => item.stop.id === 'gtt:471'));
@@ -247,15 +244,17 @@ test('the mock answers the app’s MATO stop queries in the shapes recorded from
   }) as typeof fetch;
   try {
     scenario({ name: 'normal' });
-    await fetchAreaStops(CASTELLO);
+    await fetchStopList(new AbortController().signal);
     await fetchStopBoard('gtt:472');
     await fetchLineStops('4');
   } finally { globalThis.fetch = realFetch; }
   const answer = (operation: string) => answers.find(item => item.query.includes(operation))!.data;
-  const cases: [string, unknown][] = [['area-castello', answer('stopsByRadius')], ['board-472', answer('stoptimesForPatterns')],
-    ['routes-4', answer('routes(name')], ['route-4U', answer('route(id')]];
-  for (const [file, served] of cases) {
-    const live = shape(recorded(file).data); const mocked = shape(served);
+  // The whole list has the stops of a recorded area answer, without the walk to each.
+  const listed = { stops: (recorded('area-castello').data as { stopsByRadius: { edges: { node: { stop: unknown } }[] } }).stopsByRadius.edges.map(edge => edge.node.stop) };
+  const cases: [string, unknown, unknown][] = [['stop list', listed, answer('{ stops {')], ['board-472', recorded('board-472').data, answer('stoptimesForPatterns')],
+    ['routes-4', recorded('routes-4').data, answer('routes(name')], ['route-4U', recorded('route-4U').data, answer('route(id')]];
+  for (const [file, recording, served] of cases) {
+    const live = shape(recording); const mocked = shape(served);
     for (const [path, types] of live) {
       assert.ok(mocked.has(path), `${file}: the mock omits ${path}`);
       const liveTypes = [...types].filter(type => type !== 'null'); const mockTypes = [...mocked.get(path)!].filter(type => type !== 'null');
@@ -269,23 +268,26 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   const storage = { async getItem(key: string) { return memory.get(key) ?? null; }, async setItem(key: string, value: string) { memory.set(key, value); } };
   const bundled = readPack<SurveillancePackage>('osm-surveillance');
   const seedDay = bundled.retrievedAt;
-  // Long after the bundled copies were retrieved, so both are due.
+  // Long after the bundled copies were retrieved, so all are due.
   let clock = Date.parse(seedDay) + 30 * 86_400_000;
   const updates = createDataUpdates(() => clock);
   await updates.initialize(storage, 'test');
   const before = { cameras: watchData().cameras.length, gates: gateData().gates.length };
+  const seedStops = readPack<StopListPackage>('transit-stops');
+  const listedStops = () => readPack<StopListPackage>('transit-stops').stops.length;
 
   // A server error, a fraction of the data with a 200 and a cut-off body all keep the copies in use.
   // (An answer that is not the feed at all counts as answered-but-refused for the XML source.)
-  const refused = async (name: string, extract: string, feed: string) => {
+  const refused = async (name: string, extract: string, feed: string, stops: string) => {
     scenario({ name });
-    assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': extract, 'ztl-gates': feed }, name);
+    assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': extract, 'ztl-gates': feed, 'transit-stops': stops }, name);
     assert.deepEqual({ cameras: watchData().cameras.length, gates: gateData().gates.length }, before, name);
     assert.equal(watchData().retrievedAt, seedDay, name);
+    assert.equal(readPack<StopListPackage>('transit-stops'), seedStops, name);
   };
-  await refused('datasets-error', 'failed', 'failed');
+  await refused('datasets-error', 'failed', 'failed', 'failed');
   // After a source did not answer, the app waits a day before trying again on its own; a manual refresh does not wait.
-  const idle = { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped' };
+  const idle = { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped', 'transit-stops': 'skipped' };
   assert.deepEqual(await updates.refresh(), idle);
   // Leaving the app cancels a refresh, asked for or not. That is not a failed attempt: the next visit tries again.
   clock += 2 * 86_400_000;
@@ -308,8 +310,8 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   await updates.setAutomatic(true);
 
   // An answer the checks refuse would be refused again tomorrow: the app asks again in a week, not daily.
-  await refused('datasets-partial', 'kept', 'kept');
-  await refused('datasets-malformed', 'failed', 'kept');
+  await refused('datasets-partial', 'kept', 'kept', 'kept');
+  await refused('datasets-malformed', 'failed', 'kept', 'failed');
   clock += 2 * 86_400_000;
   assert.deepEqual(await updates.refresh(), idle);
   clock += 6 * 86_400_000;
@@ -319,11 +321,19 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   const revision = updates.getSnapshot().revision;
   const asked = updates.refresh({ manual: true });
   await updates.setAutomatic(false);
-  assert.deepEqual(await asked, { 'osm-surveillance': 'updated', 'ztl-gates': 'updated' });
+  const refreshed = { 'osm-surveillance': 'updated', 'ztl-gates': 'updated', 'transit-stops': 'updated' };
+  assert.deepEqual(await asked, refreshed);
   await updates.setAutomatic(true);
   assert.notEqual(updates.getSnapshot().revision, revision, 'views built from the old copy rebuild');
-  const requests = mock.requests().slice(-2);
-  assert.deepEqual(requests.map(entry => [entry.provider, entry.method, entry.path, entry.query]), [['overpass', 'POST', '/api/interpreter', ''], ['torino5t', 'GET', '/get_access_control', '']]);
+  const requests = mock.requests().slice(-3);
+  assert.deepEqual(requests.map(entry => [entry.provider, entry.method, entry.path, entry.query]), [['overpass', 'POST', '/api/interpreter', ''], ['torino5t', 'GET', '/get_access_control', ''],
+    ['mato', 'POST', '/routing/v1/routers/mat/index/graphql', '']]);
+  assert.deepEqual([requests[2]!.operations, requests[2]!.variables ?? {}], [['stops'], {}], 'the stop list is asked for whole, naming no place');
+  // The bundled list holds GTT's stops; the phone's own copy has every operator's, and nearby stops read it at once.
+  assert.ok(seedStops.stops.every(row => row[0].startsWith('gtt:')) && stopByCode('472'));
+  assert.equal(listedStops(), seedStops.stops.length + 1);
+  assert.deepEqual(stopsAround({ latitude: TEST_STOP.lat, longitude: TEST_STOP.lon }, 50).map(stop => [stop.id, stop.name, stop.lines]), [[TEST_STOP.gtfsId, TEST_STOP.name, ['QA1']]]);
+  assert.notEqual(readPack<StopListPackage>('transit-stops').retrievedAt, seedStops.retrievedAt);
   const data = watchData();
   assert.equal(data.cameras.length, before.cameras + 1);
   assert.equal(data.cameras.find(camera => camera.id === TEST_CAMERA.id)?.name, TEST_CAMERA.name);
@@ -343,13 +353,14 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.deepEqual(await updates.refresh(), idle);
   assert.equal(mock.requests().length, count, 'no automatic request for fresh copies or while the switch is off');
   assert.ok(await updates.setAutomatic(true));
-  assert.deepEqual(await updates.refresh(), { 'osm-surveillance': 'updated', 'ztl-gates': 'updated' }, 'a week later the copies are refreshed again');
+  assert.deepEqual(await updates.refresh(), refreshed, 'a week later the copies are refreshed again');
   assert.ok(await updates.setAutomatic(false));
   assert.equal(JSON.parse(memory.get(DATA_UPDATES_KEY)!).automatic, false);
   // A newer app brings its own bundled copies and starts from them.
   const upgraded = createDataUpdates(() => clock);
   await upgraded.initialize(storage, 'newer');
   assert.equal(watchData().cameras.length, before.cameras);
+  assert.equal(listedStops(), seedStops.stops.length);
   assert.equal(upgraded.getSnapshot().automatic, false, 'the choice survives the update');
   // An unreadable choice stays off through a manual refresh: only the switch turns automatic requests back on.
   memory.set(DATA_UPDATES_KEY, '{');
@@ -358,5 +369,5 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.equal(unreadable.getSnapshot().automatic, false);
   await unreadable.refresh({ manual: true });
   assert.deepEqual([JSON.parse(memory.get(DATA_UPDATES_KEY)!).automatic, JSON.parse(memory.get(DATA_UPDATES_KEY)!).app], [false, 'newer']);
-  discardStoredPacks(['osm-surveillance', 'ztl-gates']);
+  discardStoredPacks(['osm-surveillance', 'ztl-gates', 'transit-stops']);
 });

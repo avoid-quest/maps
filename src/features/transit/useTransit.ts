@@ -17,7 +17,7 @@ import type { DeviceLocation } from '../map/useDeviceLocation';
 import type { MapCamera } from '../map/useMapCamera';
 import type { NavigationModel } from '../navigation/useNavigation';
 import { boardingCheckAt, followBoarding } from '../navigation/transit-follow';
-import { useAreaStops, type AreaStops } from './useAreaStops';
+import { useAreaStops } from './useAreaStops';
 import { useProviderBoard, type ProviderBoardState } from './useProviderBoard';
 import { useStopBoard, type StopBoardState } from './useStopBoard';
 
@@ -30,7 +30,6 @@ const NEARBY_LIMIT = 15;
 export interface Transit {
   /** MATO stops around the settled map centre, while Trasporti is open. */
   nearbyStops: Stop[];
-  nearby: Pick<AreaStops, 'loading' | 'error' | 'fetchedAt' | 'retry'>;
   /** The stop whose board is open, if any. */
   stop: Stop | null;
   board: StopBoardState;
@@ -93,11 +92,9 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     return () => clearTimeout(timer);
   }, []);
   const showingNearby = tasks.state.root.kind === 'transit' && appActive;
-  // The settled map centre: a pan refreshes the list once the map stops, never per frame.
+  // The settled map centre: a pan reads the list again once the map stops, never per frame.
   const area = useAreaStops(showingNearby ? camera.viewCenter : null);
-  const nearbyStops = useMemo(() => area.stops.slice(0, NEARBY_LIMIT), [area.stops]);
-  const { loading, error, fetchedAt, retry } = area;
-  const nearby = useMemo(() => ({ loading, error, fetchedAt, retry }), [loading, error, fetchedAt, retry]);
+  const nearbyStops = useMemo(() => area.slice(0, NEARBY_LIMIT), [area]);
   const center = camera.viewCenter;
   const nearbyStations = useMemo(() => showingNearby ? nearestRailPilotStations(center, { radiusMeters: 3000, limit: 3 }) : [], [showingNearby, center]);
   const stop = boardStop(tasks.state);
@@ -193,7 +190,7 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     camera.focus(next.coordinate);
   }, [camera, location, dispatch, getState, boardDepth, navigationVisible]);
   return {
-    nearbyStops, nearby, stop, board, stopLines, boardLine, filters, selectBoardLine,
+    nearbyStops, stop, board, stopLines, boardLine, filters, selectBoardLine,
     follow: { leg: followLeg, stop: followStop, board: followBoard },
     nearbyStations, rail: { station, event: railEvent, paused: !requestedRail, setEvent: chooseRailEvent, board: railBoard }, consent, acceptTransitous, openStation,
     savedTravel: snapshot, stopsBusy, savedStop, mutateSavedStops, openStop, openJourneyStop, suspend };

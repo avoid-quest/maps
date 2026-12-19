@@ -1,16 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import areaCastello from '../../tests/fixtures/mato/area-castello.json';
-import areaPortaNuova from '../../tests/fixtures/mato/area-porta-nuova.json';
 import board472 from '../../tests/fixtures/mato/board-472.json';
 import board8225 from '../../tests/fixtures/mato/board-8225.json';
 import route4 from '../../tests/fixtures/mato/route-4U.json';
 import routes4 from '../../tests/fixtures/mato/routes-4.json';
 import nameError from '../../tests/fixtures/mato/stops-by-name-error.json';
-import {
-  areaKey, boardDepartures, fetchAreaStops, fetchStopBoard, parseAreaStops, parseLineMatches, parseLineStops,
-  parseStopBoard, roundedArea, serviceDate,
-} from './mato-transit';
+import { boardDepartures, fetchStopBoard, fetchStopList, parseLineMatches, parseLineStops, parseStopBoard, serviceDate } from './mato-transit';
 import { matoGraphqlUrl } from './endpoints';
 import { ServiceError } from './network';
 
@@ -24,26 +19,6 @@ function boardWith(change: (rows: Stoptime[]) => void) {
   change(data.data.stop.stoptimesForPatterns.find(item => item.pattern.code === 'gtt:13U:0:01')!.stoptimes);
   return parseStopBoard(data.data as never, FETCHED);
 }
-
-test('nearby stops are MATO stops nearest by walk, with public codes, sorted lines and the leading mode', () => {
-  const stops = parseAreaStops(areaCastello.data as never);
-  assert.equal(stops.length, 24);
-  assert.deepEqual(stops.slice(0, 3).map(stop => [stop.id, stop.code, stop.name, stop.distanceMeters]),
-    [['gtt:471', '471', 'CASTELLO', 193], ['gtt:472', '472', 'CASTELLO', 217], ['gtt:409', '409', 'CASTELLO CAP', 252]]);
-  const castello = stops[1]!;
-  assert.deepEqual(castello.lines.slice(0, 7), ['13', '13+', '15', '55', '56', '3990', 'N04']);
-  assert.equal(castello.mode, 'tram', 'trams outrank buses at a shared stop');
-  assert.equal(stops.find(stop => stop.id === '4:45138')?.code, '45138', 'other operators in MATO are listed too');
-});
-
-test('a stop listed twice keeps its shorter walk; rail and code-less stops stay with Transitous', () => {
-  const stops = parseAreaStops(areaPortaNuova.data as never);
-  assert.deepEqual(stops.filter(stop => stop.id === 'gtt:39').map(stop => stop.distanceMeters), [70]);
-  assert.ok(!stops.some(stop => stop.id.startsWith('2:')));
-  assert.ok(stops.some(stop => stop.id === '3:000253'));
-  assert.equal(stops.find(stop => stop.id === 'gtt:3492')?.mode, 'tram');
-  assert.throws(() => parseAreaStops({ stopsByRadius: { edges: 'x' } }), ServiceError);
-});
 
 test('a recorded board has timetable rows in Europe/Rome service days, operators and route colours', () => {
   const board = parseStopBoard(board472.data as never, FETCHED);
@@ -139,11 +114,6 @@ test('a line is chosen by its exact public name, with each stop’s published di
   assert.ok(line.stops.some(item => item.directions.length === 2), 'shared stops serve both directions');
 });
 
-test('a rounded centre is about 100 m, the only position MATO receives', () => {
-  assert.deepEqual(roundedArea({ latitude: 45.070349, longitude: 7.685612 }), { latitude: 45.07, longitude: 7.686 });
-  assert.equal(areaKey({ latitude: 45.0704, longitude: 7.6851 }), '45.070,7.685');
-});
-
 function mockFetch(answer: (body: { query: string; variables: Record<string, unknown> }) => unknown) {
   const calls: { url: string; body: { query: string; variables: Record<string, unknown> }; signal: AbortSignal }[] = [];
   const original = globalThis.fetch;
@@ -157,8 +127,8 @@ function mockFetch(answer: (body: { query: string; variables: Record<string, unk
   return { calls, restore: () => { globalThis.fetch = original; } };
 }
 
-test('requests carry only a rounded centre or a stop ID, share one flight per key and honour each caller’s cancel', async () => {
-  const mock = mockFetch(body => body.query.includes('stopsByRadius') ? areaCastello : board472);
+test('requests carry a stop ID or nothing at all, share one flight per key and honour each caller’s cancel', async () => {
+  const mock = mockFetch(body => body.query.includes('stops {') ? { data: { stops: [] } } : board472);
   try {
     const before = Math.floor(Date.now() / 1000);
     const [first, second] = await Promise.all([fetchStopBoard('gtt:472'), fetchStopBoard('gtt:472')]);
@@ -169,8 +139,8 @@ test('requests carry only a rounded centre or a stop ID, share one flight per ke
     assert.deepEqual(Object.keys(mock.calls[0]!.body.variables).sort(), ['id', 'start']);
     assert.equal(mock.calls[0]!.body.variables.id, 'gtt:472');
     assert.ok(Math.abs(Number(mock.calls[0]!.body.variables.start) - (before - 120)) <= 2, 'a just-departed vehicle is still requested');
-    await fetchAreaStops({ latitude: 45.0709873, longitude: 7.6858421 });
-    assert.deepEqual(mock.calls[1]!.body.variables, { lat: 45.071, lon: 7.686 });
+    assert.deepEqual(await fetchStopList(new AbortController().signal), { stops: [] });
+    assert.deepEqual(mock.calls[1]!.body, { query: '{ stops { gtfsId code name lat lon vehicleMode routes { shortName mode } } }', variables: {} }, 'the whole list names no place');
     const leaving = new AbortController();
     const staying = fetchStopBoard('gtt:471');
     const cancelled = fetchStopBoard('gtt:471', leaving.signal);
@@ -193,6 +163,6 @@ test('requests carry only a rounded centre or a stop ID, share one flight per ke
 test('GraphQL errors are a provider failure, never an empty answer', async () => {
   const mock = mockFetch(() => nameError);
   try {
-    await assert.rejects(fetchAreaStops({ latitude: 45.1, longitude: 7.7 }), (error: unknown) => error instanceof ServiceError && error.kind === 'unavailable');
+    await assert.rejects(fetchStopList(new AbortController().signal), (error: unknown) => error instanceof ServiceError && error.kind === 'unavailable');
   } finally { mock.restore(); }
 });

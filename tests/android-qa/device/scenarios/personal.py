@@ -128,7 +128,7 @@ def home_note_list(ctx):
     ctx.check(app.destination() == "Museo Egizio", f"The home shortcut planned to {app.destination()!r}")
 
 
-@scenario("data.manual_refresh_replaces_only_whole_answers", "data", "Aggiorna ora rebuilds the camera and gate data on the device and refuses a partial answer")
+@scenario("data.manual_refresh_replaces_only_whole_answers", "data", "Aggiorna ora rebuilds the camera, gate and stop data on the device and refuses a partial answer")
 def manual_refresh(ctx):
     ui, app, mock = ctx.ui, ctx.app, ctx.mock
     # Switched off, the explicit refresh below still works: a tap is a choice.
@@ -143,14 +143,28 @@ def manual_refresh(ctx):
     ui.tap(app.scroll_sheet_to(REFRESH, clickable=True))
     mock.wait_request("overpass", since, status=200)
     mock.wait_request("torino5t", since, status=200)
-    app.scroll_sheet_to(r"Telecamere e controlli: risposta incompleta, restano i dati di prima\. Varchi ZTL: risposta incompleta, restano i dati di prima\.")
+    mock.wait_request("mato", since, operation="stops", status=200, timeout=40)
+    app.scroll_sheet_to(r"Telecamere e controlli: risposta incompleta, restano i dati di prima\. Varchi ZTL: risposta incompleta, restano i dati di prima\. "
+                        r"Fermate: risposta incompleta, restano i dati di prima\.")
     mock.scenario("normal")
     since = mock.mark()
     ui.tap(app.scroll_sheet_to(REFRESH, clickable=True))
     mock.wait_request("overpass", since, status=200)
     mock.wait_request("torino5t", since, status=200)
+    mock.wait_request("mato", since, operation="stops", status=200, timeout=40)
+    # The phone rebuilds a list of thousands of stops before the row offers a refresh again.
+    ui.wait(REFRESH, timeout=60)
     app.scroll_sheet_to(literal("Dati aggiornati."))
-    ctx.check(mock.count("overpass", since) == 1 and mock.count("torino5t", since) == 1, "A refresh must send one request to each source")
+    ctx.check(mock.count("overpass", since) == 1 and mock.count("torino5t", since) == 1 and mock.count("mato", since) == 1,
+              "A refresh must send one request to each source")
+    app.to_map()
+    # The mock adds one stop of another operator: a stop asked for by name is found anywhere in town, with no request.
+    since = mock.mark()
+    app.open_search()
+    ui.type("fermata collaudo")
+    ui.wait(r".*COLLAUDO.*Fermata 999001.*|.*999001.*COLLAUDO.*", timeout=20)
+    mock.assert_not_called("mato", since, why="for a stop name")
+    ui.back()
     app.to_map()
     # The mock adds one marked camera and one marked gate to the bundled data.
     _open_layers(ctx)

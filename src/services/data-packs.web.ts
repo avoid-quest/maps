@@ -13,6 +13,7 @@ const packs: Record<DataPack, () => unknown> = {
   'italian-towns': () => require('../data/italian-towns.json'),
   'osm-surveillance': () => require('../data/osm-surveillance.json'),
   'ztl-gates': () => require('../data/ztl-gates.json'),
+  'transit-stops': () => require('../data/transit-stops.json'),
 };
 
 const refreshed = new Map<DataPack, unknown>();
