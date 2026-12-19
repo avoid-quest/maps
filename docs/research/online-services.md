@@ -125,7 +125,7 @@ Added 2026-12-19. The surveillance extract and Turin's ZTL gate file are bundled
 
 | Source | Request | Size (measured 2026-12-19) |
 |---|---|---|
-| Overpass API, `https://overpass-api.de/api/interpreter` | `POST` with the fixed query in [`surveillance-build.ts`](../../src/services/surveillance-build.ts): a fixed rectangle and tag filters | 396,528 bytes of JSON |
+| Overpass API, `https://ovp.dresel.systems/api/interpreter` | `POST` with the fixed query in [`surveillance-build.ts`](../../src/services/surveillance-build.ts): a fixed rectangle and tag filters | 371,899 bytes of JSON in 3.5 s; its database was about a day behind |
 | City of Turin / 5T open data, `https://opendata.5t.torino.it/get_access_control` | `GET`, no parameters | 6,075 bytes of XML, `Cache-Control: max-age=3600` |
 
 Both carry the app's User-Agent and no cookies, identifiers or position.
@@ -136,7 +136,7 @@ Both carry the app's User-Agent and no cookies, identifiers or position.
 
 **Dates.** The app shows the date of the data, not of the download: the OpenStreetMap database date for the extract, and for the gates the date the municipality's file declares. On 2026-12-19 that file stated `generation_time="2024-04-01"` and validity until 2024-12-31, with 30 gates and weekday hours 07:30–10:30 for ZTL Centrale only; the municipality's page counts more camera points than the file lists. The app repeats those dates and says the file can be out of date.
 
-**Terms.** Overpass data are OpenStreetMap under ODbL 1.0; the main instance is a shared public service, and a weekly request of this size is well inside ordinary use. The 5T feed is published under the Italian Open Data License 2.0, which asks for the source and the licensor to be named; **Fonti e licenze** carries both, with the full licence text. Neither service guarantees availability.
+**Terms.** Overpass data are OpenStreetMap under ODbL 1.0. The app asks the Europe instance run by dresel.systems, which the [OpenStreetMap wiki's list of public instances](https://wiki.openstreetmap.org/wiki/Overpass_API) (read 2026-12-19) gives as free to use without a key, with at most four parallel queries per address and a request to send a User-Agent that identifies the app, which the app does. Until 2026-12-19 it asked the main instance, `overpass-api.de`; the same page says that server is for the OpenStreetMap community and strongly discourages use by apps that only read OpenStreetMap data, so the app no longer uses it. The bundled copy comes from a one-off manual query. An instance whose database is older than the copy in use is refused by the date check, and the copy stays. The 5T feed is published under the Italian Open Data License 2.0, which asks for the source and the licensor to be named; **Fonti e licenze** carries both, with the full licence text. Neither service guarantees availability.
 
 **Not measured on a phone.** The refresh was exercised on an emulator against the local mock, including the on-device rebuild, the weekly schedule and the switch. A request from a physical device to the public Overpass instance, its latency on a mobile connection and its behaviour under load were not.
 

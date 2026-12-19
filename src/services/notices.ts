@@ -20,7 +20,7 @@ export function providerNotices(revision?: unknown) {
     },
     {
       name: 'Telecamere, controlli e ZTL',
-      text: 'Telecamere, lettori di targhe, autovelox, controlli al semaforo e ZTL mappati dai volontari di OpenStreetMap (© OpenStreetMap contributors · ODbL 1.0), estratti con Overpass; la data è indicata in Livelli. Dati incompleti: dove manca un simbolo possono esserci telecamere o controlli non mappati, e per ZTL e limiti valgono i cartelli. I livelli e gli avvisi sul percorso sono calcolati sul dispositivo. Con gli aggiornamenti automatici attivi, circa ogni settimana e solo con l’app aperta, il telefono ripete la stessa richiesta a overpass-api.de, uguale per tutti: il servizio vede l’indirizzo IP e l’ora, non la posizione.',
+      text: 'Telecamere, lettori di targhe, autovelox, controlli al semaforo e ZTL mappati dai volontari di OpenStreetMap (© OpenStreetMap contributors · ODbL 1.0), estratti con Overpass; la data è indicata in Livelli. Dati incompleti: dove manca un simbolo possono esserci telecamere o controlli non mappati, e per ZTL e limiti valgono i cartelli. I livelli e gli avvisi sul percorso sono calcolati sul dispositivo. Con gli aggiornamenti automatici attivi, circa ogni settimana e solo con l’app aperta, il telefono ripete la stessa richiesta a un server Overpass pubblico (ovp.dresel.systems), uguale per tutti: il servizio vede l’indirizzo IP e l’ora, non la posizione.',
       url: `https://github.com/avoid-quest/maps/blob/${ref}/docs/development/osm-surveillance.md`,
     },
     {
