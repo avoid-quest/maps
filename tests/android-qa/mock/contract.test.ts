@@ -413,3 +413,30 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.deepEqual([JSON.parse(memory.get(DATA_UPDATES_KEY)!).automatic, JSON.parse(memory.get(DATA_UPDATES_KEY)!).app], [false, 'newer']);
   discardStoredPacks(['osm-surveillance', 'ztl-gates', 'transit-stops']);
 });
+
+test('leaving the app while the fetched stop list is being read stops the read and keeps the list in use', async () => {
+  const memory = new Map<string, string>();
+  const storage = { async getItem(key: string) { return memory.get(key) ?? null; }, async setItem(key: string, value: string) { memory.set(key, value); } };
+  const clock = Date.parse(readPack<StopListPackage>('transit-stops').retrievedAt) + 30 * 86_400_000;
+  const updates = createDataUpdates(() => clock);
+  await updates.initialize(storage, 'test');
+  const seedStops = readPack<StopListPackage>('transit-stops');
+  scenario({ name: 'normal' });
+  const sent = mock.requests().length;
+  // The list is read a few hundred stops at a time, with a pause after each slice: the app is left at the third.
+  let pauses = 0;
+  const timer = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms?: number) => {
+    if (!ms && mock.requests().slice(sent).some(entry => entry.operations?.includes('stops')) && ++pauses === 3) updates.cancel();
+    return timer(run, ms);
+  }) as typeof setTimeout;
+  try {
+    assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': 'updated', 'ztl-gates': 'updated', 'transit-stops': 'skipped' });
+  } finally { globalThis.setTimeout = timer; }
+  assert.equal(pauses, 3, 'no slice was read after the app was left');
+  assert.equal(readPack<StopListPackage>('transit-stops'), seedStops);
+  // Not an answer and not a failed attempt: the next visit asks again.
+  const stored = JSON.parse(memory.get(DATA_UPDATES_KEY)!);
+  assert.deepEqual([stored.checkedAt['transit-stops'], stored.attemptedAt['transit-stops'], stored.checkedAt['ztl-gates']], [undefined, undefined, clock]);
+  discardStoredPacks(['osm-surveillance', 'ztl-gates', 'transit-stops']);
+});

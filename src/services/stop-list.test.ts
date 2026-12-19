@@ -34,6 +34,11 @@ test('the phone reads a fetched list a few hundred stops at a time and gets the 
   } finally { globalThis.setTimeout = timer; }
   assert.ok(pauses >= 3, `paused ${pauses} times`);
   await assert.rejects(buildStopListInSlices({ stops: 'x' }, '2026-12-19'));
+  // Cancelled between two slices, the read stops instead of finishing the list.
+  const leaving = new AbortController();
+  const cut = buildStopListInSlices(many, '2026-12-19', leaving.signal);
+  leaving.abort();
+  await assert.rejects(cut, { name: 'AbortError' });
 });
 
 test('a fetched list is refused when it lost a fifth of its stops or GTT’s', () => {

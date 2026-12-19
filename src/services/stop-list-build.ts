@@ -31,12 +31,14 @@ export function buildStopList(data: unknown, retrievedAt: string, feeds?: readon
  * The same build for the phone, a few hundred stops at a time with a pause between: reading
  * thousands of stops in one go would hold the interface for seconds.
  */
-export async function buildStopListInSlices(data: unknown, retrievedAt: string): Promise<StopListPackage> {
+export async function buildStopListInSlices(data: unknown, retrievedAt: string, signal?: AbortSignal): Promise<StopListPackage> {
   const steps = stopListSteps(data, retrievedAt);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
     await new Promise(resolve => setTimeout(resolve, 0));
+    // A refresh the user left or switched off stops here instead of finishing a list nobody asked for.
+    if (signal?.aborted) throw Object.assign(new Error('Request cancelled'), { name: 'AbortError' });
   }
 }
 

@@ -7,7 +7,7 @@ import { watchData } from '../../services/surveillance';
 import { mapColorsFor, mapStyleFor } from '../../theme/map-style';
 import { CYCLEWAY_LAYER, nextStopsWindow, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, STOPS_LAYER_HIDE_ZOOM, STOPS_LAYER_RADIUS_METERS, STOPS_LAYER_SHOW_ZOOM, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
 
-const off: MapOverlays = { saved: [], parking: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
+const off: MapOverlays = { saved: [], parking: [], stops: null, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
 
 test('a hidden layer reads no data, and each layer reads only its own pack', () => {
   // Other test files share this process and may have read packs already: compare with the start.
@@ -47,9 +47,6 @@ test('the stops layer windows around the viewport from zoom 13.5 and keeps one s
   assert.equal(local.features[0]!.id, undefined, 'no duplicate top-level feature id');
   assert.ok(PRESSABLE_OVERLAYS.includes('overlay-stops'));
   assert.equal(overlayData({ ...off, stops: first })['overlay-stops'], local, 'same window reuses the built collection');
-
-  const all = overlayData({ ...off, stops: true })['overlay-stops']!;
-  assert.ok(all.features.length > 15_000);
 });
 
 test('car parks are drawn only from an answer in hand, labelled with their free spaces', () => {

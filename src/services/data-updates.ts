@@ -3,7 +3,7 @@ import { REFRESHABLE_PACKS } from './data-pack-names';
 import { discardStoredPacks, packRevision, peekPack, preloadPack, readPack, storePack } from './data-packs';
 import { providerUrl } from './endpoints';
 import { fetchStopList } from './mato-transit';
-import { fetchJSON, fetchResponse } from './network';
+import { checkAbort, fetchJSON, fetchResponse } from './network';
 import { acceptableStopList, buildStopListInSlices, type StopListPackage } from './stop-list-build';
 import { acceptableUpdate, build, QUERY, type OverpassExport, type SurveillancePackage } from './surveillance-build';
 import { decodeUtf8 } from './utf8';
@@ -43,15 +43,19 @@ const OVERPASS_PATH = '/api/interpreter';
  */
 async function applyUpdate<Raw, Pack>(
   id: DatasetId,
+  signal: AbortSignal,
   fetchRaw: () => Promise<Raw>,
   parse: (raw: Raw) => Pack | null | Promise<Pack | null>,
   accept: (next: Pack, previous: Pack) => boolean,
 ): Promise<boolean> {
   const raw = await fetchRaw();
   let next: Pack | null;
-  try { next = await parse(raw); } catch { return false; }
+  // A malformed answer is refused. Leaving the app or switching updates off mid-read is a cancellation instead.
+  try { next = await parse(raw); } catch { checkAbort(signal); return false; }
   if (!next) return false;
   await preloadPack(id);
+  // A cancelled refresh replaces nothing: the last check comes right before the copy in use changes.
+  checkAbort(signal);
   if (!accept(next, readPack<Pack>(id))) return false;
   await storePack(id, next);
   return true;
@@ -65,7 +69,7 @@ async function applyUpdate<Raw, Pack>(
  */
 const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise<boolean>> = {
   'osm-surveillance': (signal, today) => applyUpdate<OverpassExport, SurveillancePackage>(
-    'osm-surveillance',
+    'osm-surveillance', signal,
     () => fetchJSON<OverpassExport>(providerUrl('overpass', OVERPASS_PATH), {
       method: 'POST', signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `data=${encodeURIComponent(QUERY)}`,
     }, 'overpass'),
@@ -74,15 +78,15 @@ const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise
     acceptableUpdate,
   ),
   'ztl-gates': (signal, today) => applyUpdate<ArrayBuffer, ZtlFeedPackage>(
-    'ztl-gates',
+    'ztl-gates', signal,
     async () => (await fetchResponse(providerUrl('torino5t', ZTL_FEED_PATH), { signal })).arrayBuffer(),
     buffer => parseAccessControl(decodeUtf8(buffer), today),
     acceptableFeed,
   ),
   'transit-stops': (signal, today) => applyUpdate<Record<string, unknown>, StopListPackage>(
-    'transit-stops',
+    'transit-stops', signal,
     () => fetchStopList(signal),
-    answer => buildStopListInSlices(answer, today),
+    answer => buildStopListInSlices(answer, today, signal),
     acceptableStopList,
   ),
 };
