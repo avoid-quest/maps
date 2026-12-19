@@ -34,6 +34,10 @@ export function stopsAround(center: Coordinate, radiusMeters: number, limit = In
   return found.sort((a, b) => a.meters - b.meters || (a.stop.id < b.stop.id ? -1 : 1)).slice(0, limit).map(item => item.stop);
 }
 
+/** Every listed stop, for the map layer. */
+export const listedStops = (): readonly Stop[] => load().stops;
+export const listedStop = (id: string): Stop | null => load().byId.get(id) ?? null;
+
 /** A GTT stop by the public code printed at the stop, when the list on the device knows it. */
 export function stopByCode(code: string): Stop | null {
   return /^\d{1,6}$/.test(code) ? load().byId.get(`gtt:${code}`) ?? null : null;
