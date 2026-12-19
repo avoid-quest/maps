@@ -70,3 +70,40 @@ test('dataUpdates seeds bundled dates once so subsequent fresh launches skip rea
   `], { cwd: __dirname, encoding: 'utf8', env: { ...process.env, STORED: probe.stdout.trim() } });
   assert.equal(second.status, 0, second.stderr);
 });
+
+test('the phone keeps the copy in use when a refresh is cancelled while the new file is being written', () => {
+  // The phone's own store, on a file system held in memory.
+  const probe = spawnSync(process.execPath, ['-e', `
+    import assert from 'node:assert/strict';
+    import { mock } from 'bun:test';
+    const files = new Map();
+    let written; const wrote = new Promise(resolve => { written = resolve; });
+    let release; const held = new Promise(resolve => { release = resolve; });
+    class Entry {
+      constructor(...parts) { this.uri = parts.map(part => part.uri ?? part).join('/'); }
+      get exists() { return files.has(this.uri); }
+      textSync() { return files.get(this.uri); }
+      async text() { return files.get(this.uri); }
+      delete() { files.delete(this.uri); }
+    }
+    mock.module('expo-file-system', () => ({ Directory: Entry, File: Entry, Paths: { document: 'doc' } }));
+    mock.module('expo-file-system/legacy', () => ({
+      async makeDirectoryAsync() {},
+      async writeAsStringAsync(uri, text) { files.set(uri, text); written(); await held; },
+      async moveAsync({ from, to }) { files.set(to, files.get(from)); files.delete(from); },
+      async deleteAsync(uri) { files.delete(uri); },
+    }));
+    const { peekPack, storePack } = await import('./data-packs.native.ts');
+    const leaving = new AbortController();
+    const stored = storePack('ztl-gates', { zones: [] }, leaving.signal);
+    await wrote;
+    leaving.abort();
+    release();
+    await assert.rejects(stored, { name: 'AbortError' });
+    assert.deepEqual([...files.keys()], [], 'nothing replaced and no temporary file left');
+    assert.equal(peekPack('ztl-gates'), undefined);
+    await storePack('ztl-gates', { zones: [] }, new AbortController().signal);
+    assert.deepEqual([[...files.keys()], peekPack('ztl-gates')], [['doc/avoid-data/ztl-gates.json'], { zones: [] }]);
+  `], { cwd: __dirname, encoding: 'utf8' });
+  assert.equal(probe.status, 0, probe.stderr);
+});

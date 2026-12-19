@@ -1,5 +1,6 @@
 import type { StopMode } from '../domain/types';
 import { parseStop } from './mato-transit';
+import { checkAbort } from './network';
 
 /**
  * MATO's whole stop list (`fetchStopList`): one request, the same for every user, so the source
@@ -38,7 +39,7 @@ export async function buildStopListInSlices(data: unknown, retrievedAt: string, 
     if (step.done) return step.value;
     await new Promise(resolve => setTimeout(resolve, 0));
     // A refresh the user left or switched off stops here instead of finishing a list nobody asked for.
-    if (signal?.aborted) throw Object.assign(new Error('Request cancelled'), { name: 'AbortError' });
+    checkAbort(signal);
   }
 }
 

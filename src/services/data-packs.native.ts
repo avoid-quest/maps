@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { deleteAsync, makeDirectoryAsync, moveAsync, writeAsStringAsync } from 'expo-file-system/legacy';
 import { REFRESHABLE_PACKS, type DataPack } from './data-pack-names';
+import { checkAbort } from './network';
 
 const cache = new Map<DataPack, unknown>();
 const rawText = new Map<DataPack, { text: string; refreshed: boolean }>();
@@ -78,9 +79,10 @@ export function peekPack<T>(name: DataPack): T | undefined {
 /**
  * Keeps a refreshed copy in app storage, which Android's backups never include, and uses it from
  * now on. Writes off the JS thread to a temporary file and atomically renames it into place, so a
- * killed process or full disk can never leave a truncated file hiding the previous copy.
+ * killed process or full disk can never leave a truncated file hiding the previous copy. The rename
+ * is the point of no return: cancelled before it, the copy in use stays and the call rejects.
  */
-export async function storePack(name: DataPack, value: unknown): Promise<void> {
+export async function storePack(name: DataPack, value: unknown, signal?: AbortSignal): Promise<void> {
   const serialized = JSON.stringify(value);
   const directory = folder();
   await makeDirectoryAsync(directory.uri, { intermediates: true });
@@ -88,6 +90,7 @@ export async function storePack(name: DataPack, value: unknown): Promise<void> {
   const temp = new File(directory, `${name}.json.tmp`);
   try {
     await writeAsStringAsync(temp.uri, serialized);
+    checkAbort(signal);
     await moveAsync({ from: temp.uri, to: target.uri });
   } catch (error) {
     await deleteAsync(temp.uri, { idempotent: true }).catch(() => undefined);

@@ -54,10 +54,11 @@ async function applyUpdate<Raw, Pack>(
   try { next = await parse(raw); } catch { checkAbort(signal); return false; }
   if (!next) return false;
   await preloadPack(id);
-  // A cancelled refresh replaces nothing: the last check comes right before the copy in use changes.
+  // A cancelled refresh replaces nothing. The store checks once more before its rename; a rename already
+  // done is a finished update and is recorded as one.
   checkAbort(signal);
   if (!accept(next, readPack<Pack>(id))) return false;
-  await storePack(id, next);
+  await storePack(id, next, signal);
   return true;
 }
 
