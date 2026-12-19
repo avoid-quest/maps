@@ -177,11 +177,11 @@ def stop_board_rows(ctx):
     hide = ui.find(literal("Nascondi avvisi"))
     if hide:
         ui.tap(hide)
-    # The first five rows can all be cancelled trips (about one minute in six with this mock): open the rest
-    # before looking for a prediction. The whole board always holds all three kinds.
+    # The first five rows can all be cancelled trips: open the rest before looking for a prediction.
+    # The whole board always holds all three kinds.
     more = r"Altri passaggi \(\d+\)"
     app.scroll_sheet_to(rf"(?:{PREDICTED_ROW}|{more})")
-    predicted = ui.find(PREDICTED_ROW)
+    predicted = ui.find(PREDICTED_ROW, fresh=False)
     ui.tap(app.scroll_sheet_to(more, clickable=True))
     if not predicted:
         app.scroll_sheet_to(PREDICTED_ROW)

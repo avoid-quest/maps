@@ -68,8 +68,8 @@ export function AppSheet({ snap, heights, onSnapChange, header, footer, footerHe
     if (target !== logical) change(target);
   }, []);
   // Stable for the sheet's lifetime. The library rebuilds its content drag gesture whenever this callback
-  // changes; a list mounted in that same render is not linked to the new gesture and cannot scroll until the
-  // next render (seen after Back from a settings page).
+  // changes; a list mounted in that same render can miss its link to the new gesture and then cannot scroll
+  // until the next render (seen after Back from a settings page).
   const animate = useCallback((_from: number, to: number) => report(to), [report]);
   const step = useCallback((direction: 1 | -1) => {
     const { onSnapChange: change, snap: logical, heights: sizes } = latest.current;
