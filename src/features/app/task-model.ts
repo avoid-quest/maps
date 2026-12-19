@@ -49,8 +49,8 @@ export interface StationTask { kind: 'station'; station: RailPilotStation }
 /** Directions list and step inspection share the same planning session. */
 export interface RoadStepsTask { kind: 'roadSteps'; index?: number }
 export type DetailTask = RoadStepsTask | PlaceTask | StopTask | PlannerTask | JourneyStopTask | StationTask;
-/** Settings show their groups; privacy, sources and diagnostics open as pages above them. */
-export type SettingsPage = 'privacy' | 'sources' | 'diagnostics';
+/** Settings show their groups; privacy, sources, diagnostics and the map layers open as pages above them. */
+export type SettingsPage = 'privacy' | 'sources' | 'diagnostics' | 'layers';
 export interface SettingsTask { kind: 'settings'; page?: SettingsPage }
 export type Task = RootTask | DetailTask | SettingsTask;
 
@@ -70,6 +70,8 @@ export interface TaskState {
   settings: boolean;
   /** A page opened from settings; Back returns to the settings list. */
   settingsPage?: SettingsPage;
+  /** The page was opened straight from the map (the layers button): Back returns to the map task. */
+  settingsDirect?: true;
   /** Independent plans keep the mode. Date and time belong to one planning session. */
   travel: TravelChoice;
   sessions: number;
@@ -126,6 +128,8 @@ export type TaskAction =
   | { type: 'showStep'; index: number }
   | { type: 'toggleSettings' }
   | { type: 'openSettingsPage'; page: SettingsPage }
+  /** The map's layers button: opens or closes the layers page over whatever task is open. */
+  | { type: 'toggleLayers' }
   /** Closes place, stop and planner tasks, keeping the root and settings. */
   | { type: 'closeDetails' }
   /** The sheet's back arrow: closes the top task, or returns an idle root to the map. */
@@ -136,10 +140,11 @@ export type TaskAction =
 const settingsTask: SettingsTask = { kind: 'settings' };
 const settingsPages: Record<SettingsPage, SettingsTask> = {
   privacy: { kind: 'settings', page: 'privacy' }, sources: { kind: 'settings', page: 'sources' }, diagnostics: { kind: 'settings', page: 'diagnostics' },
+  layers: { kind: 'settings', page: 'layers' },
 };
 function withoutSettingsPage(state: TaskState): TaskState {
-  if (!state.settingsPage) return state;
-  const { settingsPage: _page, ...rest } = state;
+  if (!state.settingsPage && !state.settingsDirect) return state;
+  const { settingsPage: _page, settingsDirect: _direct, ...rest } = state;
   return rest;
 }
 const browse: RootTask = { kind: 'browse' };
@@ -183,8 +188,8 @@ function sameCoordinate(a: Coordinate, b: Coordinate) {
   return a.latitude === b.latitude && a.longitude === b.longitude;
 }
 function closeTop(state: TaskState): TaskState {
-  if (state.settings && state.settingsPage) return withoutSettingsPage(state);
-  if (state.settings) return { ...state, settings: false };
+  if (state.settings && state.settingsPage && !state.settingsDirect) return withoutSettingsPage(state);
+  if (state.settings) return withoutSettingsPage({ ...state, settings: false });
   // An open endpoint editor is the top step: closing it returns to the plan, for Back and the sheet arrow alike.
   const top = last(state.details);
   if (top?.kind === 'roadSteps' && top.index !== undefined) return details(state, [...state.details.slice(0, -1), { kind: 'roadSteps' }]);
@@ -401,7 +406,10 @@ export function taskReducer(state: TaskState, action: TaskAction): TaskState {
     case 'toggleSettings':
       return withoutSettingsPage({ ...state, settings: !state.settings });
     case 'openSettingsPage':
-      return state.settings ? { ...state, settingsPage: action.page } : state;
+      return state.settings ? { ...withoutSettingsPage(state), settingsPage: action.page } : state;
+    case 'toggleLayers':
+      return state.settings && state.settingsPage === 'layers' ? withoutSettingsPage({ ...state, settings: false })
+        : { ...state, settings: true, settingsPage: 'layers', settingsDirect: true };
     case 'closeDetails':
       return details(state, []);
     case 'closeTopTask':

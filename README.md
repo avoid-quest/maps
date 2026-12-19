@@ -8,10 +8,12 @@ The interface is Italian. Local discovery uses a limited bundled place dataset; 
 
 - Native vector map, manual map browsing and optional foreground Android location without Google Play services.
 - Local discovery combines 23,274 bundled Overture records with separate OpenStreetMap data for streets, addresses, destinations and public facilities. The [OSM snapshot](docs/development/osm-places.md) covers Turin and nearby areas. Coverage is partial. Online Photon name and address search can supplement it.
-- Place details, available contact links, provenance, and locally saved favourites.
+- Place details, available contact links, provenance, and locally saved favourites. A saved place can be marked as home or work and carry a private note and a list; these never leave the device with the place.
+- Optional map layers drawn from data on the device: your saved places, drinking fountains, public toilets, cycle paths, limited-traffic zones with their mapped hours and Turin's published camera gates, mapped speed and red-light enforcement, and mapped surveillance cameras. A planned car route says which mapped zones and devices lie along it. The data are crowd-mapped and incomplete; see [their sources and limits](docs/development/osm-surveillance.md).
 - Walking, cycling and driving route previews with directions through FOSSGIS; experimental MATO transit journeys when choosing Mezzi.
 - Nearby stops, departure boards, stop and line search and service alerts from MATO (5T, Muoversi a Torino), requested on demand, with MATO predictions, timetable times, cancellations and stale or offline states labelled separately. Pilot rail stations open Transitous boards.
 - Local favourites, an on-device search history, a persisted **Ricerca online** switch and bundled regional lookup data. Network outages retain local discovery and show honest unavailable states for online functions.
+- A copy of everything saved, exported to and imported from a file kept wherever the user chooses. The app has no account and stays out of Android backups, so this file is how saved places reach another phone.
 
 Development version 0.1.8 adds **Avvia navigazione** for walking, cycling, driving and the selected transit journey, with native road progress, platform GPS, offline Italian speech when installed, and manual transit boarding/alighting/transfer confirmations. The integrated Android engine, GPS, speech and screen-off service still require runtime acceptance; see [the implementation and checks](docs/development/navigation.md). Route previews remain planning until explicitly started.
 
@@ -39,6 +41,10 @@ Public providers receive the requests sent to them and the user's IP address. On
 
 The APK bundles no transit timetable. MATO receives the map or search centre rounded to about 100 m to list nearby stops, the stop ID when a board opens and every 30 seconds while it stays visible in the foreground, and a typed stop code or line name. Stop names are matched on the device, so MATO never receives the typed words. The last answers stay on the device for offline viewing: at most 20 boards and 6 nearby lists, each under 6 hours old. They hold no device position or map centre, but their stops reveal which stops were opened recently and roughly which areas were viewed; **Impostazioni** can clear them. Transitous receives the selected rail station identifier after disclosure and an explicit action. See [online services](docs/research/online-services.md#mato-stops-departures-and-alerts) for the exact requests.
 
+Two bundled files are the same for every user and the app refreshes them itself: the camera and enforcement extract (one fixed request to the Overpass API) and Turin's ZTL gate file (one request to 5T's open data). This happens about once a week, only while the app is open, and each source sees an IP address and a time, never a position. **Impostazioni › Dati della mappa** turns it off and keeps the copies already on the device; an open rail board then also stops refreshing on its own. See [the exact requests and checks](docs/research/online-services.md#whole-region-data-refreshes).
+
+The exported copy of saved places contains home, work, notes and coordinates in plain text; the app says so before writing it and sends it nowhere.
+
 Bundled search data are updated through app builds. The [data preparation workflow](docs/development/data.md) covers source selection and verification.
 
 `bun run data:smoke` performs bounded live provider checks using public sample coordinates; ordinary unit tests use fixtures. Research and architectural tradeoffs are recorded in [the proposal](docs/research/recommendation.md).
@@ -53,5 +59,6 @@ Bundled datasets retain their separate [licences and notices](src/data/licenses.
 
 - © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The modified search data and indexes are available under the [Open Database Licence 1.0](https://opendatacommons.org/licenses/odbl/1-0/). [Download the machine-readable databases at this revision](docs/development/osm-places.md).
 - Departures and alerts: [MATO / 5T (Muoversi a Torino)](https://mato.muoversiatorino.it/), with data of the operators named on each board. No reuse licence, quota or service level was found for its endpoint.
+- ZTL camera gates: Città di Torino / 5T [open data](https://www.muoversiatorino.it/it/open-data/), [Italian Open Data License 2.0](https://www.dati.gov.it/content/italian-open-data-license-v20).
 - Data source: GTT S.p.A. – Gruppo Torinese Trasporti ([GTT](https://www.gtt.to.it)). The [GTT licence](https://www.gtt.to.it/gtt_gtfs_license.html) permits non-commercial use and redistribution with attribution.
 - [Overture place records](https://docs.overturemaps.org/attribution/) and their search index retain the terms of their respective sources.

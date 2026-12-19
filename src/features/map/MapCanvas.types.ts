@@ -2,6 +2,7 @@ import type { MapCompass } from './map-compass';
 import type { Place } from '../../domain/types';
 import type { LineString, MultiLineString } from 'geojson';
 import type { GuidanceMapState } from '../navigation/useGuidanceCamera';
+import type { MapOverlays, OverlaySource } from './map-overlays';
 export type MapCoordinate = [number, number];
 /** Relative to the map, in the same layout units as its camera padding. */
 export type MapScreenPoint = [x: number, y: number];
@@ -58,6 +59,10 @@ export interface MapCanvasProps {
   onGestureStart?: () => void;
   /** A user-driven camera change: the new centre and zoom. */
   onRegionChanged?: (center: MapCoordinate, zoom: number) => void;
+  /** The optional layers the user switched on. Hidden during guidance. */
+  overlays?: MapOverlays | null;
+  /** A tap on a layer object. Absent while another task owns map taps. */
+  onPressOverlay?: (source: OverlaySource, id: string, coordinate: MapCoordinate, point: MapScreenPoint) => void;
   /**
    * Active road guidance: the app-controlled first-person camera and puck. While present, the map
    * never runs its own following, padding re-centre or route fit, and a gesture enters free at once.

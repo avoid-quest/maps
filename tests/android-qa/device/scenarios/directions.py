@@ -22,7 +22,7 @@ def _summary(ctx, timeout=30):
 
 
 def _wait_summary_starting(ctx, prefix, timeout=30):
-    return ctx.ui.wait(re.escape(prefix) + r" · .*Passaggi ›", timeout=timeout).label
+    return ctx.ui.wait(re.escape(prefix) + r" · .*arrivo stimato alle .*", timeout=timeout).label
 
 
 @scenario("directions.walk_bike_car", "directions", "Walk, bike and car each request their own profile and show its route")

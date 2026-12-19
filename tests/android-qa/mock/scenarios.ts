@@ -15,18 +15,20 @@ export const PROVIDER_MODES = {
   alerts: ['none', 'active'],
   /** Transitous rail station boards. */
   transitous: ['normal', 'empty', 'slow', 'hang', 'error', 'rate-limit', 'not-found', 'malformed'],
+  /** Whole-region data refreshes: the Overpass extract and Turin's access-control feed. `partial` answers 200 with a fraction of the data. */
+  datasets: ['normal', 'partial', 'error', 'malformed'],
 } as const;
 export type Provider = keyof typeof PROVIDER_MODES;
 export type Modes = { [P in Provider]: (typeof PROVIDER_MODES)[P][number] };
 
-export const NORMAL: Modes = { photon: 'normal', osrm: 'normal', plan: 'normal', stops: 'normal', alerts: 'none', transitous: 'normal' };
+export const NORMAL: Modes = { photon: 'normal', osrm: 'normal', plan: 'normal', stops: 'normal', alerts: 'none', transitous: 'normal', datasets: 'normal' };
 
 /** Hand-written combinations; every `<provider>-<mode>` pair is also a preset. */
 const COMBINED: Record<string, Partial<Modes>> = {
   normal: {},
   'transit-disrupted': { plan: 'cancelled', stops: 'cancelled', alerts: 'active' },
   'slow-network': { photon: 'slow', osrm: 'slow', plan: 'slow', stops: 'slow', transitous: 'slow' },
-  'providers-down': { photon: 'error', osrm: 'error', plan: 'error', stops: 'error', transitous: 'error' },
+  'providers-down': { photon: 'error', osrm: 'error', plan: 'error', stops: 'error', transitous: 'error', datasets: 'error' },
   // Normal answers, but connections stay open and the server closes them after keepAliveMs idle,
   // as many production servers do. A client must not report a dropped idle socket as an outage.
   'stale-keepalive': {},

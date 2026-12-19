@@ -1,7 +1,7 @@
 import type { Place } from '../domain/types';
 import { ServiceError } from './network';
 import type { SavedPlace } from './pin-names';
-import { renamedPinRows, savedPlace, savedPlaces, withoutPlace } from './saved-place';
+import { keepPersonal, mergedRows, personalRows, renamedPinRows, savedPlace, savedPlaces, withoutPlace, type PersonalChange } from './saved-place';
 
 const KEY = '@avoid-maps/favorites-v1';
 interface Storage {
@@ -13,7 +13,7 @@ export function createFavoritesStore(storage: Storage, onFailure: (state: 'read-
   // Reads join the same queue as writes. A slow startup read cannot publish an
   // older list after a successful save, and a failed operation never poisons the queue.
   let pending = Promise.resolve();
-  function enqueue(operation: () => Promise<SavedPlace[]>) {
+  function enqueue<T>(operation: () => Promise<T>) {
     const task = pending.then(operation);
     pending = task.then(() => undefined, () => undefined);
     return task;
@@ -30,7 +30,7 @@ export function createFavoritesStore(storage: Storage, onFailure: (state: 'read-
     throw new ServiceError('Impossibile leggere i luoghi salvati sul dispositivo.');
   }
 
-  function mutate(change: (rows: unknown[]) => unknown[] | undefined) {
+  function mutate(change: (rows: unknown[]) => unknown[] | undefined): Promise<SavedPlace[]> {
     return enqueue(async () => {
       const rows = await readRows();
       // Keep every unrelated v1 row, including unknown fields and entries we
@@ -53,7 +53,7 @@ export function createFavoritesStore(storage: Storage, onFailure: (state: 'read-
     savePlace(value: Place) {
       const place = savedPlace(value, 'write');
       if (!place) return Promise.reject(new ServiceError('Dati del luogo non validi.', 'invalid'));
-      return mutate(rows => [place, ...withoutPlace(rows, place.id)]);
+      return mutate(rows => [keepPersonal(rows, place), ...withoutPlace(rows, place.id)]);
     },
     removeSavedPlace(id: string) {
       if (typeof id !== 'string' || !id.trim()) return Promise.reject(new ServiceError('Luogo non valido.', 'invalid'));
@@ -64,6 +64,17 @@ export function createFavoritesStore(storage: Storage, onFailure: (state: 'read-
     },
     renameSavedPin(id: string, value: string) {
       return mutate(rows => renamedPinRows(rows, id, value));
+    },
+    /** Home or work, a private note, a list. They never leave the favourites row. */
+    updateSavedDetails(id: string, change: PersonalChange) {
+      return mutate(rows => personalRows(rows, id, change));
+    },
+    /**
+     * Adds rows from a backup. A place already saved keeps its row and position, and gains only
+     * the personal fields it lacks; nothing stored is removed or overwritten.
+     */
+    importRows(incoming: readonly unknown[]) {
+      return mutate(rows => mergedRows(rows, incoming));
     },
   };
 }

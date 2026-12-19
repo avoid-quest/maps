@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Keyboard } from 'react-native';
 import type { Place } from '../../domain/types';
-import { loadSavedPlaces, removeSavedPlace, renameSavedPin, savePlace } from '../../services';
-import { separatePinNames, type PinNames, type SavedPlace } from '../../services/pin-names';
+import { loadSavedPlaces, removeSavedPlace, renameSavedPin, savePlace, updateSavedDetails } from '../../services';
+import { separatePinNames, type PersonalNotes, type PinNames, type PlaceRole, type SavedPlace } from '../../services/pin-names';
+import type { PersonalChange } from '../../services/saved-place';
 import { disputedPin } from '../../services/branch-review';
 import { createFeatureContext } from '../app/feature-context';
 import type { AppFeedback } from '../app/feedback';
@@ -16,29 +17,48 @@ export interface Places {
   saved: Place[];
   /** null until the local privacy filter is available. */
   pinNames: PinNames | null;
+  /** Home or work, private notes and lists by place id. null until the saved list is read. */
+  notes: PersonalNotes | null;
+  /** The saved places marked as home and work. */
+  roles: Partial<Record<PlaceRole, Place>>;
   readFailed: boolean;
   reload(): void;
-  naming: string | null;
-  editPin(id: string | null): void;
+  /** The private text being edited: a pin's name, or a saved place's note or list. */
+  editing: PrivateEdit | null;
+  edit(target: PrivateEdit | null): void;
   renamePin(id: string, value: string): Promise<void>;
+  /** Rejects when the device cannot store the change. */
+  updateDetails(id: string, change: PersonalChange): Promise<void>;
+  /** Reads the list again after a restored backup. */
+  refresh(): Promise<void>;
   isSaved(id: string): boolean;
   toggleSaved(place: Place): Promise<void>;
   /** Shows a place's details and focuses it, replacing other detail tasks. */
   openPlace(place: Place): void;
 }
 
+export interface PrivateEdit { id: string; field: 'name' | 'note' | 'list' }
+
 export function usePlaces({ tasks, camera, location, feedback }: {
   tasks: TaskModel; camera: MapCamera; location: DeviceLocation; feedback: AppFeedback;
 }): Places {
   const [rows, setSaved] = useState<SavedPlace[] | null>(null);
   const [readFailed, setReadFailed] = useState(false);
-  const { saved, names } = useMemo(() => separatePinNames(rows ?? []), [rows]);
-  const [naming, editPin] = useState<string | null>(null);
+  const { saved, names, notes } = useMemo(() => separatePinNames(rows ?? []), [rows]);
+  const roles = useMemo(() => {
+    const found: Partial<Record<PlaceRole, Place>> = {};
+    for (const place of saved) {
+      const role = notes.get(place.id)?.role;
+      if (role) found[role] = place;
+    }
+    return found;
+  }, [saved, notes]);
+  const [editing, edit] = useState<PrivateEdit | null>(null);
   useTaskTransitions(tasks, (_, next) => {
     const top = topTask(next);
-    if (naming && (top.kind !== 'place' || top.place.id !== naming)) {
+    if (editing && (top.kind !== 'place' || top.place.id !== editing.id)) {
       Keyboard.dismiss();
-      editPin(null);
+      edit(null);
     }
   });
   const { report } = feedback;
@@ -56,6 +76,10 @@ export function usePlaces({ tasks, camera, location, feedback }: {
   const renamePin = useCallback(async (id: string, value: string) => {
     setSaved(await renameSavedPin(id, value));
   }, []);
+  const updateDetails = useCallback(async (id: string, change: PersonalChange) => {
+    setSaved(await updateSavedDetails(id, change));
+  }, []);
+  const refresh = useCallback(async () => { setSaved(await loadSavedPlaces()); }, []);
   const toggleSaved = useCallback(async (place: Place) => {
     try {
       setSaved(await (saved.some(item => item.id === place.id) ? removeSavedPlace(place.id) : savePlace(place)));
@@ -72,8 +96,8 @@ export function usePlaces({ tasks, camera, location, feedback }: {
     if (disputedPin(place)) camera.touch();
     else camera.focus(place.coordinate, place);
   }, [camera, location, dispatch]);
-  return { saved, pinNames: rows ? names : null, readFailed: !rows && readFailed, reload,
-    naming, editPin, renamePin, isSaved, toggleSaved, openPlace };
+  return { saved, pinNames: rows ? names : null, notes: rows ? notes : null, roles, readFailed: !rows && readFailed, reload,
+    editing, edit, renamePin, updateDetails, refresh, isSaved, toggleSaved, openPlace };
 }
 
 export const [PlacesProvider, usePlacesContext] = createFeatureContext<Places>('Places');

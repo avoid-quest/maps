@@ -84,7 +84,7 @@ Verified 2026-11-01 against the [API policy](https://transitous.org/api/), [priv
 
 **Policy.** Transitous is a volunteer, best-effort MOTIS 2 service for open-source, non-commercial projects. Requirements: source code published under an appropriate open-source licence (light prototype testing before that is allowed); an HTTP User-Agent on every request with the application name, client version and a contact (e-mail or website); a visible link to https://transitous.org/sources/ and compliance with the listed source conditions, including OpenStreetMap attribution; coordination in the project's Matrix channel for heavy use. More than about 720 requests per 24 hours of `/plan`, `/one-to-many` or `/one-to-all`, many users and automated requests are the named high-cost cases. Commercial use is not allowed. Staging and internal hosts must not be used by applications.
 
-**Status.** Wired into the interface (2026-11-02): Trasporti lists the nearest pilot rail stations, computed on the device from the bundled mapping, and a station opens a departures/arrivals board. The explicit **Cerca su Transitous** fallback for GTT stop boards was removed on 2026-12-15: it needed GTT stop IDs from the removed bundled catalogue, and stop boards now come from MATO. A disclosure listing what is sent precedes the first request; its acknowledgement is stored only on the device. Requests follow explicit actions (opening a station, switching departures/arrivals, the refresh control) and nothing polls. The application source is published under GPL-3.0-or-later, meeting the policy's open-source condition; keep the request volume light and coordinate before any heavier use.
+**Status.** Wired into the interface (2026-11-02): Trasporti lists the nearest pilot rail stations, computed on the device from the bundled mapping, and a station opens a departures/arrivals board. The explicit **Cerca su Transitous** fallback for GTT stop boards was removed on 2026-12-15: it needed GTT stop IDs from the removed bundled catalogue, and stop boards now come from MATO. A disclosure listing what is sent precedes the first request; its acknowledgement is stored only on the device. The first request follows an explicit action (opening a station, switching departures/arrivals, the refresh control). Since 2026-12-19 an open board then refreshes about every 75 seconds while it is visible and the app is in the foreground, unless automatic updates are off; nothing is requested for a board that is not on screen. The application source is published under GPL-3.0-or-later, meeting the policy's open-source condition; keep the request volume light and coordinate before any heavier use.
 
 **Privacy.** Server logs store IP address, request time, requested URL and User-Agent for up to two days. The URL contains whatever the request sends, so the app sends only the selected stop/station/trip identifier or the typed search text plus fixed parameters identical for every user. It never sends the device position, a place bias, language preference or device data. The User-Agent is `AvoidMaps/<version> (+https://github.com/avoid-quest/maps)`.
 
@@ -97,7 +97,7 @@ Verified 2026-11-01 against the [API policy](https://transitous.org/api/), [priv
 | `/api/v1/geocode` | `text`, `type=STOP`, `numResults=8`, fixed Turin box `min`/`max` | Stop search by typed name |
 | `/api/v6/map/stops` | ~300 m box around a bundled public stop | Mapping maintenance only |
 
-`/plan` is not used, so the 720/day coordination threshold does not apply to this integration. Requests are serialized with one-second spacing; a 429 blocks the provider queue for 60 seconds; identical requests within 60 seconds of monotonic elapsed time return the cached snapshot (wall-clock corrections neither extend nor shorten it); nothing polls automatically.
+`/plan` is not used, so the 720/day coordination threshold does not apply to this integration. Requests are serialized with one-second spacing; a 429 blocks the provider queue for 60 seconds; identical requests within 60 seconds of monotonic elapsed time return the cached snapshot (wall-clock corrections neither extend nor shorten it). The refresh of an open board runs just outside that cache, at 75 seconds: at most 48 `stoptimes` requests for an hour spent looking at one station. The policy names automated requests as a cost; keep the pace no faster than this and tied to a visible board.
 
 **Measured behaviour (one bounded sample each).** Responses took 0.22–0.54 s. Porta Susa returned Trenitalia FR/RV/SFM/ICN departures, several with `realTime=true` and `PREDICTED` times (for example +2 and +7 minutes), plus an SNCF TGV through MOTIS's same-name station equivalence. Porta Nuova returned 20 departures, none with realtime data, which is consistent with predictions starting after a train leaves its origin. A GTT tram stop returned `PREDICTED` and `NO_RT_DATA` rows and one `INCONSISTENT_RT` row whose time MOTIS adjusted while reporting `realTime=false`. No event in the samples was cancelled. Platforms appeared only as `track` without a separate `scheduledTrack`.
 
@@ -108,6 +108,37 @@ Verified 2026-11-01 against the [API policy](https://transitous.org/api/), [priv
 **Attribution.** The sources page lists both Turin datasets as published by BusOne: “BusOne (https://busone.app) and Trenitalia” (`it_trenitalia.gtfs.zip`) and “BusOne (https://busone.app) and GTT” (`it_Piemonte-Gruppo-Torinese-Trasporti.gtfs.zip`), free only for non-commercial use by individuals, nonprofits and NGOs, with original source terms continuing to apply. Only the removed stop fallback showed the GTT dataset. Rows from other datasets keep their dataset identifier and refer to the sources page.
 
 **Data quirks.** Ciriè is published as “Ciri” (stop `it-trenitalia_00090` and SFM headsigns). The app corrects only that exact whole string within the Trenitalia dataset and keeps the supplied text. Other names are shown as supplied, including mixed case and abbreviations such as “Torino Reb.Foss.”.
+
+## Whole-region data refreshes
+
+Added 2026-12-19. The surveillance extract and Turin's ZTL gate file are bundled with the app and can be refreshed by the phone itself. No server of ours is involved: the phone asks the same public sources the bundled copies came from and applies the same processing ([`src/services/data-updates.ts`](../../src/services/data-updates.ts)).
+
+**The rule.** What decides how a dataset is fetched is what the request reveals, not whether the data are live.
+
+| Request | Examples | Policy |
+|---|---|---|
+| The same for every user | Camera extract, ZTL gate file | A copy ships in the app. The whole file is refreshed in the foreground, kept on the device and shown with its date. |
+| Names a public object | A stop board, a station board | Requested while on screen, at a bounded pace. |
+| Contains the user | A position, route endpoints, typed text | Only on an explicit action. |
+
+**What is sent.** Two requests, identical for every installation, so a source learns an IP address and a time and nothing about where the user is or what they look at:
+
+| Source | Request | Size (measured 2026-12-19) |
+|---|---|---|
+| Overpass API, `https://overpass-api.de/api/interpreter` | `POST` with the fixed query in [`surveillance-build.ts`](../../src/services/surveillance-build.ts): a fixed rectangle and tag filters | 396,528 bytes of JSON |
+| City of Turin / 5T open data, `https://opendata.5t.torino.it/get_access_control` | `GET`, no parameters | 6,075 bytes of XML, `Cache-Control: max-age=3600` |
+
+Both carry the app's User-Agent and no cookies, identifiers or position.
+
+**When.** Only with the app in the foreground, about 20 seconds after it comes to the front, and only when a copy is more than seven days old (counted from the last successful refresh, or from the day the bundled copy was retrieved). A failed or refused attempt is not repeated for a day. Leaving the app cancels the request. Nothing runs in the background. **Impostazioni › Dati della mappa › Aggiornamenti automatici** turns this off: the copies on the device stay in use with their dates, and **Aggiorna ora** remains as an explicit action. The switch governs these refreshes and the pace of an open rail board; map tiles, search, routing and stop boards still reach their providers when used.
+
+**Replacing a copy.** A fetched answer goes through the same builder as the bundled copy and replaces the copy in use only if it passes the checks: the expected schema and rectangle, an OpenStreetMap database date, and counts that have not collapsed against the previous copy (at least 60% of the cameras, devices and zones; no fewer zones and at least 60% of the gates). The public Overpass instance can answer a busy moment with a partial result and a 200; that is treated as a refusal. Any failure keeps the copy in use. Refreshed copies live in app storage, outside Android backups; a copy that no longer reads is discarded for the bundled one, and installing a different app version starts again from that version's bundled copies.
+
+**Dates.** The app shows the date of the data, not of the download: the OpenStreetMap database date for the extract, and for the gates the date the municipality's file declares. On 2026-12-19 that file stated `generation_time="2024-04-01"` and validity until 2024-12-31, with 30 gates and weekday hours 07:30–10:30 for ZTL Centrale only; the municipality's page counts more camera points than the file lists. The app repeats those dates and says the file can be out of date.
+
+**Terms.** Overpass data are OpenStreetMap under ODbL 1.0; the main instance is a shared public service, and a weekly request of this size is well inside ordinary use. The 5T feed is published under the Italian Open Data License 2.0, which asks for the source and the licensor to be named; **Fonti e licenze** carries both, with the full licence text. Neither service guarantees availability.
+
+**Not measured on a phone.** The refresh was exercised on an emulator against the local mock, including the on-device rebuild, the weekly schedule and the switch. A request from a physical device to the public Overpass instance, its latency on a mobile connection and its behaviour under load were not.
 
 ## Optional account-based services
 

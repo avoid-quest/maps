@@ -10,7 +10,10 @@ import { Text } from "../../ui/Text";
 import { useFeedback } from "../app/feedback";
 import type { SettingsPage } from "../app/task-model";
 import { useShellActions } from "../app/useShellActions";
+import { LayersSheet } from "../map/LayersSheet";
 import { NavigationNotices } from "../navigation/NavigationNotices";
+import { BackupSettings } from "./BackupSettings";
+import { DataUpdateSettings } from "./DataUpdateSettings";
 import { DiagnosticsPanel } from "./DiagnosticsPanel";
 import { LocationSettings } from "./LocationSettings";
 import { HistorySettings } from "./HistorySettings";
@@ -20,7 +23,7 @@ import { TransitSettings } from "./TransitSettings";
 const PROVIDER_NOTICES = providerNotices(Constants.expoConfig?.extra?.diagnosticsRevision);
 const SOURCE_CODE = "https://github.com/avoid-quest/maps";
 
-export const SETTINGS_TITLES: Record<SettingsPage, string> = { privacy: "Privacy", sources: "Fonti e licenze", diagnostics: "Diagnostica locale" };
+export const SETTINGS_TITLES: Record<SettingsPage, string> = { privacy: "Privacy", sources: "Fonti e licenze", diagnostics: "Diagnostica locale", layers: "Livelli" };
 
 /** A licence or notice whose full text expands in place and stays readable offline. */
 function LicenceText({ id, title, text, expanded, onToggle }: { id: string; title: string; text: string; expanded: boolean; onToggle: (id: string) => void }) {
@@ -59,6 +62,9 @@ function PrivacyPage() {
       <Paragraph>L’app salva l’ultima zona della mappa, arrotondata a circa 100 m. Se Android sospende l’app, può conservare la ricerca, la scheda e il percorso manuale per riaprirli dalla stessa attività per un massimo di 4 ore.</Paragraph>
       <Group title="Trasporti" />
       <Paragraph>Trasporti chiede a MATO (5T) le fermate attorno al centro della mappa, arrotondato a circa 100 m; una fermata aperta riceve le partenze ogni 30 secondi solo mentre la vedi. Le ultime risposte restano sul dispositivo per al massimo 6 ore per l’uso offline: non contengono la tua posizione, ma rivelano le fermate aperte di recente e le zone consultate.</Paragraph>
+      <Group title="Dati della mappa" />
+      <Paragraph>Telecamere, controlli e varchi ZTL sono file uguali per tutti: l’app ne include una copia e, con gli aggiornamenti automatici attivi, la rinnova circa ogni settimana mentre è aperta. La richiesta è sempre la stessa e non contiene la tua posizione né ciò che guardi; OpenStreetMap (Overpass) e gli open data di 5T vedono il tuo indirizzo IP e l’ora. Un tabellone dei treni aperto si aggiorna circa ogni minuto.</Paragraph>
+      <Paragraph>Puoi spegnere gli aggiornamenti automatici in Impostazioni: restano i dati già sul dispositivo, con la loro data, e Aggiorna ora quando lo scegli tu. Mappe, ricerca, percorsi e partenze continuano a usare i loro servizi quando li usi.</Paragraph>
       <Group title="Servizi online" />
       <Paragraph>I servizi online ricevono il tuo indirizzo IP e i servizi di mappe la zona visualizzata. Per calcolare o aggiornare un percorso, il servizio riceve le coordinate di partenza e arrivo. Mappe, percorsi e aggiornamenti in tempo reale usano la rete anche senza ricerca online. La guida può usare una voce italiana offline se installata.</Paragraph>
     </View>
@@ -101,6 +107,7 @@ function SettingsList() {
     <View className="pb-4">
       <Group title="Aspetto" />
       <View className="px-4 pb-2"><ThemePreferenceControl /></View>
+      <ListRow title="Livelli della mappa" subtitle="Luoghi salvati, fontanelle, piste ciclabili, ZTL, telecamere" icon="layers-outline" onPress={() => openSettingsPage("layers")} />
       <Group title="Ricerca" />
       <SearchSettings />
       <Group title="Cronologia" />
@@ -109,6 +116,10 @@ function SettingsList() {
       <LocationSettings />
       <Group title="Trasporti" />
       <TransitSettings />
+      <Group title="Dati della mappa" />
+      <DataUpdateSettings />
+      <Group title="I tuoi dati" />
+      <BackupSettings />
       <Group title="Dati e fonti" />
       <ListRow title="Privacy" subtitle="Cosa resta sul dispositivo e cosa ricevono i servizi" icon="shield-checkmark-outline" onPress={() => openSettingsPage("privacy")} />
       <ListRow title="Fonti e licenze" subtitle="Mappe, luoghi, trasporti, caratteri" icon="document-text-outline" onPress={() => openSettingsPage("sources")} />
@@ -127,5 +138,6 @@ export function SettingsSheet({ page }: { page?: SettingsPage }) {
   if (page === "privacy") return <PrivacyPage />;
   if (page === "sources") return <SourcesPage />;
   if (page === "diagnostics") return <DiagnosticsPanel />;
+  if (page === "layers") return <LayersSheet />;
   return <SettingsList />;
 }

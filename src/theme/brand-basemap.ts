@@ -289,6 +289,18 @@ export function brandRecipe(scheme: ColorScheme): StyleRecipe {
         },
       },
       {
+        // The optional cycleways layer: dedicated cycle paths and paths designated for bicycles, as
+        // tagged in the tiles. Cycle lanes painted on a road carry no such tag and are not shown.
+        before: 'highway-name-path',
+        layer: {
+          id: 'avoid_cycleway', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', minzoom: 11,
+          filter: ['all', ['==', ['get', 'class'], 'path'], ['any', ['==', ['get', 'subclass'], 'cycleway'], ['==', ['get', 'bicycle'], 'designated']]],
+          layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' },
+          // Solid: a dashed ink line is how the app draws a limited-traffic zone.
+          paint: { 'line-color': ink.cityLabel, 'line-width': linear([11, 1, 14, 1.8, 18, 3.5]) },
+        },
+      },
+      {
         // Driving guidance shows one-way chevrons (app image `oneway-<scheme>`); hidden otherwise.
         before: 'highway-name-path',
         layer: {

@@ -1,13 +1,18 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import type { RoutePlan } from '../../../src/domain/types';
+import { discardStoredPacks, readPack } from '../../../src/services/data-packs';
+import { createDataUpdates, DATA_UPDATES_KEY } from '../../../src/services/data-updates';
 import { overrideEndpoints, providerUrl } from '../../../src/services/endpoints';
 import { fetchJSON, ServiceError } from '../../../src/services/network';
 import { parseRoadRoute, planRoutes } from '../../../src/services/routing';
+import { gateData, watchData } from '../../../src/services/surveillance';
+import type { SurveillancePackage } from '../../../src/services/surveillance-build';
 import { searchPlaces } from '../../../src/services/search';
 import { boardDepartures, fetchAreaStops, fetchLineStops, fetchStopBoard, fetchStopByCode } from '../../../src/services/mato-transit';
 import { createTransitousClient, transitousUserAgent } from '../../../src/services/transitous';
 import { getRailPilotStation } from '../../../src/services/transitous-stations';
+import { TEST_CAMERA, TEST_GATE } from './datasets';
 import { startMockServer, type MockServer } from './mock';
 import type { ScenarioRequest } from './scenarios';
 import { advanceMonotonicClock } from './test-clock';
@@ -257,4 +262,63 @@ test('the mock answers the app’s MATO stop queries in the shapes recorded from
       if (liveTypes.length && mockTypes.length) assert.deepEqual(mockTypes.sort(), liveTypes.sort(), `${file}: ${path} types`);
     }
   }
+});
+
+test('a data refresh replaces the bundled copies only with whole answers, through the same builder', async () => {
+  const memory = new Map<string, string>();
+  const storage = { async getItem(key: string) { return memory.get(key) ?? null; }, async setItem(key: string, value: string) { memory.set(key, value); } };
+  const bundled = readPack<SurveillancePackage>('osm-surveillance');
+  const seedDay = bundled.retrievedAt;
+  // Long after the bundled copies were retrieved, so both are due.
+  let clock = Date.parse(seedDay) + 30 * 86_400_000;
+  const updates = createDataUpdates(() => clock);
+  await updates.initialize(storage, 'test');
+  assert.ok(updates.due());
+  const before = { cameras: watchData().cameras.length, gates: gateData().gates.length };
+
+  // A fraction of the data with a 200, a server error and a cut-off body all keep the copies in use.
+  // (An answer that is not the feed at all counts as answered-but-refused for the XML source.)
+  for (const [name, extract, feed] of [['datasets-partial', 'kept', 'kept'], ['datasets-error', 'failed', 'failed'], ['datasets-malformed', 'failed', 'kept']] as const) {
+    scenario({ name });
+    assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': extract, 'ztl-gates': feed }, name);
+    assert.deepEqual({ cameras: watchData().cameras.length, gates: gateData().gates.length }, before, name);
+    assert.equal(watchData().retrievedAt, seedDay, name);
+  }
+  // After a failure the app waits a day before trying again on its own; a manual refresh does not wait.
+  assert.equal(updates.due(), false);
+  assert.deepEqual(await updates.refresh(), { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped' });
+
+  scenario({ name: 'normal' });
+  const revision = updates.getSnapshot().revision;
+  assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': 'updated', 'ztl-gates': 'updated' });
+  assert.notEqual(updates.getSnapshot().revision, revision, 'views built from the old copy rebuild');
+  const requests = mock.requests().slice(-2);
+  assert.deepEqual(requests.map(entry => [entry.provider, entry.method, entry.path, entry.query]), [['overpass', 'POST', '/api/interpreter', ''], ['torino5t', 'GET', '/get_access_control', '']]);
+  const data = watchData();
+  assert.equal(data.cameras.length, before.cameras + 1);
+  assert.equal(data.cameras.find(camera => camera.id === TEST_CAMERA.id)?.name, TEST_CAMERA.name);
+  assert.deepEqual([data.enforcement.length, data.zones.length], [bundled.enforcement.length, bundled.zones.length]);
+  assert.deepEqual(data.zones.map(zone => [zone.name, zone.city, zone.conditional]), bundled.zones.map(zone => [zone.name, zone.city, zone.conditional]));
+  assert.notEqual(data.retrievedAt, seedDay);
+  assert.ok(gateData().gates.some(gate => gate.name === TEST_GATE.name));
+  assert.equal(gateData().gates.length, before.gates + 1);
+  assert.equal(gateData().generatedAt, new Date().toISOString().slice(0, 10), 'the date the source states, not the download');
+  assert.equal(readPack<SurveillancePackage>('osm-surveillance').inputSha256, undefined);
+
+  // Fresh copies are not fetched again until they are a week old, and never with the switch off.
+  assert.equal(updates.due(), false);
+  clock += 8 * 86_400_000;
+  assert.ok(updates.due());
+  assert.ok(await updates.setAutomatic(false));
+  assert.equal(updates.due(), false);
+  const count = mock.requests().length;
+  assert.deepEqual(await updates.refresh(), { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped' });
+  assert.equal(mock.requests().length, count, 'no automatic request while the switch is off');
+  assert.equal(JSON.parse(memory.get(DATA_UPDATES_KEY)!).automatic, false);
+  // A newer app brings its own bundled copies and starts from them.
+  const upgraded = createDataUpdates(() => clock);
+  await upgraded.initialize(storage, 'newer');
+  assert.equal(watchData().cameras.length, before.cameras);
+  assert.equal(upgraded.getSnapshot().automatic, false, 'the choice survives the update');
+  discardStoredPacks(['osm-surveillance', 'ztl-gates']);
 });

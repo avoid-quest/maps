@@ -49,6 +49,12 @@ Public release downloads need no GitHub account or token. In Obtainium, add `htt
 
 Builds with local diagnostics read version/code from the embedded Expo configuration. The build script embeds the Git revision when the checkout has no uncommitted tracked changes or unignored untracked files. Any such change, including documentation, reports `development`. The diagnostics report uses these public build identifiers and excludes device identifiers. Native dependency changes such as the clipboard module require a new APK. Transit data needs no dependency of its own: MATO is queried with `fetch`. expo-sqlite, expo-crypto, expo-network, fflate and protobufjs were removed with the bundled GTT timetable and realtime feeds. The `ACCESS_NETWORK_STATE` and `ACCESS_WIFI_STATE` permissions remain: the MapLibre Android SDK declares both. After an upgrade, the app deletes the timetable databases (`gtt-*.db` in `files/SQLite`) and downloaded packages (`gtt-packages`) that earlier versions stored, a few seconds after launch. Verify the merged manifest and Google-free launch after rebuilding.
 
+## Files the app writes
+
+**Refreshed data.** The copies of the surveillance extract and the ZTL gate file that the phone refreshes (see [online services](../research/online-services.md#whole-region-data-refreshes)) are written under the app's document directory, in `avoid-data/`. Android backup is disabled, so they stay on the device; clearing the app's data returns to the copies bundled as APK assets.
+
+**Backup copy.** **Esporta una copia** and **Importa una copia** use Android's own folder and file pickers through `expo-file-system`, already a dependency. The picker grants access to the chosen folder or file only, so no storage permission is declared. On a profile without a documents provider the export fails with a plain message and nothing is written. Verify the merged manifest gains no permission after changing this.
+
 ## Acceptance without Google Play services
 
 1. Install into a profile without Google Play; launch with Metro stopped. The map renders over the network.

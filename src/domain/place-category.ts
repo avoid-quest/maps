@@ -29,6 +29,8 @@ const LABELS: Record<string, string> = {
   // Services
   hospital: 'Ospedale', clinic: 'Ambulatorio', doctors: 'Medico', dentist: 'Dentista', pharmacy: 'Farmacia', veterinary: 'Veterinario',
   non_dispensing: 'Senza servizio ricette',
+  surveillance_camera: 'Telecamera di sorveglianza', plate_reader: 'Lettore di targhe', speed_camera: 'Autovelox',
+  red_light_camera: 'Controllo al semaforo', limited_traffic_zone: 'Zona a traffico limitato', ztl_gate: 'Varco ZTL',
   bank: 'Banca', atm: 'Bancomat', post_office: 'Ufficio postale', police: 'Polizia', fire_station: 'Vigili del fuoco',
   townhall: 'Municipio', courthouse: 'Tribunale', embassy: 'Ambasciata', community_centre: 'Centro civico', toilets: 'Servizi igienici',
   drinking_water: 'Acqua potabile', university: 'Università', college: 'Istituto', school: 'Scuola', kindergarten: 'Scuola dell’infanzia',

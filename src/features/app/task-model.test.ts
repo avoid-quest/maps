@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Coordinate, Place, Stop } from '../../domain/types';
-import { sheetHeaderNavigation } from './sheet-model';
+import { defaultSnap, sheetHeaderNavigation } from './sheet-model';
 import { stopAsPlace } from '../../services/transit-search';
 import {
   boardInFront, boardStop, detailKey, hasTaskAboveRoot, initialTaskState, isValidTaskState, journeyStop, mapEndpoint, ORIGIN_LABELS,
@@ -231,6 +231,36 @@ test('settings overlay the current task and Back closes it before anything benea
   assert.deepEqual(kinds(taskReducer(state, { type: 'closeDetails' })), ['transit', 'settings']);
   assert.deepEqual(kinds(taskReducer(state, { type: 'toggleSettings' })), ['transit', 'stop']);
   assert.deepEqual(kinds(taskReducer(state, { type: 'focusSearch' })), ['search'], 'Search replaces every task');
+});
+
+test('the layers button opens its page over any task and Back returns straight to that task', () => {
+  const route = run({ type: 'openPlace', place: cafe }, { type: 'beginRoute', viewport, locating: false }, { type: 'setOrigin', coordinate: here });
+  const layers = taskReducer(route, { type: 'toggleLayers' });
+  assert.deepEqual(topTask(layers), { kind: 'settings', page: 'layers' });
+  assert.equal(detailKey(layers), 'settings:layers');
+  assert.equal(defaultSnap(layers), 'half', 'switches stay beside the map they change');
+  assert.equal(plannerTask(layers)?.session, plannerTask(route)?.session, 'the plan underneath is untouched');
+  assert.deepEqual(sheetHeaderNavigation(layers), { back: true, close: true });
+  for (const type of ['back', 'closeTopTask', 'toggleLayers'] as const) assert.deepEqual(taskReducer(layers, { type }), route, type);
+  // From the bare map there is nothing to go back to: only Close.
+  const bare = taskReducer(initialTaskState, { type: 'toggleLayers' });
+  assert.deepEqual(sheetHeaderNavigation(bare), { back: false, close: true });
+  assert.deepEqual(taskReducer(bare, { type: 'back' }), initialTaskState);
+
+  // Opened from the settings list, the same page returns to the list.
+  const list = taskReducer(route, { type: 'toggleSettings' });
+  const page = taskReducer(list, { type: 'openSettingsPage', page: 'layers' });
+  assert.deepEqual(topTask(page), { kind: 'settings', page: 'layers' });
+  assert.deepEqual(taskReducer(page, { type: 'back' }), list);
+  // The gear replaces a direct page with the list, and a page chosen from the list forgets the direct entry.
+  const fromDirect = taskReducer(taskReducer(layers, { type: 'toggleSettings' }), { type: 'toggleSettings' });
+  assert.deepEqual(topTask(fromDirect), { kind: 'settings' });
+  const privacy = taskReducer(fromDirect, { type: 'openSettingsPage', page: 'privacy' });
+  assert.deepEqual(taskReducer(privacy, { type: 'back' }), fromDirect);
+  // A new search closes the page; reopening it later is direct again.
+  const searching = taskReducer(layers, { type: 'focusSearch' });
+  assert.equal(topTask(searching).kind, 'search');
+  assert.deepEqual(topTask(taskReducer(taskReducer(searching, { type: 'toggleLayers' }), { type: 'back' })), topTask(searching));
 });
 
 test('stop directions plan on foot and return directly to the board and previous mode', () => {

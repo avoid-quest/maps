@@ -1,5 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { useEffect, useRef, type ReactNode } from 'react';
+import { dataUpdates } from '../../services/data-updates';
+import { layerPreferences } from '../../services/layer-preferences';
 import { searchHistory } from '../../services/search-history';
 import { savedTravel } from '../../services/saved-travel';
 import { searchPreferences } from '../../services/search-preferences';
@@ -22,6 +25,8 @@ import { useGeoLinks } from './useGeoLinks';
 import { ShellActionsProvider, useShellController } from './useShellActions';
 import { TaskStateProvider, useTaskModel } from './useTaskModel';
 import { useRestoredTask, useTaskRecovery } from './useTaskRecovery';
+
+const DATA_REFRESH_DELAY_MS = 20_000;
 
 /**
  * Composes the feature hooks in dependency order and exposes each through its own
@@ -51,11 +56,21 @@ export function AppProviders({ children }: { children: ReactNode }) {
   useGeoLinks({ appActive, tasks, navigation, search, places });
   useEffect(() => {
     void searchPreferences.initialize(AsyncStorage);
+    void layerPreferences.initialize(AsyncStorage);
+    void dataUpdates.initialize(AsyncStorage, Constants.expoConfig?.version ?? '');
     void searchHistory.initialize(AsyncStorage);
     void savedTravel.initialize(AsyncStorage);
     void transitousConsent.initialize(AsyncStorage);
     void transitCache.load(AsyncStorage);
   }, []);
+  // Whole-region data files refresh only with the app in front, a little after it opens, and only
+  // when a copy is over a week old and automatic updates are on. Leaving the app cancels the request.
+  useEffect(() => {
+    if (!appActive) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => { void dataUpdates.refresh({ signal: controller.signal }); }, DATA_REFRESH_DELAY_MS);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [appActive]);
   return (
     <TaskStateProvider value={tasks.state}>
       <ShellActionsProvider value={shell}>

@@ -1,3 +1,5 @@
+import { romeMoment } from '../../domain/rome-calendar';
+
 const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 const NAMES = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica'];
 const INTERVAL = /^((?:[01]?\d|2[0-3]):[0-5]\d)-((?:[01]?\d|2[0-3]):[0-5]\d|24:00)$/;
@@ -65,19 +67,6 @@ export function openingHours(text: string | null | undefined): { lines: string[]
 
 const minutes = (value: string) => { const [h, m] = value.split(':').map(Number); return h! * 60 + m!; };
 const clock = (value: number) => `${String(Math.floor(value / 60) % 24).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-const romeFormatter = new Intl.DateTimeFormat('en-GB', {
-  timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
-
-/** Italian national holidays and Turin's patron saint, when a weekly schedule may not apply. */
-function holiday(year: number, monthDay: string) {
-  if (['01-01', '01-06', '04-25', '05-01', '06-02', '06-24', '08-15', '11-01', '12-08', '12-25', '12-26'].includes(monthDay)) return true;
-  const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
-  const g = Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
-  const l = (32 + 2 * e + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-  const easter = Date.UTC(year, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
-  return new Date(easter + 86_400_000).toISOString().slice(5, 10) === monthDay;
-}
 
 /** Minutes open on each weekday (Monday first), from a schedule `openingHours` reads without exceptions. */
 function week(text: string): [number, number][][] | null {
@@ -114,11 +103,8 @@ function week(text: string): [number, number][][] | null {
 export function openStatus(text: string | null | undefined, now = new Date()): string | null {
   const days = typeof text === 'string' ? week(text) : null;
   if (!days) return null;
-  const parts = Object.fromEntries(romeFormatter.formatToParts(now).map(part => [part.type, part.value]));
-  const date = `${parts.year}-${parts.month}-${parts.day}`;
-  if (holiday(Number(parts.year), date.slice(5))) return null;
-  const day = (new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7;
-  const minute = minutes(`${parts.hour}:${parts.minute}`);
+  const { weekday: day, minute, holiday } = romeMoment(now);
+  if (holiday) return null;
   const today = days[day]!;
   const open = today.find(([start, end]) => start <= minute && minute < end);
   if (open) {

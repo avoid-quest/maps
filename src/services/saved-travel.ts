@@ -484,6 +484,44 @@ export function createSavedTravel(options: StoreOptions = {}) {
       return previous.filter(item => item.id !== id);
     }, false, true),
     clearStops: () => stops.mutate(() => [], true),
+    /** Everything saved, in the encodings the store itself writes and validates, for a backup file. */
+    exportAll(): { stops: SavedStop[]; journeys: string[] } {
+      return { stops: stops.state().value.slice(), journeys: journeys.state().value.map(encodeJourney) };
+    },
+    /**
+     * Adds the stops and journeys of a backup that are not saved yet, each through the store's own
+     * validation. Nothing saved is replaced or removed, and what does not fit is left out.
+     */
+    async importAll(input: { stops?: unknown; journeys?: unknown }): Promise<{ stops: number; journeys: number; failed: boolean }> {
+      const newStops: SavedStop[] = [], newJourneys: SavedJourney[] = [];
+      for (const value of Array.isArray(input.stops) ? input.stops.slice(0, MAX_SAVED_STOPS) : []) {
+        try { newStops.push(savedStop(value)); } catch { /* One damaged entry does not stop the rest. */ }
+      }
+      for (const value of Array.isArray(input.journeys) ? input.journeys.slice(0, MAX_SAVED_JOURNEYS) : []) {
+        try { newJourneys.push(readJourney(text(value, MAX_JOURNEY_BYTES))); } catch { /* As above. */ }
+      }
+      let addedStops = 0, addedJourneys = 0;
+      const stopsStored = !newStops.length || await stops.mutate(previous => {
+        const next = previous.slice();
+        addedStops = 0;
+        for (const item of newStops) {
+          if (next.length >= MAX_SAVED_STOPS || next.some(other => other.id === item.id)) continue;
+          next.push(item); addedStops++;
+        }
+        return next;
+      }, false, true);
+      const journeysStored = !newJourneys.length || await journeys.mutate(previous => {
+        let next = previous.slice();
+        addedJourneys = 0;
+        for (const item of newJourneys) {
+          if (next.length >= MAX_SAVED_JOURNEYS || next.some(other => journeyKey(other) === journeyKey(item))) continue;
+          try { encodeJourneys([...next, item]); } catch { continue; }
+          next = [...next, item]; addedJourneys++;
+        }
+        return next;
+      }, next => next.length === 0, true);
+      return { stops: stopsStored ? addedStops : 0, journeys: journeysStored ? addedJourneys : 0, failed: !stopsStored || !journeysStored };
+    },
   };
 }
 

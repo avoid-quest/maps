@@ -7,7 +7,7 @@ export { matchJourneyStop } from './transit-stop-matching';
 export { TRANSITOUS_PRIVACY_NOTES, TRANSITOUS_SOURCES_URL, TRANSITOUS_MIN_REFRESH_MS, type TransitousClient, type TransitousStopMatch } from './transitous';
 export { RAIL_PILOT_STATIONS, getRailPilotStation, nearestRailPilotStations, type RailPilotStation } from './transitous-stations';
 export { realtimeStateLabel, delayMinutes, boardTime, REALTIME_STATE_LABELS } from '../domain/transit-board';
-export { loadSavedPlaces, savePlace, removeSavedPlace, renameSavedPin } from './favorites';
+export { loadSavedPlaces, savePlace, removeSavedPlace, renameSavedPin, updateSavedDetails } from './favorites';
 export { distanceMeters, TURIN_CENTER } from './geo';
 export { ServiceError } from './network';
 export { DATA_LICENSES, DATA_MANIFEST, providerNotices } from './notices';

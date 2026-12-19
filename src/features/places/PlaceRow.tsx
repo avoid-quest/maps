@@ -1,6 +1,7 @@
 import { View } from "react-native";
 import type { Place } from "../../domain/types";
 import { disputedPin } from "../../services/branch-review";
+import { ROLE_LABELS } from "../../services/pin-names";
 import { useThemeColors } from "../../theme";
 import { Icon, IconButton, ListRow, useHairlines, type IconName } from "../../ui";
 import { distanceFrom, type DistanceReference } from "../map/distance-reference";
@@ -44,8 +45,11 @@ export function PlaceRow({ place, saved, reference, onPress, compact = false, ac
 }) {
   const colors = useThemeColors();
   const hairlines = useHairlines();
-  const { pinNames } = usePlacesContext();
-  const title = pinNames?.get(place.id) ?? place.name;
+  const { pinNames, notes } = usePlacesContext();
+  // Home and work lead with their role: the name of the place follows.
+  const role = saved ? notes?.get(place.id)?.role : undefined;
+  const named = pinNames?.get(place.id) ?? place.name;
+  const title = role ? `${ROLE_LABELS[role]} · ${named}` : named;
   const pin = place.id.startsWith("point:");
   const category = pin ? "Segnaposto" : placeCategoryLabel(place.category);
   const address = pin ? coordinateText(place) : place.address;
@@ -68,7 +72,7 @@ export function PlaceRow({ place, saved, reference, onPress, compact = false, ac
       metaNote={distance?.note ?? undefined}
       detail={compact && !conflict ? hours ?? undefined : address ?? undefined}
       kind={compact || directions ? "none" : "navigate"}
-      icon={placeIcon(place)}
+      icon={role === "home" ? "home-outline" : role === "work" ? "briefcase-outline" : placeIcon(place)}
       divider={!directions}
       trailing={saved && !hideBookmark ? <View accessibilityLabel="Salvato"><Icon name="bookmark" size={16} color={colors.textPrimary} /></View> : undefined}
       accessibilityLabel={[title, actionLabel, title !== category && category, fee, direction, distance?.spoken ?? "Posizione incerta, verifica l’indirizzo", address, compact && hours, saved ? "salvato" : ""].filter(Boolean).join(", ")}

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { copyText } from "../../platform/clipboard";
 import { meta as osm } from "../../data/osm-manifest.json";
 import { Alert, Platform, Share, useWindowDimensions, View } from "react-native";
-import { canonicalPin } from "../../services/pin-names";
+import { canonicalPin, ROLE_LABELS } from "../../services/pin-names";
 import { Text } from "../../ui/Text";
 import type { Place } from "../../domain/types";
 import { disputedPin } from "../../services/branch-review";
@@ -30,6 +30,7 @@ import { facilityAccess, facilityFee, facilityNote } from "./amenities";
 import { usePlacesContext } from "./usePlaces";
 import { useReviewedPlace } from "./useReviewedPlace";
 import { PinNameButton } from "./PinNameButton";
+import { SavedNotes } from "./SavedNotes";
 
 /** Selecting a transport label can leave several plausible platforms or a station entrance. */
 function NearbyDepartures({ place }: { place: Place }) {
@@ -55,7 +56,7 @@ function NearbyDepartures({ place }: { place: Place }) {
 }
 
 export function PlaceDetail({ place, fullName }: { place: Place; fullName: boolean }) {
-  const { isSaved, toggleSaved, pinNames } = usePlacesContext();
+  const { isSaved, toggleSaved, pinNames, notes } = usePlacesContext();
   const { beginRoute } = usePlannerContext();
   const { findHouseNumber, openLocalQuery } = useSearchContext();
   const { openLink, openInOtherApp, report } = useFeedback();
@@ -80,13 +81,16 @@ export function PlaceDetail({ place, fullName }: { place: Place; fullName: boole
   }
   const saved = isSaved(place.id);
   const localName = pinNames?.get(place.id);
+  const written = notes?.get(place.id);
   const bookmark = () => {
     const change = () => { void toggleSaved(place); };
-    if (!localName) { change(); return; }
-    const question = 'Rimuovere il segnaposto e il suo nome?';
+    // Removing a save also discards what the user wrote about it: ask first.
+    const kept = localName ?? ([written?.role ? ROLE_LABELS[written.role] : "", written?.list ? `Lista ${written.list}` : "", written?.note ? "Nota privata" : ""].filter(Boolean).join(" · ") || undefined);
+    if (!kept) { change(); return; }
+    const question = localName ? 'Rimuovere il segnaposto e il suo nome?' : 'Rimuovere il luogo e ciò che hai annotato?';
     if (Platform.OS === "web") {
-      if (window.confirm(question + "\n" + localName)) change();
-    } else Alert.alert(question, localName, [
+      if (window.confirm(question + "\n" + kept)) change();
+    } else Alert.alert(question, kept, [
       { text: "Annulla", style: "cancel" },
       { text: "Rimuovi", style: "destructive", onPress: change },
     ], { cancelable: true });
@@ -165,6 +169,7 @@ export function PlaceDetail({ place, fullName }: { place: Place; fullName: boole
         </View>
       ) : null}
       <SheetDetails collapsed={peek}>
+        {saved && !addressToCheck ? <SavedNotes id={place.id} /> : null}
         {station ? <ListRow icon="train-outline" title="Partenze e arrivi" subtitle={station.name} onPress={() => openStation(station)} /> : !addressToCheck ? <NearbyDepartures place={place} /> : null}
         {message ? <Text className="px-4 py-2 text-sm leading-5 text-secondary">{message}</Text> : null}
         {website ? <ListRow kind="external" icon="globe-outline" title={websiteAction(website)} subtitle={websiteLabel(website)} subtitleLines={1} onPress={() => openLink(website)} /> : null}

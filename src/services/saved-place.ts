@@ -3,7 +3,7 @@ import { validCoordinate } from './geo';
 import { branchContacts } from './branch-review';
 import { OSM_SOURCE } from './osm-source';
 import { placePhone, placeWebsite, webAddress } from './place-contacts';
-import { canonicalPin, pinName, type SavedPlace } from './pin-names';
+import { canonicalPin, pinName, placeList, placeNote, placeRole, type PlaceNotes, type PlaceRole, type SavedPlace } from './pin-names';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -83,15 +83,66 @@ export function savedPlace(value: unknown, purpose: 'read' | 'write' = 'read'): 
   return reviewed;
 }
 
+const PERSONAL_FIELDS = ['pinName', 'role', 'note', 'list'] as const;
+
+/** A damaged personal field is dropped on its own; the place and its other notes stay. */
+function personalNotes(row: Record<string, unknown>): PlaceNotes {
+  const role = placeRole(row.role), note = placeNote(row.note), list = placeList(row.list);
+  return { ...(role ? { role } : {}), ...(note ? { note } : {}), ...(list ? { list } : {}) };
+}
+
 export function savedPlaces(rows: readonly unknown[]): SavedPlace[] {
   const places = new Map<string, SavedPlace>();
+  const roles = new Set<PlaceRole>();
   for (const row of rows) {
     const place = savedPlace(row);
     if (!place || places.has(place.id)) continue;
     const name = canonicalPin(place) && record(row) ? pinName(row.pinName) : undefined;
-    places.set(place.id, name ? { ...place, pinName: name } : place);
+    const notes = record(row) ? personalNotes(row) : {};
+    // One home and one work: a second claim from a damaged or merged list is ignored.
+    if (notes.role && roles.has(notes.role)) delete notes.role;
+    if (notes.role) roles.add(notes.role);
+    places.set(place.id, { ...place, ...(name ? { pinName: name } : {}), ...notes });
   }
   return [...places.values()];
+}
+
+/** Saving a place that is already saved refreshes its snapshot and keeps what the user wrote about it. */
+export function keepPersonal(rows: readonly unknown[], place: Place): Record<string, unknown> {
+  const old = rows.find(row => record(row) && row.id === place.id);
+  if (!record(old)) return { ...place };
+  return { ...place, ...Object.fromEntries(PERSONAL_FIELDS.filter(key => key in old).map(key => [key, old[key]])) };
+}
+
+export interface PersonalChange { role?: PlaceRole | null; note?: string | null; list?: string | null }
+
+/** Edit a saved row in place. Home and work each belong to one place: claiming one releases the other row. */
+export function personalRows(rows: readonly unknown[], id: string, change: PersonalChange): unknown[] | undefined {
+  const index = rows.findIndex(row => record(row) && row.id === id && savedPlace(row));
+  const old = rows[index];
+  if (!record(old)) return;
+  const updated = { ...old };
+  for (const [key, parse] of [['note', placeNote], ['list', placeList]] as const) {
+    const value = change[key];
+    if (value === undefined) continue;
+    const text = value === null || !value.trim() ? null : parse(value);
+    if (text === undefined) return;
+    if (text) updated[key] = text; else delete updated[key];
+  }
+  const next = rows.slice();
+  if (change.role === null) delete updated.role;
+  else if (change.role) {
+    if (!placeRole(change.role)) return;
+    updated.role = change.role;
+    rows.forEach((row, other) => {
+      if (other === index || !record(row) || row.role !== change.role) return;
+      const released = { ...row };
+      delete released.role;
+      next[other] = released;
+    });
+  }
+  next[index] = updated;
+  return next;
 }
 
 /** Edit in place so the user's position in the list and unknown fields
@@ -117,4 +168,42 @@ export function renamedPinRows(rows: readonly unknown[], id: string, value: stri
 /** Only an explicit change to this ID may remove an existing record, even if it is unreadable. */
 export function withoutPlace(rows: readonly unknown[], id: string): unknown[] {
   return rows.filter(row => !record(row) || row.id !== id);
+}
+
+/** A backup can hold a long history of places; beyond this the list is no longer usable on a phone. */
+export const MAX_SAVED_ROWS = 2000;
+
+/**
+ * Adds validated rows from a backup after the current ones. A place already saved keeps its row
+ * and position and gains only the personal fields it lacks; the current home and work win. Returns
+ * the same array when nothing changes and undefined when the result would be too long.
+ */
+export function mergedRows(rows: readonly unknown[], incoming: readonly unknown[]): unknown[] | undefined {
+  const next = rows.slice();
+  const positions = new Map<string, number>();
+  rows.forEach((row, index) => { if (record(row) && typeof row.id === 'string' && !positions.has(row.id)) positions.set(row.id, index); });
+  const roles = new Set(rows.flatMap(row => record(row) && placeRole(row.role) ? [row.role] : []));
+  const added: unknown[] = [];
+  let changed = false;
+  for (const row of incoming) {
+    const place = savedPlace(row, 'write');
+    if (!place || !record(row)) continue;
+    const name = canonicalPin(place) ? pinName(row.pinName) : undefined;
+    const notes = personalNotes(row);
+    if (notes.role && roles.has(notes.role)) delete notes.role;
+    const at = positions.get(place.id);
+    if (at === undefined) {
+      positions.set(place.id, -1);
+      added.push({ ...place, ...(name ? { pinName: name } : {}), ...notes });
+    } else if (at >= 0) {
+      const old = next[at] as Record<string, unknown>;
+      const gained = Object.entries({ pinName: name, ...notes }).filter(([key, value]) => value && !(key in old));
+      if (!gained.length) continue;
+      next[at] = { ...old, ...Object.fromEntries(gained) };
+    } else continue;
+    if (notes.role) roles.add(notes.role);
+    changed = true;
+  }
+  if (!changed) return rows as unknown[];
+  return next.length + added.length > MAX_SAVED_ROWS ? undefined : [...next, ...added];
 }

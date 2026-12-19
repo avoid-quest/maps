@@ -195,3 +195,50 @@ test('an interrupted read or write leaves the previous list intact and allows th
     assert.deepEqual(await saved.open().loadSavedPlaces(), [place('b'), place('a')]);
   }
 });
+
+test('home and work belong to one place each; notes and lists are edited in place and survive a new save', async () => {
+  const { disk, savePlace, updateSavedDetails, loadSavedPlaces, removeSavedPlace } = fixture();
+  await savePlace(place('a'));
+  await savePlace(place('b'));
+  await updateSavedDetails('a', { role: 'home', note: '  Citofono 12  \r\n\r\n\r\n\r\n secondo piano ', list: ' Da   provare ' });
+  await updateSavedDetails('b', { role: 'work' });
+  const view = async () => (await loadSavedPlaces()).map(item => [item.id, item.role, item.note, item.list]);
+  assert.deepEqual(await view(), [['b', 'work', undefined, undefined], ['a', 'home', 'Citofono 12\n\nsecondo piano', 'Da provare']]);
+  // Claiming home elsewhere releases it from the first place and nothing else changes.
+  await updateSavedDetails('b', { role: 'home' });
+  assert.deepEqual(await view(), [['b', 'home', undefined, undefined], ['a', undefined, 'Citofono 12\n\nsecondo piano', 'Da provare']]);
+  await updateSavedDetails('b', { role: null });
+  await updateSavedDetails('a', { note: '', list: null });
+  assert.deepEqual(await view(), [['b', undefined, undefined, undefined], ['a', undefined, undefined, undefined]]);
+  assert.ok(!disk.raw!.includes('note') && !disk.raw!.includes('role') && !disk.raw!.includes('list'), 'cleared fields leave the row');
+
+  await updateSavedDetails('a', { role: 'work', note: 'Portineria' });
+  const writes = disk.writes;
+  for (const change of [{ note: 'x'.repeat(281) }, { list: 'x'.repeat(33) }, { note: 'a\u202Eb' }, { role: 'boss' as never }]) {
+    await assert.rejects(updateSavedDetails('a', change), ServiceError);
+  }
+  await assert.rejects(updateSavedDetails('missing', { note: 'x' }), ServiceError);
+  assert.equal(disk.writes, writes, 'an invalid change writes nothing');
+  // Saving the same place again refreshes its snapshot and keeps what was written about it.
+  await savePlace({ ...place('a'), name: 'Nome nuovo' });
+  assert.deepEqual((await loadSavedPlaces()).map(item => [item.id, item.name, item.role, item.note]), [['a', 'Nome nuovo', 'work', 'Portineria'], ['b', 'Caffè di prova', undefined, undefined]]);
+  await removeSavedPlace('a');
+  await savePlace(place('a'));
+  assert.deepEqual((await view())[0], ['a', undefined, undefined, undefined], 'removing a save discards its notes');
+});
+
+test('what the user wrote stays out of the place given to the list, sharing and other apps', async () => {
+  const { savePlace, updateSavedDetails, loadSavedPlaces } = fixture();
+  await savePlace(place('a'));
+  await updateSavedDetails('a', { role: 'home', note: 'Chiavi sotto il vaso', list: 'Privata' });
+  // A damaged or duplicated role in storage never yields two homes.
+  const rows = await loadSavedPlaces();
+  const { saved, names, notes } = separatePinNames(rows);
+  assert.equal(names.size, 0);
+  assert.deepEqual([...notes], [['a', { role: 'home', note: 'Chiavi sotto il vaso', list: 'Privata' }]]);
+  assert.deepEqual(Object.keys(saved[0]!).sort(), ['attributions', 'coordinate', 'id', 'name', 'source']);
+  const outside = placeShareText(saved[0]!) + geoUri(saved[0]!) + JSON.stringify(savedPlace(saved[0]!));
+  for (const secret of ['Chiavi', 'Privata', 'home']) assert.ok(!outside.includes(secret), secret);
+  const twoHomes = fixture(JSON.stringify([{ ...place('a'), role: 'home' }, { ...place('b'), role: 'home', note: 7, list: ['x'] }]));
+  assert.deepEqual((await twoHomes.loadSavedPlaces()).map(item => [item.id, item.role, item.note, item.list]), [['a', 'home', undefined, undefined], ['b', undefined, undefined, undefined]]);
+});

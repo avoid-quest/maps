@@ -18,6 +18,8 @@ export interface ShellActions {
   closeTopTask(): void;
   toggleSettings(): void;
   openSettingsPage(page: SettingsPage): void;
+  /** The map's layers button. */
+  toggleLayers(): void;
 }
 
 export function useShellController({ tasks, camera, location, sheet, search }: {
@@ -53,9 +55,13 @@ export function useShellController({ tasks, camera, location, sheet, search }: {
     Keyboard.dismiss();
     dispatch({ type: 'toggleSettings' });
   }, [dispatch]);
+  const toggleLayers = useCallback(() => {
+    Keyboard.dismiss();
+    dispatch({ type: 'toggleLayers' });
+  }, [dispatch]);
   const showSaved = useCallback((section: SavedSection) => dispatch({ type: 'savedSection', section }), [dispatch]);
   const openSettingsPage = useCallback((page: SettingsPage) => dispatch({ type: 'openSettingsPage', page }), [dispatch]);
-  return { openTab, showSaved, closeTask, closeTopTask, toggleSettings, openSettingsPage };
+  return { openTab, showSaved, closeTask, closeTopTask, toggleSettings, openSettingsPage, toggleLayers };
 }
 
 export const [ShellActionsProvider, useShellActions] = createFeatureContext<ShellActions>('ShellActions');
