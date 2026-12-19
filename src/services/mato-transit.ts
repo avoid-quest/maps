@@ -14,11 +14,11 @@ import { romeDateTime } from './transit-time';
 export const MATO_SOURCE = 'MATO / 5T';
 export const MATO_URL = 'https://mato.muoversiatorino.it/';
 /** Departures requested per pattern (line and direction) at a stop. */
-export const PATTERN_DEPARTURES = 5;
+const PATTERN_DEPARTURES = 5;
 /** A departure that just passed stays requested, so a due vehicle survives a refresh. */
 const LOOKBACK_SECONDS = 120;
 
-export type DepartureState = 'predicted' | 'scheduled' | 'cancelled';
+type DepartureState = 'predicted' | 'scheduled' | 'cancelled';
 export interface Departure {
   /** Trip and service day: unique on one board. */
   id: string;
@@ -50,7 +50,7 @@ export interface StopBoard {
   /** Some rows or lines were unreadable and are not shown. */
   incomplete: boolean;
 }
-export interface LineStop { stop: Stop; directions: { direction: number; headsign: string }[] }
+interface LineStop { stop: Stop; directions: { direction: number; headsign: string }[] }
 export interface LineStops { id: string; name: string; mode?: StopMode; stops: LineStop[] }
 
 const queue = requestQueue(400);
@@ -288,7 +288,7 @@ export function parseLineStops(data: Record<string, unknown>): LineStops {
   return { id, name, ...(mode ? { mode } : {}), stops: [...stops.values()] };
 }
 
-export const lineKey = (name: string) => name.toLowerCase().replace(/\s+/g, '');
+const lineKey = (name: string) => name.toLowerCase().replace(/\s+/g, '');
 
 const STOP_FIELDS = 'gtfsId code name lat lon vehicleMode routes { shortName mode }';
 const ALERT_FIELDS = 'id alertHeaderText alertDescriptionText alertUrl effectiveStartDate effectiveEndDate';

@@ -14,7 +14,7 @@ const MAX_BOARDS = 20;
 const BOARD_WRITE_INTERVAL_MS = 5 * 60_000;
 const MAX_BYTES = 512 * 1024;
 
-export interface CacheStorage {
+interface CacheStorage {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<unknown>;
   removeItem(key: string): Promise<unknown>;

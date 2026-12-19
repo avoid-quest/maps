@@ -4,8 +4,8 @@ import { startMockServer, type MockServer } from './mock';
 import { romeEpoch, romeParts, serviceDayLength, serviceDayStart } from './time';
 
 /**
- * The mock itself: control endpoint, transport modes and the MATO stop/departure query shapes the
- * on-demand transit client will send (no app client uses them yet, so these pin the fixtures).
+ * The mock itself: control endpoint, transport modes and the MATO stop, departure, line and alert
+ * query shapes.
  */
 let mock: MockServer;
 before(async () => { mock = await startMockServer({ slowMs: 150, hangMs: 100 }); });

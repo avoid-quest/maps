@@ -10,8 +10,8 @@ import { addDays, compactDate, distanceMeters, encodePolyline, hash, romeEpoch, 
  * units follow the OTP GTFS GraphQL schema: `Stoptime` times are seconds from `serviceDay` (epoch
  * seconds of noon minus 12 h), plan and leg times are epoch milliseconds, delays are seconds.
  */
-export interface MatoContext { modes: Modes; now: number; unknownFields: Set<string> }
-export type MatoArea = 'plan' | 'stops' | 'datasets';
+interface MatoContext { modes: Modes; now: number; unknownFields: Set<string> }
+type MatoArea = 'plan' | 'stops' | 'datasets';
 
 const FEED = 'gtt';
 const WALK_SPEED = 1.25;

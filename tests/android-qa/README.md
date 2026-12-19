@@ -12,7 +12,7 @@ Release builds are unchanged: without the build variable every provider keeps it
 |---|---|---|---|
 | `photon` | `https://photon.komoot.io` | `/photon/api/?q=…` | Online place search |
 | `fossgis` | `https://routing.openstreetmap.de` | `/fossgis/routed-foot/route/v1/driving/…` | Road previews (JavaScript) and Android route requests, Start and rerouting (`RoadRequestCoordinator.kt`) |
-| `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), nearby stops, stop boards, stop codes, lines and alerts |
+| `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), stop boards, weekly stop list (`stops`), lines and alerts |
 | `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards |
 | `overpass` | `https://ovp.dresel.systems` | `/overpass/api/interpreter` (`POST`) | The camera, enforcement and zone extract the phone refreshes |
 | `torino5t` | `https://opendata.5t.torino.it` | `/torino5t/get_access_control`, `/torino5t/get_pk` | Turin's ZTL gate file the phone refreshes; the free spaces of three car parks for the Parcheggi layer (one without a count), under the `datasets` mode |
@@ -172,7 +172,7 @@ The native JVM tests replay compact copies of the seed-1 traces through the road
 `bun run verify` runs:
 
 - `tests/android-qa/mock/contract.test.ts`: the app's real Photon search, road and MATO planners and Transitous client against the mock, covering the places, route plans, warnings, board rows and errors for each scenario, and every field path of the recorded live MATO answers in `tests/fixtures/mato` against the mock's answers to the same app queries;
-- `tests/android-qa/mock/mock.test.ts`: the control endpoint, connection handling and the MATO stop, departure, search and alert query shapes for the on-demand transit client;
+- `tests/android-qa/mock/mock.test.ts`: the control endpoint, connection handling and the MATO stop, departure, line and alert query shapes;
 - `src/services/endpoints.test.ts` and `plugins/withQaEndpoint.test.js`: production URLs, QA config and the manifest changes.
 
 These tests finish in about two seconds. The app's provider queues space requests with `performance.now()`. To start each scenario without waiting, the contract tests move that clock forward and never rewind it (`test-clock.ts`). JVM tests for the native road URL are in `modules/avoid-navigation/android/src/test/.../RoadEndpointTest.kt` and run through Gradle.
@@ -198,7 +198,7 @@ The runner installs `artifacts/avoid-maps-qa-x86_64.apk` (`--apk`, or `--no-inst
 
 Settings the runner changes are journalled under `.local/android-qa/` before the first change, so an interrupted run is undone by the next run. Each run writes `report.json` and `report.md` to `.local/android-qa/<timestamp>/` (`--out` to choose; never commit it): pass, fail, flaky (passed and failed across `--repeat` runs), skip or pending per scenario, durations, metrics, and on failure a screenshot, the UI Automator dump, filtered logcat and the mock's state and request log. `--stop-on-failure` leaves the failing screen in place.
 
-Waits poll the accessibility tree until a deadline and never assert elapsed time. A UI Automator dump takes about one to three seconds on a loaded host, so the suite is slow but not timing-sensitive. Assertions use Italian accessibility labels, mock request logs (for example that a category search never calls Photon, or that the Trasporti area centre is rounded to three decimals) and on-screen bounds: a control counts as reachable only when it lies inside the window, below the status bar and above the navigation bar and the soft keyboard.
+Waits poll the accessibility tree until a deadline and never assert elapsed time. A UI Automator dump takes about one to three seconds on a loaded host, so the suite is slow but not timing-sensitive. Assertions use Italian accessibility labels, mock request logs (for example that a category search never calls Photon, or that Trasporti makes no request for nearby stops) and on-screen bounds: a control counts as reachable only when it lies inside the window, below the status bar and above the navigation bar and the soft keyboard.
 
 The map is drawn by MapLibre outside the accessibility tree, so a few checks read pixels: rendered map texture, the position dot's live green, a result pin's filled disc, and dark frames in a `screenrecord` film of a warm resume. The search latency scenario films typing and reports the time from the first visible character to the first result row; it fails only past 10 seconds.
 
