@@ -4,7 +4,7 @@ import { discardStoredPacks, packRevision, peekPack, preloadPack, readPack, stor
 import { providerUrl } from './endpoints';
 import { fetchStopList } from './mato-transit';
 import { fetchJSON, fetchResponse } from './network';
-import { acceptableStopList, buildStopList, type StopListPackage } from './stop-list-build';
+import { acceptableStopList, buildStopListInSlices, type StopListPackage } from './stop-list-build';
 import { acceptableUpdate, build, QUERY, type OverpassExport, type SurveillancePackage } from './surveillance-build';
 import { decodeUtf8 } from './utf8';
 import { acceptableFeed, parseAccessControl, ZTL_FEED_PATH, type ZtlFeedPackage } from './ztl-feed';
@@ -44,12 +44,12 @@ const OVERPASS_PATH = '/api/interpreter';
 async function applyUpdate<Raw, Pack>(
   id: DatasetId,
   fetchRaw: () => Promise<Raw>,
-  parse: (raw: Raw) => Pack | null,
+  parse: (raw: Raw) => Pack | null | Promise<Pack | null>,
   accept: (next: Pack, previous: Pack) => boolean,
 ): Promise<boolean> {
   const raw = await fetchRaw();
   let next: Pack | null;
-  try { next = parse(raw); } catch { return false; }
+  try { next = await parse(raw); } catch { return false; }
   if (!next) return false;
   await preloadPack(id);
   if (!accept(next, readPack<Pack>(id))) return false;
@@ -82,7 +82,7 @@ const sources: Record<DatasetId, (signal: AbortSignal, today: string) => Promise
   'transit-stops': (signal, today) => applyUpdate<Record<string, unknown>, StopListPackage>(
     'transit-stops',
     () => fetchStopList(signal),
-    answer => buildStopList(answer, today),
+    answer => buildStopListInSlices(answer, today),
     acceptableStopList,
   ),
 };

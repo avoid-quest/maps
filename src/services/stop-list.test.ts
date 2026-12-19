@@ -4,7 +4,7 @@ import areaCastello from '../../tests/fixtures/mato/area-castello.json';
 import areaPortaNuova from '../../tests/fixtures/mato/area-porta-nuova.json';
 import { discardStoredPacks, readPack, storePack } from './data-packs';
 import { stopByCode, stopListDay, stopsAround } from './stop-list';
-import { acceptableStopList, buildStopList, type StopListPackage } from './stop-list-build';
+import { acceptableStopList, buildStopList, buildStopListInSlices, type StopListPackage } from './stop-list-build';
 
 /** The stops MATO recorded around Piazza Castello and Porta Nuova, in the shape of its whole-list answer. */
 const recorded = { stops: [areaCastello, areaPortaNuova].flatMap(area => area.data.stopsByRadius.edges.map(edge => edge.node.stop)) };
@@ -21,6 +21,19 @@ test('the list keeps public codes, sorted lines and the leading mode, each stop 
   assert.ok(!ids.some(id => id.startsWith('2:')), 'rail stays with Transitous');
   assert.ok(buildStopList(recorded, '2026-12-19', ['gtt']).stops.every(row => row[0].startsWith('gtt:')), 'the bundled copy keeps one operator');
   for (const unreadable of [null, {}, { stops: 'x' }, { stops: [] }, { stops: [{ gtfsId: 'gtt:1' }] }]) assert.throws(() => buildStopList(unreadable, '2026-12-19'));
+});
+
+test('the phone reads a fetched list a few hundred stops at a time and gets the same list', async () => {
+  // Enough stops for several slices: the recorded ones under new identifiers.
+  const many = { stops: Array.from({ length: 60 }, (_, copy) => recorded.stops.map(stop => ({ ...stop, gtfsId: `${stop.gtfsId}x${copy}` }))).flat() };
+  let pauses = 0;
+  const timer = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms?: number) => { pauses++; return timer(run, ms); }) as typeof setTimeout;
+  try {
+    assert.deepEqual(await buildStopListInSlices(many, '2026-12-19'), buildStopList(many, '2026-12-19'));
+  } finally { globalThis.setTimeout = timer; }
+  assert.ok(pauses >= 3, `paused ${pauses} times`);
+  await assert.rejects(buildStopListInSlices({ stops: 'x' }, '2026-12-19'));
 });
 
 test('a fetched list is refused when it lost a fifth of its stops or GTT’s', () => {

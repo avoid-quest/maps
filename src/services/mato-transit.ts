@@ -124,7 +124,9 @@ export const isMatoId = (value: string) => ID.test(value);
 const MODES: Record<string, StopMode> = { SUBWAY: 'metro', TRAM: 'tram', BUS: 'bus', RAIL: 'rail' };
 const modeOf = (value: unknown) => typeof value === 'string' ? MODES[value.toUpperCase()] : undefined;
 const RANK: StopMode[] = ['metro', 'tram', 'bus', 'rail'];
-const byLine = (a: string, b: string) => a.localeCompare(b, 'it', { numeric: true });
+// One collator for every comparison: `localeCompare` with options builds one per call, which on a
+// list of thousands of stops is most of the work of reading it.
+const byLine = new Intl.Collator('it', { numeric: true }).compare;
 const hex = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{6}$/i.test(value) ? value : undefined;
 
 /** Strict stop: a GTT stop without a public code (the metro) keeps its numeric ID as code. */
