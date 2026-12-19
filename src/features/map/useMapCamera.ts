@@ -36,6 +36,8 @@ export interface MapCamera {
   view: CameraView;
   /** The centre the map actually shows after its last settled move, user-driven or programmatic. */
   viewCenter: Coordinate;
+  /** The zoom the map actually shows after its last settled move, quantized to avoid jitter. */
+  viewZoom: number;
   viewport(): Coordinate;
   bookmark(): CameraBookmark;
   /** A deliberately forgotten area must not be reconstructed from Android's task. */
@@ -103,6 +105,7 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
   const [frameRevision, setFrameRevision] = useState(0);
   const [view, setView] = useState<CameraView>(resume ? 'restored' : 'overview');
   const [viewCenter, setViewCenter] = useState<Coordinate>(center);
+  const [viewZoom, setViewZoom] = useState<number>(zoom);
   const viewportRef = useRef<Coordinate>(center);
   const zoomRef = useRef<number>(zoom);
   const touched = useRef(!!resume);
@@ -119,7 +122,11 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
     setCenterState(next);
     setRevision(value => value + 1);
   }, []);
-  const setCameraZoom = useCallback((next: number) => { zoomRef.current = next; setZoom(next); }, []);
+  const setCameraZoom = useCallback((next: number) => {
+    zoomRef.current = next;
+    setZoom(next);
+    setViewZoom(current => Math.abs(current - next) < 0.25 ? current : next);
+  }, []);
   const setSearchCenter = useCallback((next: Coordinate) => {
     searchCenterRef.current = next;
     setSearchCenterState(next);
@@ -180,7 +187,10 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
     },
     viewSettled: (coordinate: Coordinate, settledZoom?: number) => {
       viewportRef.current = coordinate;
-      if (settledZoom !== undefined && Number.isFinite(settledZoom)) zoomRef.current = settledZoom;
+      if (settledZoom !== undefined && Number.isFinite(settledZoom)) {
+        zoomRef.current = settledZoom;
+        setViewZoom(current => Math.abs(current - settledZoom) < 0.25 ? current : settledZoom);
+      }
       setViewCenter(current => Math.abs(current.latitude - coordinate.latitude) + Math.abs(current.longitude - coordinate.longitude) < 1e-6 ? current : coordinate);
       // A fit to results or a route away from the launch overview is no longer "Panoramica di Torino".
       if (movedFromOverview(coordinate, zoomRef.current)) setView(current => current === 'overview' ? 'chosen' : current);
@@ -196,5 +206,5 @@ export function useMapCamera(resume?: CameraBookmark): MapCamera {
   }), [setCenter, setCameraZoom, setSearchCenter, scheduleSave, intentEvent]);
   const following = guidanceIntent === 'follow';
   const bookmark = () => ({ center: viewportRef.current, zoom: zoomRef.current, areaChanged, searchCenter: searchCenterRef.current, exploration: exploration.current });
-  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, guidanceNorthUp, toggleGuidanceNorthUp, frameRevision, view, viewCenter, bookmark, ...actions };
+  return { center, zoom, revision, searchCenter, areaChanged, following, guidanceIntent, guidanceRecenter, guidanceOverview, guidanceNorthUp, toggleGuidanceNorthUp, frameRevision, view, viewCenter, viewZoom, bookmark, ...actions };
 }

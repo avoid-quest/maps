@@ -55,6 +55,7 @@ test('nearby stops and a typed code are read from the list on the device, and fo
   assert.ok(near.length >= 4 && near.some(stop => stop.id.startsWith('gtt:')));
   assert.ok(stopsAround(CASTELLO, 1500).some(stop => stop.id === '4:45138'), 'other MATO operators are bundled too');
   assert.deepEqual(near.slice(0, 2).map(stop => stop.code).sort(), ['471', '472'], 'nearest first');
+  assert.deepEqual(stopsAround(CASTELLO, 1500, Infinity, false).map(stop => stop.id).sort(), stopsAround(CASTELLO, 1500).map(stop => stop.id).sort(), 'unsorted radius lookup keeps the same stops');
   assert.deepEqual(stopsAround(CASTELLO, 300, 1).length, 1);
   assert.deepEqual(stopsAround({ latitude: 41.9, longitude: 12.5 }, 1500), [], 'nothing is invented far from the list');
   assert.deepEqual([stopByCode('472')?.name, stopByCode('472')?.mode], ['CASTELLO', 'tram']);

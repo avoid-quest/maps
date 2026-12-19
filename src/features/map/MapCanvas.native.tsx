@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, StyleSheet, View } from 'react-native';
 import { IconButton } from '../../ui/IconButton';
 import { Text } from '../../ui/Text';
@@ -80,6 +80,14 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
   // style switch, so put the route below the pin layer explicitly.
   const guidanceRoute = !!guidance?.route;
   const journey = useMemo(() => journeyData(guidanceRoute ? null : route), [route, guidanceRoute]);
+  const userLon = userLocation?.[0], userLat = userLocation?.[1];
+  const positionData = useMemo(() => userLon !== undefined && userLat !== undefined
+    ? { type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [userLon, userLat] }, properties: {} } : null, [userLon, userLat]);
+  const pressOverlayRef = useRef(onPressOverlay); pressOverlayRef.current = onPressOverlay;
+  const handleOverlayPress = useCallback((source: Parameters<NonNullable<MapCanvasProps['onPressOverlay']>>[0], id: string, at: MapCoordinate, point: MapScreenPoint) => {
+    selection.current.revision++;
+    pressOverlayRef.current?.(source, id, at, point);
+  }, []);
   // The sheet's height changes the visible map. MapLibre RN applies padding only together with a
   // centre or bounds, so re-centre on the camera's actual centre: the point the user was looking at
   // (including after a pan) moves into the newly visible area instead of under the sheet.
@@ -141,6 +149,9 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
   const frame = guidance?.frame ?? null;
   const followPuck = guidance?.intent === 'follow' && frame !== null && frame.puck.kind !== 'retained';
   const mapPuck = guidance && !followPuck ? guidance.puck : null;
+  const puckLon = mapPuck?.coordinate.longitude, puckLat = mapPuck?.coordinate.latitude;
+  const puckData = useMemo(() => puckLon !== undefined && puckLat !== undefined
+    ? { type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [puckLon, puckLat] }, properties: {} } : null, [puckLon, puckLat]);
   const overlayPuck = followPuck && frame ? {
     source: GUIDANCE_IMAGES[puckImage(frame.puck.kind, theme.scheme)]!, x: frame.anchor.x, y: frame.anchor.y,
     rotation: frame.puck.heading === null ? 0 : frame.puck.heading - frame.bearing, tilt: Math.round(frame.pitch * 0.55),
@@ -197,7 +208,7 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
       <BasemapGuidanceAdjustments {...guidanceBasemap(guidance)} />
       <CyclewayLayer visible={!guiding && !!overlays?.cycleways} />
       {overlays && !guiding && loaded ? <MapOverlayLayers overlays={overlays} colors={theme.map} scheme={theme.scheme}
-        onPress={onPressOverlay ? (source, id, at, point) => { selection.current.revision++; onPressOverlay(source, id, at, point); } : undefined} /> : null}
+        onPress={onPressOverlay ? handleOverlayPress : undefined} /> : null}
       {route?.type === 'LineString' && guidance?.route ? <GuidanceRouteLayers route={route} fraction={guidance.route.fraction} arrow={guidance.route.arrow} colors={theme.map} scheme={theme.scheme} /> : null}
       <GeoJSONSource id="journey" data={journey}>
         {lines.map(layer => <Layer key={layer.id} {...layer} beforeId={pins[0]!.id} />)}
@@ -222,10 +233,10 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
         }}>
         {pins.map(layer => <Layer key={layer.id} {...layer} />)}
       </GeoJSONSource>
-      {userLocation && <GeoJSONSource id="position" data={{ type: 'Feature', geometry: { type: 'Point', coordinates: userLocation }, properties: {} }}>
+      {positionData && <GeoJSONSource id="position" data={positionData}>
         <Layer id="position-dot" type="circle" paint={paint.position} />
       </GeoJSONSource>}
-      {mapPuck && <GeoJSONSource id="guidance-puck" data={{ type: 'Feature', geometry: { type: 'Point', coordinates: [mapPuck.coordinate.longitude, mapPuck.coordinate.latitude] }, properties: {} }}>
+      {mapPuck && puckData && <GeoJSONSource id="guidance-puck" data={puckData}>
         <Layer id="guidance-puck-symbol" type="symbol" layout={puckLayout(puckImage(mapPuck.kind, theme.scheme), mapPuck.heading ?? 0)} />
       </GeoJSONSource>}
     </Map>
