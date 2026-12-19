@@ -1,5 +1,28 @@
 # Android build verification
 
+## Field-test pre-release: 0.2.0-beta.5
+
+Version **0.2.0-beta.5 / Android code 16** is prepared as a GitHub pre-release (not marked latest). It makes the map personal and adds layers, from data on the device and keyless public feeds:
+
+- **Personal places:** home and work with one-tap routes, a private note and a list per saved place, and a copy of everything saved that the user exports and imports as a file.
+- **Layers:** saved places, public transport stops that open their departures, live free spaces in Turin's monitored car parks, drinking fountains, public toilets, cycle paths, limited-traffic zones with camera gates, enforcement, surveillance cameras, and police, military and prison sites.
+- **Along a route:** a car preview names the mapped ZTL it enters with the rule's state now, the gates it passes and mapped enforcement. Route previews remain planning.
+- **Stops on the phone:** nearby stops and stop search read a list of 18,929 stops on the device, with no request. Only a departure board and a line lookup ask MATO.
+- **Data that refresh themselves:** the camera extract, the gate file and the stop list refresh about weekly with the app in front. One switch stops every automatic request; **Aggiorna ora** stays.
+- **Speed and idle work:** a stop-list refresh went from still running after 14 seconds to under 3 on the emulator, and an idle screen no longer re-renders every 30 seconds.
+
+No dependency, permission or native code changed since beta.4.
+
+Android 16 AOSP emulator evidence (no Google services):
+
+- 62 of 62 device scenarios passed on the QA build of the tree before the version bump; transit following is not yet scripted.
+- A beta.4 x86_64 build upgraded in place to this version with the same signing key. A saved place and a saved stop survived, and Impostazioni showed the new version.
+- On that upgraded release build, against the public services: **Aggiorna ora** refreshed the gate file and the stop list; Parcheggi showed 42 car parks with counts measured minutes earlier. The camera extract was kept: the Overpass server's data were a day older than the bundled copy, and a refresh never steps back. The settings row words that as an incomplete answer.
+
+Physical GPS guidance, screen-off operation, battery, map performance with every layer on, the backup pickers, a weekly refresh on a phone, TalkBack and an Obtainium upgrade remain field checks.
+
+Beta.5 field checklist: set home and work and plan the route home; add a note and a list to a saved place; export a copy and import it; switch on Fermate, Parcheggi and the ZTL and camera layers and open what they draw; plan a car route into the centre and read its notices; look up stops in airplane mode; tap **Aggiorna ora**; confirm favourites and saved stops survived the upgrade.
+
 ## Field-test pre-release: 0.2.0-beta.4
 
 Version **0.2.0-beta.4 / Android code 15** is prepared as a GitHub pre-release (not marked latest). It reworks everyday use:
