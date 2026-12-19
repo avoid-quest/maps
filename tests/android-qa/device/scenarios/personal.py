@@ -18,6 +18,7 @@ HOME_SET = "Casa, selezionato. Tocca per togliere"
 ADD_NOTE = "Aggiungi una nota privata"
 ADD_LIST = "Aggiungi a una lista"
 AUTOMATIC = "Aggiornamenti automatici"
+AUTOMATIC_OFF = "Nessuna richiesta automatica per questi dati: restano quelli già sul dispositivo"
 REFRESH = r"Aggiorna ora, .*"
 PROVIDERS = ("photon", "osrm", "mato", "transitous", "overpass", "torino5t")
 
@@ -41,6 +42,19 @@ def _expand_fully(ctx):
     ctx.ui.wait(literal(COLLAPSE), timeout=10)
 
 
+def _stop_automatic_updates(ctx):
+    """The weekly refresh starts 20 s after launch once the bundled copies are a week old. Until the
+    switch is off its requests fail, so the copies stay as bundled; switching it off also stops a
+    run under way. From here on only an explicit refresh asks the sources."""
+    ctx.mock.scenario("datasets-error")
+    ctx.ui.tap(literal(SETTINGS), clickable=True)
+    switch = ctx.app.scroll_sheet_to(literal(AUTOMATIC), clickable=True)
+    ctx.check(switch.checked, "Automatic updates are not on by default")
+    ctx.ui.tap(switch)
+    ctx.app.scroll_sheet_to(literal(AUTOMATIC_OFF))
+    ctx.app.to_map()
+
+
 def _count(ctx, pattern):
     return int(re.fullmatch(pattern, ctx.app.scroll_sheet_to(pattern).label).group(1))
 
@@ -48,6 +62,7 @@ def _count(ctx, pattern):
 @scenario("layers.switch_persist_offline_data", "layers", "Layers switch on from data on the device, with no request, and stay on after a restart")
 def layers_switch_persist(ctx):
     ui, app, mock = ctx.ui, ctx.app, ctx.mock
+    _stop_automatic_updates(ctx)
     since = mock.mark()
     _open_layers(ctx)
     saved = ui.wait(literal("Luoghi salvati"), clickable=True)
@@ -116,12 +131,12 @@ def home_note_list(ctx):
 @scenario("data.manual_refresh_replaces_only_whole_answers", "data", "Aggiorna ora rebuilds the camera and gate data on the device and refuses a partial answer")
 def manual_refresh(ctx):
     ui, app, mock = ctx.ui, ctx.app, ctx.mock
+    # Switched off, the explicit refresh below still works: a tap is a choice.
+    _stop_automatic_updates(ctx)
     _open_layers(ctx)
     cameras, gates = _count(ctx, CAMERA_COUNT), _count(ctx, GATE_COUNT)
     app.to_map()
     ui.tap(literal(SETTINGS), clickable=True)
-    switch = app.scroll_sheet_to(literal(AUTOMATIC), clickable=True)
-    ctx.check(switch.checked, "Automatic updates are not on by default")
     # A fraction of the data with a 200: the copies in use stay.
     mock.scenario("datasets-partial")
     since = mock.mark()
@@ -142,11 +157,7 @@ def manual_refresh(ctx):
     ctx.check(_count(ctx, CAMERA_COUNT) == cameras + 1, "The refreshed camera extract is not in use")
     ctx.check(_count(ctx, GATE_COUNT) == gates + 1, "The refreshed gate file is not in use")
     app.to_map()
-    # Switched off, the choice is stored and stated; the refreshed copies survive a restart.
-    ui.tap(literal(SETTINGS), clickable=True)
-    ui.tap(app.scroll_sheet_to(literal(AUTOMATIC), clickable=True))
-    app.scroll_sheet_to(literal("Nessuna richiesta automatica per questi dati: restano quelli già sul dispositivo"))
-    app.to_map()
+    # The refreshed copies and the choice survive a restart.
     ctx.device.force_stop()
     app.launch()
     _open_layers(ctx)

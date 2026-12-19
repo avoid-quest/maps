@@ -275,15 +275,16 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   await updates.initialize(storage, 'test');
   const before = { cameras: watchData().cameras.length, gates: gateData().gates.length };
 
-  // A fraction of the data with a 200, a server error and a cut-off body all keep the copies in use.
+  // A server error, a fraction of the data with a 200 and a cut-off body all keep the copies in use.
   // (An answer that is not the feed at all counts as answered-but-refused for the XML source.)
-  for (const [name, extract, feed] of [['datasets-partial', 'kept', 'kept'], ['datasets-error', 'failed', 'failed'], ['datasets-malformed', 'failed', 'kept']] as const) {
+  const refused = async (name: string, extract: string, feed: string) => {
     scenario({ name });
     assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': extract, 'ztl-gates': feed }, name);
     assert.deepEqual({ cameras: watchData().cameras.length, gates: gateData().gates.length }, before, name);
     assert.equal(watchData().retrievedAt, seedDay, name);
-  }
-  // After a failure the app waits a day before trying again on its own; a manual refresh does not wait.
+  };
+  await refused('datasets-error', 'failed', 'failed');
+  // After a source did not answer, the app waits a day before trying again on its own; a manual refresh does not wait.
   const idle = { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped' };
   assert.deepEqual(await updates.refresh(), idle);
   // Leaving the app cancels a refresh, asked for or not. That is not a failed attempt: the next visit tries again.
@@ -304,7 +305,17 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.ok(!mock.requests().slice(sent).some(entry => entry.provider === 'torino5t'));
   assert.deepEqual({ cameras: watchData().cameras.length, gates: gateData().gates.length }, before);
 
-  // A tap is a choice: the switch, still off, does not stop a refresh the user asked for.
+  await updates.setAutomatic(true);
+
+  // An answer the checks refuse would be refused again tomorrow: the app asks again in a week, not daily.
+  await refused('datasets-partial', 'kept', 'kept');
+  await refused('datasets-malformed', 'failed', 'kept');
+  clock += 2 * 86_400_000;
+  assert.deepEqual(await updates.refresh(), idle);
+  clock += 6 * 86_400_000;
+  scenario({ name: 'normal' });
+
+  // A tap is a choice: the switch, turned off meanwhile, does not stop a refresh the user asked for.
   const revision = updates.getSnapshot().revision;
   const asked = updates.refresh({ manual: true });
   await updates.setAutomatic(false);

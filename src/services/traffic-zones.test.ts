@@ -28,7 +28,7 @@ test('a named holiday follows the holiday rule and an unnamed one is unknown', (
   assert.equal(zoneState(weekdaysOnly, rome('2026-12-08', '09:00')), 'unknown');
   assert.equal(zoneState(weekdaysOnly, rome('2026-12-09', '09:00')), 'restricted');
   assert.equal(zoneStatusLine(weekdaysOnly, rome('2026-12-08', '09:00')), 'Stato non determinabile · controlla i cartelli');
-  assert.deepEqual(zoneSchedule(weekdaysOnly), { kind: 'hours', lines: ['lun–ven · 07:30–10:30'] });
+  assert.deepEqual(zoneSchedule(weekdaysOnly), { kind: 'hours', lines: ['lun–ven · 07:30–10:30', 'Festivi: regola non indicata'] });
 });
 
 test('a restriction that runs past midnight covers the early hours of the next day', () => {
@@ -48,7 +48,10 @@ test('a restriction that runs past midnight covers the early hours of the next d
   assert.equal(zoneState(nights, rome('2026-12-09', '23:00')), 'restricted');
 });
 
-test('Easter Sunday is a holiday, and partial holiday hours are stated', () => {
+test('Easter Sunday and, from 2026, 4 October are holidays, and partial holiday hours are stated', () => {
+  // 2027-10-04 is a Monday: the holiday rule applies, not Monday's.
+  assert.equal(zoneState(evening, rome('2027-10-04', '12:00', true)), 'restricted');
+  assert.equal(zoneState(evening, rome('2025-10-06', '12:00', true)), 'open', 'an ordinary Monday');
   // 2026-04-05 is Easter Sunday: a Sunday rule alone does not settle it.
   assert.equal(zoneState({ access: 'yes', conditional: ['permit', 'Su 10:00-18:00'] }, rome('2026-04-05', '12:00', true)), 'unknown');
   assert.equal(zoneState({ access: 'yes', conditional: ['permit', 'Su 10:00-18:00'] }, rome('2026-04-12', '12:00', true)), 'restricted');

@@ -4,6 +4,7 @@ import type { Coordinate, RouteIntermediateStop, RouteLeg, RoutePlan, RouteStep,
 import { isMatoId } from './mato-transit';
 import { diagnostics } from './diagnostics';
 import { resolveTransitTime } from './transit-time';
+import { fitsUtf8 } from './utf8';
 
 export const JOURNEY_STORAGE_KEY = '@avoid-maps/saved-journey-v1';
 export const STOPS_STORAGE_KEY = '@avoid-maps/saved-stops-v1';
@@ -104,18 +105,8 @@ function optional<T>(value: unknown, parse: (value: unknown) => T): T | undefine
   return value === undefined ? undefined : parse(value);
 }
 
-/** No TextEncoder dependency: Hermes and the browser use the same UTF-8 storage bound. */
 export function withinBytes(value: string, maximum: number): void {
-  if (value.length > maximum) invalid('too-large');
-  let bytes = 0;
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    if (code < 0x80) bytes++;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) { bytes += 4; index++; }
-    else bytes += 3;
-    if (bytes > maximum) invalid('too-large');
-  }
+  if (!fitsUtf8(value, maximum)) invalid('too-large');
 }
 function decode(raw: string, maximum: number): Record<string, unknown> {
   withinBytes(raw, maximum);

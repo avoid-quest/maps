@@ -28,8 +28,9 @@ export function LayersSheet() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
   const watch = useMemo(() => { try { return { ...watchData(), gates: gateData().gates.length, dates: dataDates(), source: gateFreshness() }; } catch { return null; } }, [revision]);
   // Named only while the data in use still lack them: a refresh can bring a newly mapped zone.
-  const absent = ["Area Romana", "ZTL Valentino"].filter(name => !watch?.zones.some(zone => zone.name.toLowerCase().includes(name.replace("ZTL ", "").toLowerCase())));
-  const missing = `A Torino questi dati non coprono ${[...absent, "le strade riservate ai mezzi pubblici", "le aree pedonali"].join(", ")}: `;
+  const mapped = (name: string) => !!watch?.zones.some(zone => zone.city === 'Torino' && zone.name.toLowerCase().includes(name));
+  const absent = [mapped('romana') ? '' : 'Area Romana', mapped('valentino') ? '' : 'ZTL Valentino', 'le strade riservate ai mezzi pubblici'].filter(Boolean);
+  const missing = `A Torino questi dati non coprono ${absent.join(', ')} e le aree pedonali: `;
   const row = (id: MapLayerId, label: string, status: string) => (
     <PreferenceSwitch key={id} label={label} status={status} value={snapshot.layers[id]} disabled={!snapshot.ready}
       onChange={value => { void layerPreferences.setLayer(id, value).then(stored => setFailed(!stored)); }} />

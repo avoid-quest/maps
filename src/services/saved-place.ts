@@ -170,15 +170,12 @@ export function withoutPlace(rows: readonly unknown[], id: string): unknown[] {
   return rows.filter(row => !record(row) || row.id !== id);
 }
 
-/** A backup can hold a long history of places; beyond this the list is no longer usable on a phone. */
-export const MAX_SAVED_ROWS = 2000;
-
 /**
  * Adds validated rows from a backup after the current ones. A place already saved keeps its row
  * and position and gains only the personal fields it lacks; the current home and work win. Returns
- * the same array when nothing changes and undefined when the result would be too long.
+ * the same array when nothing changes. The store bounds the size of the result.
  */
-export function mergedRows(rows: readonly unknown[], incoming: readonly unknown[]): unknown[] | undefined {
+export function mergedRows(rows: readonly unknown[], incoming: readonly unknown[]): unknown[] {
   const next = rows.slice();
   const positions = new Map<string, number>();
   rows.forEach((row, index) => { if (record(row) && typeof row.id === 'string' && !positions.has(row.id)) positions.set(row.id, index); });
@@ -205,5 +202,5 @@ export function mergedRows(rows: readonly unknown[], incoming: readonly unknown[
     changed = true;
   }
   if (!changed) return rows as unknown[];
-  return next.length + added.length > MAX_SAVED_ROWS ? undefined : [...next, ...added];
+  return [...next, ...added];
 }

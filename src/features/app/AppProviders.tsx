@@ -34,7 +34,8 @@ const DATA_REFRESH_DELAY_MS = 20_000;
  */
 export function AppProviders({ children }: { children: ReactNode }) {
   const suspendActiveWork = useRef(() => {});
-  const appActive = useAppActive(active => { if (!active) suspendActiveWork.current(); });
+  const inFront = useRef(true);
+  const appActive = useAppActive(active => { inFront.current = active; if (!active) suspendActiveWork.current(); });
   const navigation = useNavigation(appActive);
   const initial = useRestoredTask();
   const tasks = useTaskModel(initial?.state);
@@ -50,7 +51,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
   const planner = usePlanner({ tasks, camera, location, navigation, sheet, appActive, suspendBoard: transit.suspend, initial });
   const shell = useShellController({ tasks, camera, location, sheet, search });
   const stage = useTaskRecovery({ tasks, camera, sheet, search, planner, transit, navigating: navigation.visible });
-  suspendActiveWork.current = () => { stage.current(); search.suspend(); planner.suspend(); transit.suspend(); };
+  suspendActiveWork.current = () => { stage.current(); search.suspend(); planner.suspend(); transit.suspend(); dataUpdates.cancel(); };
   useAndroidBack({ tasks, navigation, sheet, search, location });
   useHistoryRecorder(tasks);
   useGeoLinks({ appActive, tasks, navigation, search, places });
@@ -65,11 +66,11 @@ export function AppProviders({ children }: { children: ReactNode }) {
   }, []);
   // Whole-region data files refresh only with the app in front, a little after it opens, and only
   // when a copy is over a week old and automatic updates are on. Leaving the app cancels any refresh,
-  // including one started from the settings.
+  // including one started from the settings, as it leaves (above), before React updates the view.
   useEffect(() => {
     if (!appActive) return;
-    const timer = setTimeout(() => { void dataUpdates.refresh(); }, DATA_REFRESH_DELAY_MS);
-    return () => { clearTimeout(timer); dataUpdates.cancel(); };
+    const timer = setTimeout(() => { if (inFront.current) void dataUpdates.refresh(); }, DATA_REFRESH_DELAY_MS);
+    return () => clearTimeout(timer);
   }, [appActive]);
   return (
     <TaskStateProvider value={tasks.state}>

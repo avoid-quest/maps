@@ -148,7 +148,8 @@ export function zoneSchedule(zone: Pick<TrafficZone, 'access' | 'conditional'>):
   const rules = parseZoneHours(hours);
   if (!rules || (!RESTRICTIVE.has(value) && value !== 'yes') || RESTRICTIVE.has(value) === restricted) return { kind: 'unreadable', lines: [] };
   if (!restricted) {
-    return { kind: 'hours', lines: rules.map(rule => `${[dayLabel(rule.days), rule.holidays ? 'festivi' : ''].filter(Boolean).join(', ')} · ${rule.spans.map(spanLabel).join(', ')}`) };
+    const lines = rules.map(rule => `${[dayLabel(rule.days), rule.holidays ? 'festivi' : ''].filter(Boolean).join(', ')} · ${rule.spans.map(spanLabel).join(', ')}`);
+    return { kind: 'hours', lines: rules.some(rule => rule.holidays) ? lines : [...lines, 'Festivi: regola non indicata'] };
   }
   const lines: string[] = [];
   const week = DAYS.map((_, day) => complement(rules, day).map(spanLabel).join(', '));

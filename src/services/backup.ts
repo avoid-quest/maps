@@ -1,8 +1,8 @@
 import { DEFAULT_LAYERS, layerChoices, MAP_LAYERS, type LayerChoices } from './layer-preferences';
 import type { SavedPlace } from './pin-names';
 
-export const BACKUP_FORMAT = 'avoid-maps-backup';
-export const BACKUP_VERSION = 1;
+const BACKUP_FORMAT = 'avoid-maps-backup';
+const BACKUP_VERSION = 1;
 /** Twelve journeys of half a megabyte each are the largest part; anything bigger is not this app's file. */
 export const MAX_BACKUP_BYTES = 8 * 1024 * 1024;
 
@@ -73,11 +73,15 @@ export function createBackup(sources: BackupSources, now: () => Date = () => new
       const choices = untouched ? layerChoices(file.layers) : undefined;
       const layers = choices && MAP_LAYERS.some(id => choices[id] !== DEFAULT_LAYERS[id]) ? choices : undefined;
       const layersStored = layers ? await sources.layers.replace(layers) : false;
+      // A row of the file that is not among the saved places afterwards was damaged and left out.
+      const stored = new Set(after.map(place => place.id));
+      const damaged = (Array.isArray(file.places) && file.places.some(row => !record(row) || typeof row.id !== 'string' || !stored.has(row.id)))
+        || (untouched && file.layers !== undefined && !choices);
       return {
         places: after.filter(place => !known.has(place.id)).length,
         updated: after.filter(place => known.has(place.id) && known.get(place.id) !== written(place)).length,
         stops: travel.stops, journeys: travel.journeys, layers: layersStored,
-        incomplete: travel.failed || (!!layers && !layersStored),
+        incomplete: travel.failed || damaged || (!!layers && !layersStored),
       };
     },
   };

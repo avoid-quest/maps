@@ -5,7 +5,6 @@ import { backupFileName, BackupError, createBackup, MAX_BACKUP_BYTES } from './b
 import { pointAsPlace } from './coordinate-query';
 import { createFavoritesStore } from './favorites-store';
 import { createLayerPreferences, DEFAULT_LAYERS } from './layer-preferences';
-import { MAX_SAVED_ROWS } from './saved-place';
 import { createSavedTravel } from './saved-travel';
 import { journey, stopA, stopB } from './saved-travel.test-support';
 
@@ -109,13 +108,27 @@ test('damaged or foreign files change nothing, and what a file could not add is 
   const mixed = { format: 'avoid-maps-backup', version: 1, places: [null, { id: 'x' }, { ...office, note: 'x'.repeat(400), role: 'boss' }], stops: [{ id: 'nope' }, stopB], journeys: ['{'], layers: { cameras: 'yes' } };
   assert.deepEqual(await device.backup.importText(JSON.stringify(mixed)), { places: 1, updated: 0, stops: 1, journeys: 0, layers: false, incomplete: true });
   assert.deepEqual((await device.places.loadSavedPlaces()).map(item => [item.id, item.role, item.note]), [[cafe.id, 'home', 'Chiavi sotto il vaso'], [office.id, undefined, undefined]]);
-  const many = Array.from({ length: MAX_SAVED_ROWS }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}` }));
-  assert.equal(await failure(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: many })), 'storage');
-  // Fewer rows, but more text than Android could read back as one value: refused whole, nothing lost.
-  const heavy = Array.from({ length: MAX_SAVED_ROWS - 10 }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}`, address: 'V'.repeat(500), note: 'n'.repeat(280) }));
+  // One damaged place beside sound stops is reported as well, and so are layer choices that do not read.
+  const other = await phone();
+  assert.deepEqual(await other.backup.importText(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: [cafe, { id: 'x' }], stops: [stopB] })),
+    { places: 1, updated: 0, stops: 1, journeys: 0, layers: false, incomplete: true });
+  assert.equal((await other.backup.importText(JSON.stringify({ format: 'avoid-maps-backup', version: 1, layers: { cameras: 'yes' } }))).incomplete, true);
+  assert.equal((await other.backup.importText(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: [cafe], stops: [stopB] }))).incomplete, false);
+  // More text than Android could read back as one value: refused whole, nothing lost.
+  const heavy = Array.from({ length: 2000 }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}`, address: 'V'.repeat(500), note: 'n'.repeat(280) }));
   const kept = new Map(device.disk);
   assert.equal(await failure(JSON.stringify({ format: 'avoid-maps-backup', version: 1, places: heavy })), 'storage');
   assert.deepEqual(device.disk, kept);
+});
+
+test('a long list of places comes back whole: what was exported can be restored', async () => {
+  const old = await phone();
+  const pins = Array.from({ length: 2100 }, (_, index) => ({ ...cafe, id: `osm:N:${index + 100}` }));
+  await old.places.importRows(pins);
+  const { text, counts } = await old.backup.exportText();
+  assert.equal(counts.places, 2100);
+  const fresh = await phone();
+  assert.deepEqual(await fresh.backup.importText(text), { places: 2100, updated: 0, stops: 0, journeys: 0, layers: false, incomplete: false });
 });
 
 test('a copy is refused while saved stops or journeys cannot be read', async () => {

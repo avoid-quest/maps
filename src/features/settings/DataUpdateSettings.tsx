@@ -34,7 +34,7 @@ export function DataUpdateSettings() {
       {unsaved ? <Notice tone="danger" text="Scelta non salvata: vale solo fino alla chiusura dell’app." /> : null}
     </View>
     <ListRow title={snapshot.updating ? 'Aggiornamento in corso…' : 'Aggiorna ora'} icon="refresh-outline" kind="none"
-      subtitle={dates ? `Telecamere e controlli: OpenStreetMap del ${dates.extract} · Varchi ZTL: file del Comune del ${dates.gates}` : 'Dati non leggibili'}
+      subtitle={dates ? `Telecamere e controlli: OpenStreetMap del ${dates.extract} · Varchi ZTL: file del Comune ${dates.gates}` : 'Dati non leggibili'}
       subtitleLines={0} onPress={snapshot.ready && !snapshot.updating ? () => { void refresh(); } : undefined} />
     {outcome ? <Text accessibilityLiveRegion="polite" className={`px-4 pt-2 text-sm leading-5 ${outcome.ok ? 'text-success' : 'text-danger'}`}>{outcome.text}</Text> : null}
   </>;

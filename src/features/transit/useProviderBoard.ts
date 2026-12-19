@@ -62,15 +62,13 @@ export function useProviderBoard({ identity, enabled, active, load, intervalMs =
   const activity = useRef(active);
   activity.current = active;
   const key = enabled ? identity : '';
-  const shown = useRef('');
+  const pace = useRef(intervalMs);
+  pace.current = intervalMs;
   useLayoutEffect(() => {
     update({ type: 'identity', identity: key });
-    // The pace can change under an open board. Stopping it must not cost one more request.
-    const sameBoard = shown.current === key;
-    shown.current = key;
     if (!key) return;
     const next = createActiveRefresh<TransitBoardSnapshot>({
-      intervalMs,
+      intervalMs: pace.current,
       load: async signal => { const board = await latestLoad.current(signal); return { value: board, fetchedAt: board.retrievedAt }; },
       onSuccess: board => update({ type: 'success', identity: key, data: board }),
       onError: error => update({ type: 'failure', identity: key, error: error instanceof Error ? error.message : 'Orari non disponibili.' }),
@@ -79,9 +77,11 @@ export function useProviderBoard({ identity, enabled, active, load, intervalMs =
     });
     controller.current = next;
     next.setActive(activity.current);
-    if (!sameBoard || intervalMs !== null) next.refresh();
+    next.refresh();
     return () => { next.dispose(); if (controller.current === next) controller.current = null; };
-  }, [key, intervalMs]);
+  }, [key]);
+  // The pace can change under an open board: the same controller keeps its state, and no request follows the change.
+  useLayoutEffect(() => { controller.current?.setInterval(intervalMs); }, [intervalMs]);
   useLayoutEffect(() => { controller.current?.setActive(active); }, [active, key]);
   // A request interrupted by leaving the app is repeated on return, once; later ones stay manual.
   const hasData = !!visibleResource(state, key).data;

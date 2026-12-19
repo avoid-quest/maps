@@ -3,7 +3,7 @@ import { useWindowDimensions, View } from "react-native";
 import type { Place } from "../../domain/types";
 import { copyText } from "../../platform/clipboard";
 import { dataUpdates } from "../../services/data-updates";
-import { cameraFacts, compassPoint, GATE_SOURCE_URL, gateFreshness, osmObjectUrl, watchFeature, watchFreshness, zoneGates, type EnforcementDevice, type TrafficZone, type WatchCamera, type ZoneGate } from "../../services/surveillance";
+import { cameraFacts, compassPoint, GATE_SOURCE_URL, gateFreshness, osmObjectUrl, watchFeature, watchFreshness, watchPlace, zoneGates, type EnforcementDevice, type TrafficZone, type WatchCamera, type ZoneGate } from "../../services/surveillance";
 import { zoneSchedule, zoneState, zoneStatusLine } from "../../services/traffic-zones";
 import { Display, ListRow } from "../../ui";
 import { Text } from "../../ui/Text";
@@ -74,10 +74,12 @@ export function WatchDetail({ place, fullName, now }: { place: Place; fullName: 
   const revision = useSyncExternalStore(dataUpdates.subscribe, () => dataUpdates.getSnapshot().revision, () => dataUpdates.getSnapshot().revision);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copy read inside.
   const feature = useMemo(() => { try { return watchFeature(place.id); } catch { return null; } }, [place.id, revision]);
+  // After a refresh the object can have moved or changed its limit: name and position follow the copy in use.
+  const current = feature && feature.kind !== "zone" ? watchPlace(feature) : place;
   const [copied, setCopied] = useState(false);
   async function copyCoordinates() {
     try {
-      if (await copyText(coordinateText(place))) { setCopied(true); return; }
+      if (await copyText(coordinateText(current))) { setCopied(true); return; }
     } catch { /* An unsupported clipboard can reject the operation. */ }
     report("Copia non disponibile.");
   }
@@ -88,7 +90,7 @@ export function WatchDetail({ place, fullName, now }: { place: Place; fullName: 
   return (
     <View className="gap-2 pb-4">
       <View className="gap-1 px-4 pt-2">
-        {fullName ? <Display accessibilityRole="header" size={fontScale >= 1.5 ? 18 : 20} className="text-primary">{place.name}</Display> : null}
+        {fullName || current.name !== place.name ? <Display accessibilityRole="header" size={fontScale >= 1.5 ? 18 : 20} className="text-primary">{current.name}</Display> : null}
         {!feature ? <Note>Questo elemento non è più nei dati dell’app.</Note>
           : feature.kind === "camera" ? <CameraBody camera={feature.camera} />
             : feature.kind === "enforcement" ? <EnforcementBody device={feature.device} />
@@ -101,7 +103,7 @@ export function WatchDetail({ place, fullName, now }: { place: Place; fullName: 
         : feature ? <ListRow kind="external" icon="map-outline" title="Vedi o correggi su OpenStreetMap" subtitle="Dati © OpenStreetMap contributors · ODbL"
           onPress={() => openLink(osmObjectUrl(type, id))} /> : null}
       {zone ? null : <ListRow icon={copied ? "checkmark-outline" : "copy-outline"} title={copied ? "Coordinate copiate" : "Copia coordinate"}
-        subtitle={coordinateText(place)} kind="none" onPress={() => { void copyCoordinates(); }} />}
+        subtitle={coordinateText(current)} kind="none" onPress={() => { void copyCoordinates(); }} />}
     </View>
   );
 }

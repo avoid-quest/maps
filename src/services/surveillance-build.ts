@@ -236,7 +236,9 @@ export function acceptableUpdate(next: SurveillancePackage, previous: Pick<Surve
   const base = Date.parse(next.osmBase ?? ''), before = Date.parse(previous.osmBase ?? '');
   if (!Number.isFinite(base) || base < before) return false;
   const kept = (now: number, earlier: number) => now >= Math.ceil(earlier * 0.6);
-  // The zones are few and each one matters: none may vanish.
+  // The zones are few and each one matters. An edit that leaves an outline open drops that ring in
+  // the builder: fewer zones or fewer closed outlines than before is taken for damage, not for news.
+  const outlines = (zones: readonly ZoneRow[]) => zones.reduce((sum, zone) => sum + zone.outer.length, 0);
   return kept(next.cameras.length, previous.cameras.length) && kept(next.enforcement.length, previous.enforcement.length)
-    && previous.zones.every(zone => next.zones.some(other => other.id === zone.id));
+    && next.zones.length >= previous.zones.length && outlines(next.zones) >= outlines(previous.zones);
 }

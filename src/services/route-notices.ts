@@ -3,7 +3,7 @@ import type { EnforcementDevice, Ring, TrafficZone, WatchCamera, WatchData, Zone
 
 /** Enforcement devices this close to the line are reported: about a carriageway and its verge. */
 export const ENFORCEMENT_REACH_METERS = 25;
-/** Cameras this close are counted as nearby: the range inside which an urban camera resolves a face. */
+/** Cameras this close to the line are counted: about a street with its pavements. */
 export const CAMERA_REACH_METERS = 30;
 /** A camera gate this close to the line is one the route drives through. */
 export const GATE_REACH_METERS = 20;
@@ -15,8 +15,8 @@ export interface ZoneNotice {
   zone: TrafficZone;
   /** The route already begins inside the zone. */
   startsInside: boolean;
-  /** The first point of the route well inside the zone, to show on the map. */
-  entry: Coordinate;
+  /** Where along the route it is first well inside the zone. */
+  alongMeters: number;
 }
 export interface RouteNotices {
   zones: ZoneNotice[];
@@ -125,26 +125,21 @@ export function routeNotices(geometry: readonly Coordinate[], data: Pick<WatchDa
     if (Math.max(...xs) < minX || Math.min(...xs) > maxX || Math.max(...ys) < minY || Math.min(...ys) > maxY) continue;
     const depth = entryDepth(outer);
     const within = (point: Point) => outer.some(item => inside(point, item)) && !inner.some(item => inside(point, item)) && edgeDistance(point, edges) >= depth;
-    let found: { alongMeters: number; entry: Coordinate } | null = within(line[0]!) ? { alongMeters: 0, entry: geometry[0]! } : null;
-    for (let index = 1; index < line.length && !found; index++) {
+    let found: number | null = within(line[0]!) ? 0 : null;
+    for (let index = 1; index < line.length && found === null; index++) {
       const a = line[index - 1]!, b = line[index]!, length = along[index]! - along[index - 1]!;
       const steps = Math.max(1, Math.ceil(length / SAMPLE_METERS));
-      for (let step = 1; step <= steps && !found; step++) {
+      for (let step = 1; step <= steps && found === null; step++) {
         const t = step / steps;
-        if (!within([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])) continue;
-        const from = geometry[index - 1]!, to = geometry[index]!;
-        found = {
-          alongMeters: along[index - 1]! + length * t,
-          entry: { latitude: from.latitude + (to.latitude - from.latitude) * t, longitude: from.longitude + (to.longitude - from.longitude) * t },
-        };
+        if (within([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])) found = along[index - 1]! + length * t;
       }
     }
-    if (found) zones.push({ zone, startsInside: found.alongMeters === 0, ...found });
+    if (found !== null) zones.push({ zone, startsInside: found === 0, alongMeters: found });
   }
   zones.sort((a, b) => a.alongMeters - b.alongMeters);
 
   return {
-    zones: zones.map(({ alongMeters: _along, ...notice }) => notice),
+    zones,
     gates: nearby(gates, GATE_REACH_METERS).map(({ item, alongMeters }) => ({ gate: item, alongMeters })),
     enforcement: nearby(data.enforcement, ENFORCEMENT_REACH_METERS).map(({ item, alongMeters }) => ({ device: item, alongMeters })),
     cameras: nearby(data.cameras, CAMERA_REACH_METERS).map(({ item, alongMeters }) => ({ camera: item, alongMeters })),

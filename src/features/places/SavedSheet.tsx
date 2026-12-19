@@ -14,10 +14,14 @@ import { useTransitContext } from "../transit/useTransit";
 import { PlaceRow } from "./PlaceRow";
 import { usePlacesContext } from "./usePlaces";
 
+/** The list last chosen, kept while the app runs: opening a place unmounts this sheet, and Back must find the same list. */
+let rememberedList: string | null = null;
+
 /** A saved itinerary must not push every place and stop below the fold. */
 export function SavedSheet({ section }: { section?: SavedSection }) {
   const { saved, notes, openPlace, readFailed, reload } = usePlacesContext();
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState(rememberedList);
+  const choose = (name: string | null) => { rememberedList = name; setChosen(name); };
   const lists = useMemo(() => notes ? listNames(notes) : [], [notes]);
   // A list emptied elsewhere must not leave the sheet filtered on nothing.
   const list = chosen && lists.includes(chosen) ? chosen : null;
@@ -57,8 +61,8 @@ export function SavedSheet({ section }: { section?: SavedSection }) {
           extraData={reference}
           ListHeaderComponent={lists.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
             accessibilityLabel="Liste" contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingVertical: 8 }}>
-            <Chip label="Tutti" selected={!list} onPress={() => setChosen(null)} />
-            {lists.map(name => <Chip key={name} label={name} selected={list === name} onPress={() => setChosen(name)} />)}
+            <Chip label="Tutti" selected={!list} onPress={() => choose(null)} />
+            {lists.map(name => <Chip key={name} label={name} selected={list === name} onPress={() => choose(name)} />)}
           </ScrollView> : null}
           ListEmptyComponent={readFailed ? null : <EmptyState icon="bookmark-outline" title="Nessun preferito" description="Tocca Salva in un luogo, in una fermata o nel percorso." />}
           contentContainerStyle={{ paddingBottom: 24 }}

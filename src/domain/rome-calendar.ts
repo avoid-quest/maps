@@ -5,6 +5,8 @@ const formatter = new Intl.DateTimeFormat('en-GB', {
 /** Italian national holidays, Easter Sunday and Turin's patron saint, when a weekly schedule may not apply. */
 export function italianHoliday(year: number, monthDay: string) {
   if (['01-01', '01-06', '04-25', '05-01', '06-02', '06-24', '08-15', '11-01', '12-08', '12-25', '12-26'].includes(monthDay)) return true;
+  // Saint Francis: a national holiday again from 2026 (law 151/2025).
+  if (monthDay === '10-04' && year >= 2026) return true;
   const a = year % 19, b = Math.floor(year / 100), c = year % 100, d = Math.floor(b / 4), e = b % 4;
   const g = Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
   const l = (32 + 2 * e + 2 * Math.floor(c / 4) - h - (c % 4)) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);

@@ -9,9 +9,9 @@ import { acceptableFeed, parseAccessControl, ZTL_FEED_PATH, type ZtlFeedPackage 
 
 export const DATA_UPDATES_KEY = '@avoid-maps/data-updates-v1';
 /** A copy older than this is refreshed the next time the app is open. */
-export const UPDATE_INTERVAL_MS = 7 * 86_400_000;
-/** After a failed attempt the app waits this long before trying again on its own. */
-export const RETRY_INTERVAL_MS = 86_400_000;
+const UPDATE_INTERVAL_MS = 7 * 86_400_000;
+/** After an attempt the source did not answer, the app waits this long before trying again on its own. */
+const RETRY_INTERVAL_MS = 86_400_000;
 const DATASETS = REFRESHABLE_PACKS;
 export type DatasetId = typeof REFRESHABLE_PACKS[number];
 /** `kept`: the source answered, but its data did not pass the checks and the copy in use stays. */
@@ -81,7 +81,7 @@ export function createDataUpdates(now: () => number = Date.now) {
     });
     return writes;
   }
-  /** When the copy in use was last confirmed against its source: on this phone, or else when the bundled copy was retrieved. */
+  /** When the source last answered this phone, whether or not its answer was taken; before that, when the bundled copy was retrieved. */
   function confirmedAt(id: DatasetId): number {
     const checked = state.checkedAt[id];
     if (checked !== undefined) return checked;
@@ -150,7 +150,8 @@ export function createDataUpdates(now: () => number = Date.now) {
           try {
             const stored = await sources[id](controller.signal, today);
             outcome[id] = stored ? 'updated' : 'kept';
-            if (stored) state = { ...state, checkedAt: { ...state.checkedAt, [id]: now() } };
+            // The source answered. Refused today, the same answer would be refused tomorrow: a week either way.
+            state = { ...state, checkedAt: { ...state.checkedAt, [id]: now() } };
           } catch { outcome[id] = 'failed'; }
           // A cancelled request is not a failed attempt: the next visit tries again.
           if (controller.signal.aborted) { if (outcome[id] === 'failed') outcome[id] = 'skipped'; break; }

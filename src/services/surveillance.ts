@@ -224,10 +224,10 @@ function extractDay() {
   return italianDay((watch.osmBase ?? watch.retrievedAt).slice(0, 10));
 }
 
-/** The date each refreshable file describes: the OpenStreetMap database it was cut from, and the day the municipality produced its feed. */
+/** The date each refreshable file describes: the OpenStreetMap database it was cut from, and the day the municipality produced its feed ("del 01/04/2024", or "senza data"). */
 export function dataDates() {
   const feed = gateData();
-  return { extract: extractDay(), gates: feed.generatedAt ? italianDay(feed.generatedAt) : 'data non indicata' };
+  return { extract: extractDay(), gates: feed.generatedAt ? `del ${italianDay(feed.generatedAt)}` : 'senza data' };
 }
 
 /** Where the gates come from and how old the source says its file is: a fresh download of an old file is still old. */

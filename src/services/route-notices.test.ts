@@ -30,8 +30,7 @@ test('a route into a zone is reported once, with its first point well inside', (
   const [entry] = notices.zones;
   assert.equal(entry!.startsInside, false);
   // 25 m inside the western edge at 200 m, found on the 10 m sampling grid.
-  const east = (entry!.entry.longitude - origin.longitude) * 111_195 * Math.cos(origin.latitude * Math.PI / 180);
-  assert.ok(east >= 225 && east <= 236, String(east));
+  assert.ok(entry!.alongMeters >= 225 && entry!.alongMeters <= 236, String(entry!.alongMeters));
   assert.deepEqual(routeNotices([at(0, 0), at(150, 0)], data).zones, []);
 });
 

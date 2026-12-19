@@ -298,3 +298,23 @@ test('invalid retrieval timestamps cannot cause loops or rewrite the delivered s
     control.dispose();
   }
 });
+
+test('the pace changes in place: stopping or starting it sends nothing, and a failed load is not retried by the change', async () => {
+  const h = harness();
+  h.open(); await h.success();
+  assert.equal(h.requests.length, 1);
+  h.control.setInterval(null);
+  h.clock.jump(600_000);
+  assert.equal(h.requests.length, 1, 'no poll without a pace');
+  h.control.setInterval(60_000);
+  assert.equal(h.requests.length, 1, 'starting the pace asks nothing now');
+  assert.equal(h.clock.nextDue, h.clock.mono + 60_000);
+  h.clock.jump(60_000);
+  assert.equal(h.requests.length, 2);
+  await h.fail();
+  h.control.setInterval(null);
+  h.control.setActive(false); h.control.setActive(true);
+  h.control.refresh('automatic');
+  assert.equal(h.requests.length, 2, 'the failure still stands after the pace stops');
+  assert.throws(() => h.control.setInterval(5), /Refresh interval/);
+});

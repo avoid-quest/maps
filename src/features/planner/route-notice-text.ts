@@ -23,7 +23,7 @@ export function routeNoticeLines(notices: RouteNotices, mode: Exclude<TravelMode
   if (mode === 'car') {
     const through = (name: string, city: string | null) => city === 'Torino' ? [...new Set(notices.gates.filter(item => item.gate.zone.name === name).map(item => item.gate.name))] : [];
     // Gates are matched by distance from the line, out of a municipal list that states its own date.
-    const list = () => `elenco del Comune del ${dataDates().gates}`;
+    const list = () => `elenco del Comune ${dataDates().gates}`;
     const named = new Set<string>();
     for (const { zone, startsInside } of notices.zones) {
       const gates = through(zone.name, zone.city);

@@ -30,7 +30,7 @@ export function importSummary(result: BackupImport) {
   ].filter(Boolean);
   const updated = result.updated ? `${plural(result.updated, 'luogo già salvato completato', 'luoghi già salvati completati')} con note o liste.` : '';
   const total = result.places + result.stops + result.journeys;
-  const added = parts.length ? `${total === 1 ? 'Aggiunto' : 'Aggiunti'} ${parts.join(', ')}.` : updated ? '' : 'La copia non contiene nulla di nuovo.';
+  const added = parts.length ? `${total === 1 ? 'Aggiunto' : 'Aggiunti'} ${parts.join(', ')}.` : updated || result.layers || result.incomplete ? '' : 'La copia non contiene nulla di nuovo.';
   return [added, updated, result.layers ? 'Livelli della mappa ripristinati.' : '', result.incomplete ? 'Alcuni elementi non sono stati salvati.' : ''].filter(Boolean).join(' ');
 }
 

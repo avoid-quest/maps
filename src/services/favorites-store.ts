@@ -1,8 +1,8 @@
 import type { Place } from '../domain/types';
 import { ServiceError } from './network';
 import type { SavedPlace } from './pin-names';
-import { withinBytes } from './saved-travel';
 import { keepPersonal, mergedRows, personalRows, renamedPinRows, savedPlace, savedPlaces, withoutPlace, type PersonalChange } from './saved-place';
+import { fitsUtf8 } from './utf8';
 
 /** The list is one stored value, and Android cannot read back one near 2 MB. */
 const MAX_SAVED_BYTES = 1_500_000;
@@ -44,9 +44,7 @@ export function createFavoritesStore(storage: Storage, onFailure: (state: 'read-
       if (next === rows) return savedPlaces(rows);
       const value = JSON.stringify(next);
       // A removal always goes through; anything else is refused while the list can still be read back.
-      if (next.length >= rows.length) {
-        try { withinBytes(value, MAX_SAVED_BYTES); } catch { throw new ServiceError('Troppi luoghi salvati per questo dispositivo.', 'invalid'); }
-      }
+      if (next.length >= rows.length && !fitsUtf8(value, MAX_SAVED_BYTES)) throw new ServiceError('Troppi luoghi salvati per questo dispositivo.', 'invalid');
       try {
         await storage.setItem(KEY, value);
       } catch {

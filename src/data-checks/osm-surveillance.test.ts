@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { URL } from 'node:url';
 import licenses from '../data/licenses.json';
-import { acceptableUpdate, BOUNDS, build, directions, QUERY, rings, type OverpassExport } from '../services/surveillance-build';
+import { acceptableUpdate, BOUNDS, build, directions, QUERY, rings, type OverpassExport, type ZoneRow } from '../services/surveillance-build';
 
 const data = JSON.parse(readFileSync(new URL('../data/osm-surveillance.json', import.meta.url), 'utf8'));
 
@@ -120,6 +120,11 @@ test('a refreshed extract replaces the copy in use only when it is whole', () =>
   assert.ok(!acceptableUpdate({ ...copy, enforcement: [] }, data));
   assert.ok(!acceptableUpdate({ ...copy, zones: [] }, data));
   assert.ok(!acceptableUpdate({ ...copy, zones: data.zones.slice(1) }, data), 'no zone may vanish, however many remain');
+  // An edit that leaves one outline of a zone open drops that ring: the zone would shrink without a word.
+  const split = data.zones.findIndex((zone: ZoneRow) => zone.outer.length > 1);
+  assert.ok(split >= 0, 'the bundled extract has a zone of more than one outline');
+  assert.ok(!acceptableUpdate({ ...copy, zones: data.zones.map((zone: ZoneRow, index: number) => index === split ? { ...zone, outer: zone.outer.slice(1) } : zone) }, data));
+  assert.ok(acceptableUpdate({ ...copy, zones: data.zones.map((zone: ZoneRow) => ({ ...zone, id: `${zone.id}0` })) }, data), 'a zone mapped again under a new id is still the zone');
   assert.ok(!acceptableUpdate({ ...copy, osmBase: null }, data), 'an answer without a database date is not an extract');
   assert.ok(!acceptableUpdate({ ...copy, osmBase: 'yesterday' }, data));
   assert.ok(!acceptableUpdate({ ...copy, osmBase: '2020-01-01T00:00:00Z' }, data), 'a mirror behind the copy in use is a step back');

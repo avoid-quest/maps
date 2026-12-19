@@ -16,7 +16,7 @@ const camera = (plateReader: boolean): WatchCamera =>
   ({ id: 1, coordinate, plateReader, type: null, directions: null, mount: null, zone: null, scope: null, operator: null, name: null, surveyed: null, edited: null });
 const gate = (name: string) => ({ gate: { id: `1/${name}`, name, coordinate, heading: 90, zone: { id: '1', name: 'ZTL Centrale', weekday: ['07:30', '10:30'] as [string, string] } }, alongMeters: 0 });
 const notices: RouteNotices = {
-  zones: [{ zone, startsInside: false, entry: coordinate }], gates: [],
+  zones: [{ zone, startsInside: false, alongMeters: 120 }], gates: [],
   enforcement: [device('speed', 70), device('speed', 50), device('speed', 50), device('speed', null), device('red', null)].map(item => ({ device: item, alongMeters: 0 })),
   cameras: [camera(false), camera(false), camera(true)].map(item => ({ camera: item, alongMeters: 0 })),
 };
@@ -29,7 +29,7 @@ test('a driver hears about zones with their current state, enforcement and nearb
     { layer: 'enforcement', tone: 'info', text: 'Mappati lungo il percorso: 4 autovelox (50, 70 km/h) e 1 controllo al semaforo. Possono riguardare l’altro senso di marcia.' },
     { layer: 'cameras', tone: 'info', text: 'Mappati entro 30 m dal percorso: 2 telecamere e 1 lettore di targhe. Dato incompleto.' },
   ]);
-  const [open] = routeNoticeLines({ ...notices, zones: [{ zone, startsInside: true, entry: coordinate }] }, 'car', mondayNoon);
+  const [open] = routeNoticeLines({ ...notices, zones: [{ zone, startsInside: true, alongMeters: 0 }] }, 'car', mondayNoon);
   assert.deepEqual(open, { layer: 'zones', tone: 'info', text: 'Il percorso parte dentro ZTL Centrale · Torino. Accesso libero ora · permesso dalle 07:30. Regola da OpenStreetMap: valgono i cartelli.' });
 });
 
@@ -46,11 +46,11 @@ test('walking and cycling report only cameras, and nothing mapped means no line 
 test('published camera gates on the line are named with their zone, or on their own when no zone is entered', () => {
   const withGates = { ...notices, gates: [gate('Carlo Alberto'), gate('Plana'), gate('Plana')], enforcement: [], cameras: [] };
   assert.deepEqual(routeNoticeLines(withGates, 'car', mondayMorning).map(line => line.text), [
-    `Il percorso entra in ZTL Centrale · Torino. Permesso richiesto ora · fino alle 10:30. Varchi con telecamera entro 20 m (elenco del Comune del ${dataDates().gates}): Carlo Alberto, Plana. Regola da OpenStreetMap: valgono i cartelli.`,
+    `Il percorso entra in ZTL Centrale · Torino. Permesso richiesto ora · fino alle 10:30. Varchi con telecamera entro 20 m (elenco del Comune ${dataDates().gates}): Carlo Alberto, Plana. Regola da OpenStreetMap: valgono i cartelli.`,
   ]);
   assert.deepEqual(routeNoticeLines({ ...withGates, zones: [] }, 'car', mondayMorning), [{
     layer: 'zones', tone: 'info',
-    text: `Il percorso passa entro 20 m da un varco con telecamera di ZTL Centrale · Torino (elenco del Comune del ${dataDates().gates}): Carlo Alberto, Plana. Valgono i cartelli.`,
+    text: `Il percorso passa entro 20 m da un varco con telecamera di ZTL Centrale · Torino (elenco del Comune ${dataDates().gates}): Carlo Alberto, Plana. Valgono i cartelli.`,
   }]);
   assert.deepEqual(routeNoticeLines({ ...withGates, zones: [] }, 'bicycle', mondayMorning), [], 'gates concern motor vehicles');
 });

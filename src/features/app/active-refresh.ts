@@ -23,6 +23,8 @@ export interface ActiveRefreshOptions<T> {
 }
 export interface ActiveRefresh {
   setActive(active: boolean): void;
+  /** Changes the pace in place. Starting or stopping it sends nothing by itself: the next poll is one interval away. */
+  setInterval(intervalMs: number | null): void;
   refresh(intent?: 'manual' | 'automatic'): void;
   dispose(): void;
 }
@@ -42,10 +44,13 @@ const defaultTiming: RefreshTiming = {
  */
 export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): ActiveRefresh {
   const timing = options.timing ?? defaultTiming;
-  const interval = options.intervalMs;
-  if (interval !== null && (!Number.isFinite(interval) || interval < CACHE_RETRY_FLOOR_MS || interval > MAX_BACKOFF_MS)) {
-    throw new Error('Refresh interval must be null or between 1000 and 900000 ms');
+  function checked(value: number | null) {
+    if (value !== null && (!Number.isFinite(value) || value < CACHE_RETRY_FLOOR_MS || value > MAX_BACKOFF_MS)) {
+      throw new Error('Refresh interval must be null or between 1000 and 900000 ms');
+    }
+    return value;
   }
+  let interval = checked(options.intervalMs);
   let active = false;
   let armed = false;
   let disposed = false;
@@ -159,6 +164,12 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
         inFlight?.abort.abort();
         setLoading(false);
       } else pump();
+    },
+    setInterval(next) {
+      if (disposed || checked(next) === interval) return;
+      interval = next;
+      if (next !== null) pollAt = timing.monotonicNow() + next;
+      pump();
     },
     refresh(intent = 'manual') {
       if (disposed) return;
