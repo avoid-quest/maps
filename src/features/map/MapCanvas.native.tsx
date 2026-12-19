@@ -20,6 +20,7 @@ import { CyclewayLayer, MapOverlayLayers } from './MapOverlayLayers';
 import { createOrientationReset } from './orientation-reset';
 
 const MAP_IMAGES = { ...GUIDANCE_IMAGES, ...MAP_ICONS };
+const MARKER_HITBOX = { left: 14, top: 14, right: 14, bottom: 14 };
 
 /**
  * The one native map. An appearance change swaps `mapStyle` and layer paint in place: Map and Camera
@@ -213,7 +214,7 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
       <GeoJSONSource id="journey" data={journey}>
         {lines.map(layer => <Layer key={layer.id} {...layer} beforeId={pins[0]!.id} />)}
       </GeoJSONSource>
-      <GeoJSONSource id="places" data={data} hitbox={{ left: 14, top: 14, right: 14, bottom: 14 }}
+      <GeoJSONSource id="places" data={data} hitbox={MARKER_HITBOX}
         onPress={event => {
           event.stopPropagation();
           if (selection.current.key !== selectionKey) return;

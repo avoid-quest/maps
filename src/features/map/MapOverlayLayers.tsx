@@ -8,6 +8,8 @@ import { markerHit } from './map-selection';
 
 const EMPTY = JSON.stringify({ type: 'FeatureCollection', features: [] });
 const HITBOX = { left: 12, top: 12, right: 12, bottom: 12 };
+const VISIBLE_LAYOUT = { visibility: 'visible' as const };
+const HIDDEN_LAYOUT = { visibility: 'none' as const };
 // The source component turns an object into text on every render, and a press handler makes it
 // render with the map. Thousands of stops are written out once per copy of the data instead.
 const written = new WeakMap<object, string>();
@@ -67,8 +69,8 @@ export function MapOverlayLayers({ overlays, colors, scheme, onPress }: {
  * Dedicated cycle paths are already in the basemap tiles: the brand style carries a hidden line
  * layer for them, adopted here so a live theme switch keeps the choice (see GuidanceMapLayers).
  */
-export function CyclewayLayer({ visible }: { visible: boolean }) {
+export const CyclewayLayer = memo(function CyclewayLayer({ visible }: { visible: boolean }) {
   return <GeoJSONSource id="avoid-cycleway-toggle" data={EMPTY}>
-    <Layer id={CYCLEWAY_LAYER} type="line" layout={{ visibility: visible ? 'visible' : 'none' }} />
+    <Layer id={CYCLEWAY_LAYER} type="line" layout={visible ? VISIBLE_LAYOUT : HIDDEN_LAYOUT} />
   </GeoJSONSource>;
-}
+});

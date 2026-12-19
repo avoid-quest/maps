@@ -26,6 +26,7 @@ import { useSheet } from "./sheet";
 import { placeNameInBody, sheetHeaderNavigation, toggleExpands, toggledSnap } from "./sheet-model";
 import { detailKey, topTask, type Task } from "./task-model";
 import { useShellActions } from "./useShellActions";
+import { useNow } from "./useNow";
 import { useTaskState } from "./useTaskModel";
 
 function taskTitle(task: Task, search: Search): string {
@@ -63,12 +64,17 @@ function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }
 }
 
 /** The single task card: one task owns the sheet at a time. */
-export function TaskSheet({ snap, resting, heights, typing, notice, now, windowHeight, width, plannerLayout }: { snap: SheetSnap; resting: SheetSnap; heights: SheetHeights; typing: boolean; notice: ReactNode; now: number; windowHeight: number; width: number; plannerLayout: ReturnType<typeof layoutForPlanner> }) {
+export function TaskSheet({ snap, resting, heights, typing, notice, windowHeight, width, plannerLayout }: { snap: SheetSnap; resting: SheetSnap; heights: SheetHeights; typing: boolean; notice: ReactNode; windowHeight: number; width: number; plannerLayout: ReturnType<typeof layoutForPlanner> }) {
   const tasks = useTaskState();
   const sheet = useSheet();
   const search = useSearchContext();
   const { closeTask, closeTopTask } = useShellActions();
   const top = topTask(tasks);
+  // Only tasks that display live clocks, zone rules or freshness labels tick every 30 s.
+  // StopSheet owns its own 10 s clock for minute countdowns.
+  const needsClock = top.kind === "planner" || top.kind === "station"
+    || (top.kind === "place" && isWatchPlace(top.place));
+  const now = useNow(30_000, needsClock);
   const { pinNames } = usePlacesContext();
   const pinTitle = top.kind === "place" ? pinNames?.get(top.place.id) : undefined;
   const { camera: { searchCenter } } = useMapContext();
