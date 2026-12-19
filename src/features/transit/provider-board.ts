@@ -1,8 +1,8 @@
 import { delayMinutes, realtimeStateLabel } from '../../domain/transit-board';
-import type { TransitBoardMode, TransitBoardRow } from '../../domain/types';
+import type { TransitBoardMode, TransitBoardRow, TransitBoardSnapshot } from '../../domain/types';
 import type { TransitMode } from '../../ui/transit-line';
-import { journeyTime } from '../planner/journey-presentation';
-import { departureDay } from './departure-status';
+import { journeyDate, journeyTime } from '../planner/journey-presentation';
+import { departureDay, STALE_AFTER_MS } from './departure-status';
 
 /**
  * Rows from Transitous (rail station boards). They are rendered on their own board and never merged
@@ -53,6 +53,29 @@ function shownTime(row: TransitBoardRow) {
 
 export function upcomingProviderRows(rows: readonly TransitBoardRow[], now: number): TransitBoardRow[] {
   return rows.filter(row => (shownTime(row) ?? -Infinity) >= now);
+}
+
+/** Matches stop-board staleness: older than two minutes or more than a minute ahead of the device clock. */
+export const providerBoardStale = (board: Pick<TransitBoardSnapshot, 'retrievedAt'>, now: number) =>
+  now - board.retrievedAt > STALE_AFTER_MS || board.retrievedAt - now > 60_000;
+
+export interface ProviderBoardStatus {
+  /** Text before the tabular clock time: " · consultato alle " or " · consultato il DD mmm YYYY alle ". */
+  prefix: string;
+  time: string;
+  suffix: string;
+  text: string;
+  caution: boolean;
+}
+
+/** When Transitous answered and whether the board should be refreshed, including earlier days and skewed clocks. */
+export function providerBoardStatus(board: Pick<TransitBoardSnapshot, 'retrievedAt'>, now: number): ProviderBoardStatus {
+  const time = journeyTime(board.retrievedAt);
+  const today = !departureDay(board.retrievedAt, now);
+  const stale = providerBoardStale(board, now);
+  const prefix = today ? ' · consultato alle ' : ` · consultato il ${journeyDate(board.retrievedAt)} alle `;
+  const suffix = stale ? ' · da aggiornare' : '';
+  return { prefix, time, suffix, text: `Fonte online: Transitous${prefix}${time}${suffix}`, caution: stale };
 }
 
 export function providerRowView(row: TransitBoardRow, now?: number): ProviderRowView {

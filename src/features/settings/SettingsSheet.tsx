@@ -135,10 +135,10 @@ function SettingsList() {
   );
 }
 
-export function SettingsSheet({ page }: { page?: SettingsPage }) {
+export function SettingsSheet({ page, now }: { page?: SettingsPage; now: number }) {
   if (page === "privacy") return <PrivacyPage />;
   if (page === "sources") return <SourcesPage />;
   if (page === "diagnostics") return <DiagnosticsPanel />;
-  if (page === "layers") return <LayersSheet />;
+  if (page === "layers") return <LayersSheet now={now} />;
   return <SettingsList />;
 }
