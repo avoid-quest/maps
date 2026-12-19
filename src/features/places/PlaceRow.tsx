@@ -4,6 +4,7 @@ import { disputedPin } from "../../services/branch-review";
 import { ROLE_LABELS } from "../../services/pin-names";
 import { useThemeColors } from "../../theme";
 import { Icon, IconButton, ListRow, useHairlines, type IconName } from "../../ui";
+import { useNow } from "../app/useNow";
 import { distanceFrom, type DistanceReference } from "../map/distance-reference";
 import { placeCategoryLabel } from "./category-label";
 import { coordinateText } from "./place-sharing";
@@ -54,7 +55,10 @@ export function PlaceRow({ place, saved, reference, onPress, compact = false, ac
   const category = pin ? "Segnaposto" : placeCategoryLabel(place.category);
   const address = pin ? coordinateText(place) : place.address;
   const label = compact && !pin && address && address !== title ? `${category} · ${address}` : address;
-  const hours = !place.kind || place.kind === "place" ? openStatus(place.openingHours) : null;
+  // A list left open across a closing time keeps its rows current: only rows with opening hours tick.
+  const timed = (!place.kind || place.kind === "place") && Boolean(place.openingHours);
+  const now = useNow(30_000, timed);
+  const hours = timed ? openStatus(place.openingHours, new Date(now)) : null;
   const conflict = saved && disputedPin(place);
   const distance = conflict ? null : distanceFrom(reference, place.coordinate);
   const direction = distance && facilityDirection(place, reference, distance.meters);

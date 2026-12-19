@@ -187,7 +187,8 @@ export function createDataUpdates(now: () => number = Date.now) {
         }
       }
       if (!wanted.length && !unseeded.length) return Promise.resolve(skipped);
-      if (wanted.length) update({ updating: true });
+      // Reading the bundled dates is busy too: a tap on "Aggiorna ora" meanwhile would join a run that fetches nothing.
+      update({ updating: true });
       const controller = new AbortController();
       const promise = (async () => {
         const outcome = { ...skipped };
@@ -207,7 +208,6 @@ export function createDataUpdates(now: () => number = Date.now) {
           if (staleAt(id, seed)) wanted.push(id);
         }
         if (wanted.length && !controller.signal.aborted) {
-          if (!snapshot.updating) update({ updating: true });
           const today = romeMoment(new Date(now())).date;
           for (const id of wanted) {
             if (controller.signal.aborted) break;

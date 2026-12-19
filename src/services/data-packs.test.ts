@@ -45,7 +45,10 @@ test('dataUpdates seeds bundled dates once so subsequent fresh launches skip rea
     const freshNow = Date.parse('2026-12-20T12:00:00Z');
     const first = createDataUpdates(() => freshNow);
     await first.initialize(storage, '1.0');
-    assert.deepEqual(await first.refresh(), { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped', 'transit-stops': 'skipped' });
+    const reading = first.refresh();
+    assert.ok(first.getSnapshot().updating, 'busy while the bundled dates are read, so a manual refresh cannot join a run that fetches nothing');
+    assert.deepEqual(await reading, { 'osm-surveillance': 'skipped', 'ztl-gates': 'skipped', 'transit-stops': 'skipped' });
+    assert.ok(!first.getSnapshot().updating);
     const stored = JSON.parse(memory.get(DATA_UPDATES_KEY));
     assert.equal(Object.keys(stored.checkedAt).length, 3, 'seed dates persisted after first check');
     const loadedBefore = loadedPacks().length;
