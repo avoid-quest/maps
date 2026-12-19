@@ -502,6 +502,8 @@ assert.ok(search.transit.named.length && search.transit.named.every(stop => Math
   'nearby stops are chosen by the device distance on the phone');
 await act(async () => { search.changeQuery('245'); });
 assert.equal(search.transit.code?.code, '245', 'a typed code is answered at once');
+await settle();
+assert.equal(lineCalls, 0, 'the digits of a listed stop are not also asked of MATO as a line');
 assert.equal(search.result.warnings.join(' '), '');
 // Only a line still needs MATO, and says so when it cannot be reached.
 offlineLines.add('4');

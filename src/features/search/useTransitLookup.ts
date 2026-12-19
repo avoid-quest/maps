@@ -67,7 +67,10 @@ export function useTransitLookup(text: string | null, center: Coordinate, option
   const list = useStopListRevision();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `list` stands for the stop list read inside.
   const code = useMemo(() => wanted.code ? stopByCode(wanted.code) : null, [wanted.code, list]);
-  const line = useAnswer<LineStops>(wanted.line && `line:${wanted.line.toLowerCase()}`, attempt, signal => fetchLineStops(wanted.line!, signal));
+  // "472" that is a listed stop's code is that stop: its digits are not also sent to MATO as a possible line.
+  // One or two digits are more often a line, and a line's name is public.
+  const lineName = code && intent?.code && !intent.preferLine ? undefined : wanted.line;
+  const line = useAnswer<LineStops>(lineName && `line:${lineName.toLowerCase()}`, attempt, signal => fetchLineStops(lineName!, signal));
   // "fermate vicino a me" looks around the reference point, a name around the map: "fermata Castello" wherever
   // the stop is in town, "Castello" beside places only within a walk.
   const named = !!intent?.named?.words.length;

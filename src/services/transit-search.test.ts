@@ -26,11 +26,11 @@ test('a typed stop code asks MATO for that stop, with or without the word fermat
   assert.equal(isPublishedStopLabel('45 - 7'), false);
 });
 
-test('the typed words never leave the device: MATO receives a code, a line name or nothing', () => {
+test('the typed words never leave the device: only a line name can reach MATO', () => {
   for (const [query, code, line, area] of [
     ['fermata castello', undefined, undefined, true], ['Porta Nuova', undefined, undefined, true],
     ['linea 15 Castello', undefined, '15', false], ['tram 4 verso Lepanto', undefined, '4', false],
-    ['metro Marconi', undefined, 'M1', false], ['4', '4', '4', false], ['M1', undefined, 'M1', false], ['10N', undefined, '10n', false],
+    ['metro Marconi', undefined, undefined, true], ['4', '4', '4', false], ['M1', undefined, 'M1', false], ['10N', undefined, '10n', false],
   ] as const) {
     assert.deepEqual(transitLookups(parseTransitQuery(query)), { code, line, area }, query);
   }

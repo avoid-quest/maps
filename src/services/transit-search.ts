@@ -17,8 +17,8 @@ export interface TransitIntent {
   code?: { value: string; words: string[] };
   /** A line by public name, qualified by a direction (headsign) or by stop names. */
   line?: { name: string; words: string[]; direction: boolean };
-  /** Stops named by every word, among one line's stops or the listed stops around the map centre. */
-  named?: { words: string[]; mode?: StopMode; line?: string };
+  /** Stops named by every word, among the listed stops around the map centre. */
+  named?: { words: string[]; mode?: StopMode };
   /** Limit results to about 1.8 km ("vicino a me", "in zona"). */
   nearby: boolean;
   /** A bare short number: lead with the line and keep the stop code below it. */
@@ -102,7 +102,7 @@ function metroIntent(rest: string[], base: Omit<TransitIntent, 'only' | 'explici
   }
   words = meaningful(words.filter(word => word !== 'stazione' && word !== 'stazioni' && word !== 'fermata'));
   if (!words.length) return { ...base, only: true, explicit: true, line: { name: 'M1', words: [], direction: false } };
-  return { ...base, only: true, explicit: true, named: { words: metroSpelling(words), mode: 'metro', line: 'M1' } };
+  return { ...base, only: true, explicit: true, named: { words: metroSpelling(words), mode: 'metro' } };
 }
 
 /**
@@ -225,8 +225,8 @@ export function isTransitQuery(query: string): boolean {
 export function transitLookups(intent: TransitIntent | null) {
   return {
     code: intent?.code?.value,
-    line: intent?.line?.name ?? intent?.named?.line,
-    area: !!intent?.named && !intent.named.line,
+    line: intent?.line?.name,
+    area: !!intent?.named,
   };
 }
 
@@ -288,7 +288,7 @@ export function resolveTransitSearch(intent: TransitIntent | null, data: Transit
   let named: Stop[] = [];
   if (intent.named && !code) {
     const { words, mode } = intent.named;
-    const source = intent.named.line ? data.line?.stops.map(item => item.stop) ?? [] : data.area ?? [];
+    const source = data.area ?? [];
     const generic = !words.length;
     named = byDistance(source.filter(stop => (!mode || stop.mode === mode || (mode === 'metro' && stop.lines.includes('M1')))
       && (generic || matchesWords(words, titleWords(stop)))), center)

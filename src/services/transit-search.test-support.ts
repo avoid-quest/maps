@@ -40,5 +40,7 @@ export function fixtureSearch(query: string, center: Coordinate = centre): Trans
   const code = wanted.code === undefined ? undefined
     : wanted.code === '4' ? stop4 : fixtureStops.find(stop => stop.id === `gtt:${wanted.code}`) ?? null;
   const line = wanted.line === undefined ? undefined : wanted.line === '4' ? line4 : wanted.line.toUpperCase() === 'M1' ? lineM1 : null;
-  return resolveTransitSearch(intent, { code, line, area: wanted.area ? fixtureStops : [] }, center);
+  // Metro stations are in the list on the device like any stop.
+  const listed = [...fixtureStops, ...lineM1.stops.map(item => item.stop).filter(stop => !fixtureStops.some(other => other.id === stop.id))];
+  return resolveTransitSearch(intent, { code, line, area: wanted.area ? listed : [] }, center);
 }
