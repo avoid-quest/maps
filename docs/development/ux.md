@@ -42,6 +42,7 @@ The layers control under Locate opens **Livelli** over whatever task is open, at
 | Layer | Drawn from | Default |
 |---|---|---|
 | **Luoghi salvati** | The favourites list: an ink badge, a house or a briefcase, with the private name when there is one | On |
+| **Fermate** | Every stop of the [list on the device](../research/online-services.md#whole-region-data-refreshes): a ring from zoom 14 and, closer, the code printed at the stop. A tap opens that stop's departures | Off |
 | **Fontanelle**, **Bagni pubblici** | The bundled OpenStreetMap places | Off |
 | **Piste ciclabili** | Dedicated cycle paths already in the basemap tiles; lanes painted on a road carry no tag there and are not shown | Off |
 | **ZTL** | Mapped zones with their rule, and the camera gates the City of Turin publishes | Off |

@@ -7,7 +7,7 @@ import { watchData } from '../../services/surveillance';
 import { mapColorsFor, mapStyleFor } from '../../theme/map-style';
 import { CYCLEWAY_LAYER, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
 
-const off: MapOverlays = { saved: [], water: false, toilets: false, zones: false, enforcement: false, cameras: false, cycleways: false, zoneStates: '', revision: 0 };
+const off: MapOverlays = { saved: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, cycleways: false, zoneStates: '', revision: 0 };
 
 test('a hidden layer reads no data, and each layer reads only its own pack', () => {
   // Other test files share this process and may have read packs already: compare with the start.
@@ -23,6 +23,16 @@ test('a hidden layer reads no data, and each layer reads only its own pack', () 
   assert.deepEqual(loadedPacks().filter(name => !before.split(',').includes(name) && name !== 'osm-pois'), [], 'fountains read only the place pack');
   assert.equal(overlayData({ ...off, water: true })['overlay-water'], water, 'the same object again: nothing is re-sent to the native map');
   assert.match(String(water.features[0]!.properties!.id), /^osm:[NWR]:\d+$/);
+});
+
+test('the stops layer draws every listed stop once, with the code printed at the stop', () => {
+  const stops = overlayData({ ...off, stops: true })['overlay-stops']!;
+  assert.ok(stops.features.length > 6000);
+  assert.equal(new Set(stops.features.map(feature => feature.properties!.id)).size, stops.features.length);
+  assert.deepEqual(stops.features.find(feature => feature.properties!.id === 'stop:gtt:472')?.properties, { id: 'stop:gtt:472', label: '472' });
+  assert.equal(stops.features.find(feature => feature.properties!.id === 'stop:gtt:8224')?.properties!.label, 'M', 'a metro station has no public code');
+  assert.ok(PRESSABLE_OVERLAYS.includes('overlay-stops'));
+  assert.equal(overlayData({ ...off, stops: true })['overlay-stops'], stops);
 });
 
 test('cameras are points; a wedge exists only for a mapped direction and has a fixed drawing size', () => {

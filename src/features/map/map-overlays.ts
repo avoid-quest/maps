@@ -2,6 +2,7 @@ import type { CircleLayerSpecification, FillLayerSpecification, LineLayerSpecifi
 import type { Feature, FeatureCollection, LineString, Point, Polygon } from 'geojson';
 import { osmFacilityPoints } from '../../services/osm-venues';
 import { packRevision } from '../../services/data-packs';
+import { listedStops } from '../../services/stop-list';
 import { gateData, watchData, zoneTitle, type TrafficZone } from '../../services/surveillance';
 import { zoneState, type ZoneState } from '../../services/traffic-zones';
 import type { MapColors } from '../../theme';
@@ -14,13 +15,13 @@ export interface SavedPin { id: string; coordinate: MapCoordinate; icon: 'saved'
 /** Which optional layers the map draws. Everything comes from data already on the device. */
 export interface MapOverlays {
   saved: readonly SavedPin[];
-  water: boolean; toilets: boolean; zones: boolean; enforcement: boolean; cameras: boolean; cycleways: boolean;
+  stops: boolean; water: boolean; toilets: boolean; zones: boolean; enforcement: boolean; cameras: boolean; cycleways: boolean;
   /** The states of the bundled zones, in order: a change relabels their outlines. */
   zoneStates: string;
   /** The copy of the refreshable data in use: a refresh on the phone redraws the layers. */
   revision: number;
 }
-export type OverlaySource = 'overlay-saved' | 'overlay-water' | 'overlay-toilets' | 'overlay-zone-lines' | 'overlay-zone-gates' | 'overlay-enforcement' | 'overlay-cameras';
+export type OverlaySource = 'overlay-saved' | 'overlay-stops' | 'overlay-water' | 'overlay-toilets' | 'overlay-zone-lines' | 'overlay-zone-gates' | 'overlay-enforcement' | 'overlay-cameras';
 
 /** App layers stay below the planned route and the task pins. */
 export const OVERLAY_BEFORE = 'journey-casing';
@@ -76,6 +77,12 @@ export function cameraViews(): FeatureCollection<Polygon> {
     });
     return { type: 'Feature', geometry: { type: 'Polygon', coordinates: [[centre, ...arc, centre]] }, properties: {} };
   }))));
+}
+
+/** Every stop of the list on the device, labelled with the code printed at the stop. Metro stations have none. */
+export function stopPoints(): FeatureCollection<Point> {
+  return once('stops', () => collection(listedStops().map(stop =>
+    point(`stop:${stop.id}`, [stop.coordinate.longitude, stop.coordinate.latitude], { label: stop.mode === 'metro' ? 'M' : stop.code }))));
 }
 
 export function enforcementPoints(): FeatureCollection<Point> {
@@ -163,6 +170,20 @@ export function overlayLayers(colors: MapColors, scheme: ColorScheme): Record<ty
         paint: { 'text-color': colors.routeLine },
       },
     ],
+    'overlay-stops': [
+      {
+        id: 'overlay-stop-dot', type: 'circle', source: 'overlay-stops', minzoom: 14,
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2, 17, 5] as never, 'circle-color': colors.labelHalo,
+          'circle-stroke-color': colors.routeLine, 'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 14, 1, 17, 2] as never,
+        },
+      },
+      {
+        id: 'overlay-stop-label', type: 'symbol', source: 'overlay-stops', minzoom: 16,
+        layout: { 'text-field': ['get', 'label'], 'text-font': ['Noto Sans Bold'], 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 0.7], 'text-optional': true },
+        paint: label,
+      },
+    ],
     'overlay-water': [facilityLayer('overlay-water', 'water', scheme)],
     'overlay-toilets': [facilityLayer('overlay-toilets', 'toilets', scheme)],
     'overlay-saved': [
@@ -190,11 +211,11 @@ export function overlayData(overlays: MapOverlays) {
   return {
     'overlay-zone-areas': zones?.areas, 'overlay-zone-lines': zones?.lines, 'overlay-zone-gates': overlays.zones ? gatePoints() : undefined,
     'overlay-camera-views': overlays.cameras ? cameraViews() : undefined, 'overlay-cameras': overlays.cameras ? cameraPoints() : undefined,
-    'overlay-enforcement': overlays.enforcement ? enforcementPoints() : undefined,
+    'overlay-enforcement': overlays.enforcement ? enforcementPoints() : undefined, 'overlay-stops': overlays.stops ? stopPoints() : undefined,
     'overlay-water': overlays.water ? facilityPoints('drinking_water') : undefined, 'overlay-toilets': overlays.toilets ? facilityPoints('toilets') : undefined,
     'overlay-saved': overlays.saved.length ? savedPoints(overlays.saved) : undefined,
   } as const;
 }
-export const OVERLAY_ORDER = ['overlay-zone-areas', 'overlay-zone-lines', 'overlay-zone-gates', 'overlay-camera-views', 'overlay-cameras', 'overlay-enforcement', 'overlay-water', 'overlay-toilets', 'overlay-saved'] as const;
+export const OVERLAY_ORDER = ['overlay-zone-areas', 'overlay-zone-lines', 'overlay-zone-gates', 'overlay-camera-views', 'overlay-cameras', 'overlay-enforcement', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-saved'] as const;
 /** Sources whose features open a sheet. Zone fills and camera wedges only decorate. */
-export const PRESSABLE_OVERLAYS: readonly OverlaySource[] = ['overlay-zone-lines', 'overlay-zone-gates', 'overlay-cameras', 'overlay-enforcement', 'overlay-water', 'overlay-toilets', 'overlay-saved'];
+export const PRESSABLE_OVERLAYS: readonly OverlaySource[] = ['overlay-zone-lines', 'overlay-zone-gates', 'overlay-cameras', 'overlay-enforcement', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-saved'];

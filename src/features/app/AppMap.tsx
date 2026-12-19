@@ -3,7 +3,7 @@ import { disputedPin } from "../../services/branch-review";
 import { pointAsPlace } from "../../services/coordinate-query";
 import { validCoordinate } from "../../services/geo";
 import { enrichMapPlace } from "../../services/search";
-import { stopsAround } from "../../services/stop-list";
+import { listedStop, stopsAround } from "../../services/stop-list";
 import { stopAsPlace } from "../../services/transit-search";
 import { matchJourneyStop } from "../../services/transit-stop-matching";
 import { dataUpdates } from "../../services/data-updates";
@@ -179,13 +179,17 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     });
   }, [layers.saved, saved, markers, places.saved, places.notes, places.pinNames]);
   const overlays = useMemo<MapOverlays | null>(() => navigating ? null : {
-    saved: savedPins, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
+    saved: savedPins, stops: layers.stops, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
     cameras: layers.cameras, cycleways: layers.cycleways, zoneStates: zoneKey, revision,
   }, [navigating, savedPins, layers, zoneKey, revision]);
   function pressOverlay(source: OverlaySource, id: string, at: MapCoordinate) {
     if (source === "overlay-saved") {
       const place = places.saved.find(item => item.id === id);
       if (place) places.openPlace(place);
+    } else if (source === "overlay-stops") {
+      // A stop symbol opens its departures: the stop is known, so nothing is matched by name.
+      const stop = listedStop(id.slice("stop:".length));
+      if (stop) transit.openStop(stop);
     } else if (source === "overlay-water" || source === "overlay-toilets") {
       const place = osmFacility(id);
       if (place) places.openPlace(place);

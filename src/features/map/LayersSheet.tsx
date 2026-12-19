@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { utilities } from "../../data/osm-manifest.json";
 import { dataUpdates } from "../../services/data-updates";
 import { layerPreferences, type MapLayerId } from "../../services/layer-preferences";
+import { listedStops, stopListDay } from "../../services/stop-list";
 import { dataDates, gateData, gateFreshness, watchData } from "../../services/surveillance";
 import { Button, Notice } from "../../ui";
 import { Text } from "../../ui/Text";
@@ -27,6 +28,8 @@ export function LayersSheet() {
   const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
   const watch = useMemo(() => { try { return { ...watchData(), gates: gateData().gates.length, dates: dataDates(), source: gateFreshness() }; } catch { return null; } }, [revision]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the stop list read inside.
+  const stops = useMemo(() => { try { return `${count(listedStops().length)} fermate dell’elenco del ${stopListDay()}: tocca una fermata per le partenze`; } catch { return "Dati non disponibili"; } }, [revision]);
   // Named only while the data in use still lack them: a refresh can bring a newly mapped zone.
   const mapped = (name: string) => !!watch?.zones.some(zone => zone.city === 'Torino' && zone.name.toLowerCase().includes(name));
   const absent = [mapped('romana') ? '' : 'Area Romana', mapped('valentino') ? '' : 'ZTL Valentino', 'le strade riservate ai mezzi pubblici'].filter(Boolean);
@@ -43,6 +46,7 @@ export function LayersSheet() {
       </View>
       <Group title="In giro" />
       <View className="gap-2 px-4">
+        {row("stops", "Fermate", stops)}
         {row("water", "Fontanelle", `${count(utilities.drinking_water.total)} punti d’acqua potabile mappati`)}
         {row("toilets", "Bagni pubblici", `${count(utilities.toilets.total)} mappati`)}
         {row("cycleways", "Piste ciclabili", "Percorsi riservati alle bici; le corsie su strada non sono distinte")}
