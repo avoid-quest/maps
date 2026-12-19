@@ -3,10 +3,9 @@ import { parseStop } from './mato-transit';
 
 /**
  * MATO's whole stop list (`fetchStopList`): one request, the same for every user, so the source
- * learns an address and a time and nothing about where the user is. scripts/transit-stops.ts builds the bundled copy
- * with this code and the phone refreshes its own (src/services/data-updates.ts). The bundled copy
- * holds GTT's stops only, under GTT's licence; the copy a phone fetches for itself keeps the stops
- * of every operator MATO lists.
+ * learns an address and a time and nothing about where the user is. scripts/transit-stops.ts builds
+ * the bundled copy with this code and the phone refreshes its own (src/services/data-updates.ts);
+ * both keep the stops of every non-rail operator MATO lists.
  */
 export type StopRow = [id: string, code: string, name: string, x: number, y: number, mode: StopMode | null, lines: string[]];
 export interface StopListPackage {

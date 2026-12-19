@@ -24,7 +24,7 @@ export function parkingFeed(now: number): string {
     + '<PK_data Name="RACCONIGI" ID="17" status="0" Total="100" tendence="1" lat="45.069825" lng="7.646689"/></traffic_data>';
 }
 
-/** A stop of another operator than GTT, in the Pellerina park: the bundled list does not have it, a phone's own refresh does. */
+/** A marked test stop in the Pellerina park: the bundled list does not have it, a phone's refresh does. */
 export const TEST_STOP = { gtfsId: '4:999001', code: '999001', name: 'COLLAUDO', lat: 45.0865, lon: 7.64 };
 const VEHICLE = { metro: 'SUBWAY', tram: 'TRAM', bus: 'BUS', rail: 'RAIL' } as const;
 

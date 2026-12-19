@@ -345,8 +345,8 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.deepEqual(requests.map(entry => [entry.provider, entry.method, entry.path, entry.query]), [['overpass', 'POST', '/api/interpreter', ''], ['torino5t', 'GET', '/get_access_control', ''],
     ['mato', 'POST', '/routing/v1/routers/mat/index/graphql', '']]);
   assert.deepEqual([requests[2]!.operations, requests[2]!.variables ?? {}], [['stops'], {}], 'the stop list is asked for whole, naming no place');
-  // The bundled list holds GTT's stops; the phone's own copy has every operator's, and nearby stops read it at once.
-  assert.ok(seedStops.stops.every(row => row[0].startsWith('gtt:')) && stopByCode('472'));
+  // The bundled list already includes every non-rail operator in MATO; a refresh adds the marked test stop at once.
+  assert.ok(seedStops.stops.some(row => row[0].startsWith('gtt:')) && seedStops.stops.some(row => !row[0].startsWith('gtt:')) && stopByCode('472'));
   assert.equal(listedStops(), seedStops.stops.length + 1);
   assert.deepEqual(stopsAround({ latitude: TEST_STOP.lat, longitude: TEST_STOP.lon }, 50).map(stop => [stop.id, stop.name, stop.lines]), [[TEST_STOP.gtfsId, TEST_STOP.name, ['QA1']]]);
   assert.notEqual(readPack<StopListPackage>('transit-stops').retrievedAt, seedStops.retrievedAt);

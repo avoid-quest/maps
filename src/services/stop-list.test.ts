@@ -31,25 +31,29 @@ test('a fetched list is refused when it lost a fifth of its stops or GTT’s', (
   assert.ok(acceptableStopList({ ...full, stops: full.stops.slice(2) }, full), 'a few stops come and go');
 });
 
-test('the bundled list is GTT’s stops with a code, a line and a position in Piedmont', () => {
+test('the bundled list holds every non-rail operator in MATO with a code, a line and a regional position', () => {
   const pack = readPack<StopListPackage>('transit-stops');
   assert.equal(pack.schemaVersion, 1);
   assert.match(pack.retrievedAt, /^\d{4}-\d{2}-\d{2}$/);
-  assert.ok(pack.stops.length > 6000 && pack.stops.length < 9000, String(pack.stops.length));
+  assert.ok(pack.stops.length > 15_000 && pack.stops.length < 25_000, String(pack.stops.length));
   const ids = new Set<string>();
+  const feeds = new Set<string>();
   for (const [id, code, name, x, y, mode, lines] of pack.stops) {
-    assert.match(id, /^gtt:[A-Za-z0-9_.-]{1,64}$/, id);
+    assert.match(id, /^[A-Za-z0-9]{1,16}:[A-Za-z0-9_.-]{1,64}$/, id);
     assert.ok(!ids.has(id), id); ids.add(id);
+    feeds.add(id.slice(0, id.indexOf(':')));
     assert.ok(code && code.length <= 16 && name.trim() && name.length <= 200, id);
-    assert.ok(Number.isInteger(x) && Number.isInteger(y) && x > 6_500_000 && x < 9_300_000 && y > 44_000_000 && y < 46_500_000, id);
+    assert.ok(Number.isInteger(x) && Number.isInteger(y) && x > 6_500_000 && x < 9_300_000 && y > 43_500_000 && y < 46_500_000, id);
     assert.ok(mode === null || ['metro', 'tram', 'bus'].includes(mode), id);
     assert.ok(lines.length > 0 && lines.length <= 200 && lines.every(line => line && line.length <= 32), id);
   }
+  assert.ok(feeds.has('gtt') && feeds.size >= 3, [...feeds].join(','));
 });
 
 test('nearby stops and a typed code are read from the list on the device, and follow a refreshed list', () => {
   const near = stopsAround(CASTELLO, 300);
-  assert.ok(near.length >= 4 && near.every(stop => stop.id.startsWith('gtt:')));
+  assert.ok(near.length >= 4 && near.some(stop => stop.id.startsWith('gtt:')));
+  assert.ok(stopsAround(CASTELLO, 1500).some(stop => stop.id === '4:45138'), 'other MATO operators are bundled too');
   assert.deepEqual(near.slice(0, 2).map(stop => stop.code).sort(), ['471', '472'], 'nearest first');
   assert.deepEqual(stopsAround(CASTELLO, 300, 1).length, 1);
   assert.deepEqual(stopsAround({ latitude: 41.9, longitude: 12.5 }, 1500), [], 'nothing is invented far from the list');
@@ -57,10 +61,13 @@ test('nearby stops and a typed code are read from the list on the device, and fo
   assert.equal(stopByCode('999999'), null);
   assert.equal(stopByCode('gtt:472'), null, 'only a public code');
   assert.match(stopListDay(), /^\d{2}\/\d{2}\/\d{4}$/);
+  const refreshed = buildStopList({
+    stops: [...recorded.stops, { gtfsId: '4:999001', code: '999001', name: 'COLLAUDO', lat: 45.0709, lon: 7.6858, vehicleMode: 'BUS', routes: [{ shortName: 'QA1', mode: 'BUS' }] }],
+  }, '2026-12-20');
   try {
-    storePack('transit-stops', buildStopList(recorded, '2026-12-20'));
+    storePack('transit-stops', refreshed);
     assert.equal(stopListDay(), '20/12/2026');
-    assert.ok(stopsAround(CASTELLO, 1500).some(stop => stop.id === '4:45138'), 'another operator’s stop arrives with the phone’s own list');
+    assert.ok(stopsAround(CASTELLO, 100).some(stop => stop.id === '4:999001'), 'a refreshed stop list is read at once');
   } finally { discardStoredPacks(['transit-stops']); }
-  assert.ok(!stopsAround(CASTELLO, 1500).some(stop => stop.id === '4:45138'));
+  assert.ok(!stopsAround(CASTELLO, 100).some(stop => stop.id === '4:999001'));
 });
