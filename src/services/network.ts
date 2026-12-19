@@ -56,6 +56,62 @@ export function requestQueue(intervalMs: number, { now = () => performance.now()
     tail = task; return task;
   };
 }
+/** Generous per-provider body caps enforced before parsing: stop list ~3.8 MB, Overpass ~0.5 MB, 5T feeds a few KB. */
+export const MAX_RESPONSE_BYTES: Record<DiagnosticProvider, number> = {
+  photon: 512 * 1024,
+  fossgis: 2 * 1024 * 1024,
+  mato: 2 * 1024 * 1024,
+  'mato-stops': 1 * 1024 * 1024,
+  'mato-stop-list': 16 * 1024 * 1024,
+  transitous: 1 * 1024 * 1024,
+  overpass: 4 * 1024 * 1024,
+  other: 256 * 1024,
+};
+
+const responseTooLarge = () => new ServiceError('Il servizio ha restituito una risposta troppo grande.', 'invalid');
+
+async function readBoundedBody(response: Response, maxBytes: number, controller: AbortController): Promise<ArrayBuffer> {
+  const declared = response.headers.get('content-length');
+  if (declared !== null) {
+    const length = Number(declared.trim());
+    if (Number.isFinite(length) && length > maxBytes) {
+      controller.abort();
+      void response.body?.cancel().catch(() => undefined);
+      throw responseTooLarge();
+    }
+  }
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const body = await response.arrayBuffer();
+    if (body.byteLength > maxBytes) throw responseTooLarge();
+    return body;
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      controller.abort();
+      void reader.cancel().catch(() => undefined);
+      throw responseTooLarge();
+    }
+    chunks.push(value);
+  }
+  reader.releaseLock();
+  if (!chunks.length) return new ArrayBuffer(0);
+  if (chunks.length === 1 && chunks[0]!.buffer instanceof ArrayBuffer
+    && chunks[0]!.byteOffset === 0 && chunks[0]!.byteLength === chunks[0]!.buffer.byteLength) {
+    return chunks[0]!.buffer;
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return merged.buffer;
+}
+
 /** Resolve only after the complete body arrives, so the request deadline covers JSON and protobuf alike. */
 export async function fetchResponse(url: string, options: RequestInit = {}, provider: DiagnosticProvider = 'other'): Promise<Response> {
   checkAbort(options.signal ?? undefined);
@@ -83,8 +139,9 @@ export async function fetchResponse(url: string, options: RequestInit = {}, prov
       httpStatus = response.status;
       if (response.status === 429) throw new ServiceError('Il servizio ha limitato le richieste. Riprova tra un minuto.', 'rate-limit', 429);
       if (!response.ok) throw new ServiceError(`Servizio temporaneamente non disponibile (HTTP ${response.status}).`, 'unavailable', response.status);
-      const body = await response.arrayBuffer();
-      return new Response(response.status === 204 || response.status === 205 ? null : body, {
+      const body = response.status === 204 || response.status === 205
+        ? null : await readBoundedBody(response, MAX_RESPONSE_BYTES[provider], controller);
+      return new Response(body, {
         status: response.status, statusText: response.statusText, headers: response.headers,
       });
     })()]);

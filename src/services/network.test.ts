@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { fetchJSON, fetchResponse, requestQueue, ServiceError, wait } from './network';
+import { fetchJSON, fetchResponse, MAX_RESPONSE_BYTES, requestQueue, ServiceError, wait } from './network';
 import { createDiagnosticReport, diagnostics } from './diagnostics';
 import { planRoute } from './routing';
 
@@ -202,5 +202,74 @@ test('HTTP 200 with a provider application error records transport success and s
       ['request', 'ok', 'mato'], ['service', 'unavailable', 'mato'],
     ]);
     assert.ok(!createDiagnosticReport(diagnostics.getSnapshot(), {}).includes(privateMessage));
+  } finally { global.fetch = original; }
+});
+
+test('fetchResponse refuses an oversize Content-Length before reading the body and stops streaming past the provider cap', async () => {
+  await diagnostics.clear();
+  const original = global.fetch;
+  try {
+    // 1. Declared Content-Length over the cap is refused immediately without reading body chunks.
+    let pulled = 0;
+    let aborted = false;
+    let cancelled = false;
+    global.fetch = async (_, init) => {
+      init?.signal?.addEventListener('abort', () => { aborted = true; });
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) { pulled++; controller.enqueue(new Uint8Array(1024)); },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }), { headers: { 'Content-Length': String(MAX_RESPONSE_BYTES.other + 1) } });
+    };
+    await assert.rejects(fetchResponse('https://example.test/feed.xml', {}, 'other'),
+      (error: unknown) => error instanceof ServiceError && error.kind === 'invalid');
+    assert.equal(pulled, 0, 'body stream is never pulled when Content-Length exceeds the cap');
+    assert.equal(aborted, true, 'underlying fetch is aborted on Content-Length refusal');
+    assert.equal(cancelled, true, 'body stream is cancelled on Content-Length refusal');
+    assert.equal(diagnostics.getSnapshot().events.at(-1)?.state, 'invalid');
+
+    // 2. Without Content-Length, streaming stops as soon as the accumulated chunks pass the cap.
+    let chunksSent = 0;
+    cancelled = false;
+    aborted = false;
+    const chunkSize = 64 * 1024;
+    global.fetch = async (_, init) => {
+      init?.signal?.addEventListener('abort', () => { aborted = true; });
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksSent++;
+          controller.enqueue(new Uint8Array(chunkSize));
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }));
+    };
+    await assert.rejects(fetchResponse('https://example.test/photon', {}, 'photon'),
+      (error: unknown) => error instanceof ServiceError && error.kind === 'invalid');
+    // photon cap is 512 KB (8 * 64 KB), so the 9th chunk tips it over.
+    assert.equal(chunksSent, 9, `expected streaming to stop on chunk 9, got ${chunksSent}`);
+    assert.equal(aborted, true, 'underlying fetch is aborted once the stream exceeds the cap');
+    assert.equal(cancelled, true, 'stream reader cancels the body once over the cap');
+    assert.equal(diagnostics.getSnapshot().events.at(-1)?.state, 'invalid');
+
+    // 3. Responses without a readable stream (as on React Native) still enforce Content-Length and byteLength caps.
+    let arrayBufferCalls = 0;
+    global.fetch = async () => ({
+      ok: true, status: 200, statusText: 'OK', headers: new Headers({ 'Content-Length': String(MAX_RESPONSE_BYTES.other + 1) }),
+      body: null, arrayBuffer: async () => { arrayBufferCalls++; return new ArrayBuffer(0); },
+    }) as unknown as Response;
+    await assert.rejects(fetchResponse('https://example.test/rn-header', {}, 'other'),
+      (error: unknown) => error instanceof ServiceError && error.kind === 'invalid');
+    assert.equal(arrayBufferCalls, 0, 'arrayBuffer is skipped when Content-Length exceeds the cap');
+    global.fetch = async () => ({
+      ok: true, status: 200, statusText: 'OK', headers: new Headers(),
+      body: null, arrayBuffer: async () => new ArrayBuffer(MAX_RESPONSE_BYTES.other + 1),
+    }) as unknown as Response;
+    await assert.rejects(fetchResponse('https://example.test/rn-body', {}, 'other'),
+      (error: unknown) => error instanceof ServiceError && error.kind === 'invalid');
+
+    // 4. A provider with a larger cap accepts a payload that would fail under 'other'.
+    const medium = new Uint8Array(MAX_RESPONSE_BYTES.other + 1024);
+    global.fetch = async () => new Response(medium, { headers: { 'Content-Length': String(medium.byteLength) } });
+    const ok = await fetchResponse('https://example.test/overpass', {}, 'overpass');
+    assert.equal((await ok.arrayBuffer()).byteLength, medium.byteLength);
   } finally { global.fetch = original; }
 });

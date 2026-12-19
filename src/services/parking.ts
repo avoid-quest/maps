@@ -3,6 +3,7 @@ import { providerUrl } from './endpoints';
 import { fetchResponse, isOffline } from './network';
 import { BOUNDS } from './surveillance-build';
 import { decodeUtf8 } from './utf8';
+import { xmlAttributes } from './xml';
 
 /**
  * Free spaces in Turin's monitored car parks, from the City's open feed published by 5T (IODL 2.0).
@@ -33,12 +34,6 @@ export interface ParkingData {
 }
 export interface ParkingSnapshot { data: ParkingData | null; loading: boolean; error: '' | 'offline' | 'failed' }
 
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' };
-function attributes(tag: string): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const [, key, value] of tag.matchAll(/([\w:]+)\s*=\s*"([^"]*)"/g)) found[key!] = value!.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name]!);
-  return found;
-}
 /** "D'AZEGLIO GALILEI" as "D'Azeglio Galilei": the source writes names in capitals. */
 const titled = (name: string) => name.toLowerCase().replace(/(^|[\s'’.-])(\p{L})/gu, (_, before: string, letter: string) => before + letter.toUpperCase());
 const whole = (value: string | undefined, maximum: number) => value !== undefined && /^\d{1,6}$/.test(value) && Number(value) <= maximum ? Number(value) : null;
@@ -49,11 +44,11 @@ export function parseParking(xml: string, retrievedAt: number): ParkingData {
   // Tags are bounded in length, so a garbled answer cannot make the attribute reader crawl.
   const root = /<traffic_data\b([^>]{0,1000})>/.exec(xml);
   if (!root) throw new Error('Unreadable parking feed');
-  const measured = Date.parse(attributes(root[1]!).end_time ?? '');
+  const measured = Date.parse(xmlAttributes(root[1]!).end_time ?? '');
   const [west, south, east, north] = BOUNDS;
   const lots: ParkingLot[] = [];
   for (const [, tag] of xml.matchAll(/<PK_data\b([^>]{0,600}?)\/?>/g)) {
-    const item = attributes(tag!);
+    const item = xmlAttributes(tag!, 600);
     const latitude = Number(item.lat), longitude = Number(item.lng), total = whole(item.Total, 20_000), free = whole(item.Free, 20_000);
     const name = item.Name?.replace(/\s+/g, ' ').trim() ?? '';
     if (!/^\d{1,6}$/.test(item.ID ?? '') || !name || name.length > 60 || /[\u0000-\u001f\u007f-\u009f<>]/.test(name) || !total
