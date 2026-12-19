@@ -312,9 +312,13 @@ test('the pace changes in place: stopping or starting it sends nothing, and a fa
   h.clock.jump(60_000);
   assert.equal(h.requests.length, 2);
   await h.fail();
+  h.clock.jump(60_000); await h.fail();
+  assert.equal(h.clock.nextDue, h.clock.mono + 120_000, 'two failures: the wait has doubled');
   h.control.setInterval(null);
   h.control.setActive(false); h.control.setActive(true);
   h.control.refresh('automatic');
-  assert.equal(h.requests.length, 2, 'the failure still stands after the pace stops');
+  assert.equal(h.requests.length, 3, 'the failure still stands after the pace stops');
+  h.control.setInterval(60_000);
+  assert.equal(h.clock.nextDue, h.clock.mono + 120_000, 'and starting the pace again does not shorten the wait');
   assert.throws(() => h.control.setInterval(5), /Refresh interval/);
 });

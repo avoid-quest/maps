@@ -168,7 +168,8 @@ export function createActiveRefresh<T>(options: ActiveRefreshOptions<T>): Active
     setInterval(next) {
       if (disposed || checked(next) === interval) return;
       interval = next;
-      if (next !== null) pollAt = timing.monotonicNow() + next;
+      // A longer wait already owed after failures stands.
+      if (next !== null) pollAt = Math.max(pollAt, timing.monotonicNow() + next);
       pump();
     },
     refresh(intent = 'manual') {
