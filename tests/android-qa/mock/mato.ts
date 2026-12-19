@@ -17,7 +17,9 @@ const FEED = 'gtt';
 const WALK_SPEED = 1.25;
 const WALK_DETOUR = 1.25;
 const BOARDING_SLACK_S = 60;
-const REALTIME_HORIZON_MS = 30 * 60_000;
+// Keep predictions below the shortest 5-departure window (8 min headway minus 2 min lookback = ~27.5 min),
+// so a board cutoff never hides every SCHEDULED row on stop 472.
+const REALTIME_HORIZON_MS = 20 * 60_000;
 const gtfs = (id: string) => `${FEED}:${id}`;
 // Live MATO (probed 2026-12-15) identifies a GTT stop by its public code (`gtt:472`), names it
 // without the "Fermata 472 - " prefix, and publishes metro stations without a code.
@@ -73,13 +75,13 @@ const visitOf = (trip: Trip, stopId: string): Visit => {
 const patternFor = (route: string, direction: 0 | 1) => PATTERNS.find(pattern => pattern.route === route && pattern.direction === direction)!;
 
 /** Realtime as the `stops` mode reports it; GTT publishes no metro predictions, so M1 stays scheduled. */
-function stopTiming(visit: Visit, modes: Modes, now: number): Timing {
+function stopTiming(visit: Visit, modes: Modes, now: number, cancelledTripId?: string): Timing {
   const { trip } = visit;
   if (trip.route.mode === 'SUBWAY' || modes.stops === 'no-realtime') return { state: 'SCHEDULED', delay: 0, realtime: false };
   // The next trip to leave the pattern's first stop is cancelled for its whole run.
   if (modes.stops === 'cancelled') {
-    const first = nextVisit(trip.pattern, trip.pattern.stops[0]![0], now);
-    if (first.trip.id === trip.id) return { state: 'CANCELED', delay: 0, realtime: true };
+    const cancelled = cancelledTripId ?? nextVisit(trip.pattern, trip.pattern.stops[0]![0], now).trip.id;
+    if (cancelled === trip.id) return { state: 'CANCELED', delay: 0, realtime: true };
   }
   if (visit.scheduledAt - now > REALTIME_HORIZON_MS) return { state: 'SCHEDULED', delay: 0, realtime: false };
   const delay = modes.stops === 'delayed' ? 180 : modes.stops === 'early' ? -60 : [0, 60, 120, -30][hash(trip.id) % 4]!;
@@ -161,8 +163,12 @@ function stoptimes(stop: FixtureStop, args: Record<string, GraphValue>, context:
   // OTP's schema default omits cancelled trips; clients pass omitCanceled: false to see them.
   const omitCanceled = args.omitCanceled !== false;
   // Delayed vehicles still due count as upcoming: look back far enough for the largest delay.
-  return (only ? [only] : PATTERNS).flatMap(pattern => visits(pattern, stop.id, start - 5 * 60_000, start + range))
-    .map(visit => ({ visit, timing: stopTiming(visit, context.modes, context.now) }))
+  return (only ? [only] : PATTERNS).flatMap(pattern => {
+    const cancelled = context.modes.stops === 'cancelled' && routeById.get(pattern.route)?.mode !== 'SUBWAY'
+      ? nextVisit(pattern, pattern.stops[0]![0], context.now).trip.id : undefined;
+    return visits(pattern, stop.id, start - 5 * 60_000, start + range)
+      .map(visit => ({ visit, timing: stopTiming(visit, context.modes, context.now, cancelled) }));
+  })
     .filter(({ visit, timing }) => visit.scheduledAt + timing.delay * 1000 >= start && !(omitCanceled && timing.state === 'CANCELED'))
     .sort((a, b) => a.visit.scheduledAt + a.timing.delay * 1000 - (b.visit.scheduledAt + b.timing.delay * 1000))
     .slice(0, Math.max(0, count))

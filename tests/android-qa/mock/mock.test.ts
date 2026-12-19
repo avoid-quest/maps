@@ -60,7 +60,7 @@ test('MATO stop boards: departures relative to now, with SCHEDULED, UPDATED and 
   assert.ok(times.every((time, index) => !index || time.serviceDay + time.realtimeDeparture >= times[index - 1]!.serviceDay + times[index - 1]!.realtimeDeparture));
   assert.ok(times.some(time => time.realtimeState === 'UPDATED' && time.realtime));
   // A few seconds of slack: the mock reads its clock after the test does.
-  assert.ok(times.every(time => time.realtimeState !== 'UPDATED' || time.serviceDay + time.scheduledDeparture - now <= 30 * 60 + 5));
+  assert.ok(times.every(time => time.realtimeState !== 'UPDATED' || time.serviceDay + time.scheduledDeparture - now <= 20 * 60 + 5));
   assert.deepEqual(stop.alerts, []);
 
   mock.setScenario({ name: 'stops-delayed' });

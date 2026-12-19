@@ -184,6 +184,32 @@ test('MATO stop fixtures reach boards with predictions and cancellations, and li
   assert.ok(line!.stops.some(item => item.stop.id === 'gtt:471'));
 });
 
+test('stop gtt:472 keeps predicted, scheduled and cancelled rows across a full headway cycle', async () => {
+  const base = Date.parse('2026-12-19T10:00:00Z');
+  let clock = base;
+  const realNow = Date.now;
+  const timed = await startMockServer({ now: () => clock, slowMs: 10, hangMs: 50 });
+  const restore = overrideEndpoints(timed.url);
+  Date.now = () => clock;
+  try {
+    timed.setScenario({ name: 'stops-cancelled', modes: { alerts: 'active' } });
+    // Every 30 s over 20 min covers every line's headway at stop 472 (8, 9, 10, 12, 15 min) and the 2 min lookback.
+    for (let seconds = 0; seconds < 20 * 60; seconds += 30) {
+      clock = base + seconds * 1000;
+      advanceMonotonicClock();
+      const rows = boardDepartures(await fetchStopBoard('gtt:472'));
+      const label = new Date(clock).toISOString();
+      assert.ok(rows.some(row => row.state === 'predicted'), `missing predicted row at ${label}`);
+      assert.ok(rows.some(row => row.state === 'scheduled'), `missing scheduled row at ${label}`);
+      assert.ok(rows.some(row => row.state === 'cancelled'), `missing cancelled row at ${label}`);
+    }
+  } finally {
+    Date.now = realNow;
+    restore();
+    await timed.close();
+  }
+});
+
 test('MATO plan failures become the app’s journey errors', async () => {
   const cases = [['empty', 'unavailable', /Nessun viaggio trovato/], ['error', 'unavailable', /HTTP 500/], ['graphql-error', 'unavailable', /MATO non riesce/],
     ['malformed', 'invalid', /non validi/]] as const;
