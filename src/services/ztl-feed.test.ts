@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { URL } from 'node:url';
 import licenses from '../data/licenses.json';
 import { gateData, gateFreshness, watchData, watchFeature, watchPlace, zoneGates } from './surveillance';
+import { xmlAttributes } from './xml';
 import { acceptableFeed, parseAccessControl, type ZtlFeedPackage } from './ztl-feed';
 
 const bundled = JSON.parse(readFileSync(new URL('../data/ztl-gates.json', import.meta.url), 'utf8')) as ZtlFeedPackage;
@@ -49,6 +50,17 @@ test('anything that is not the feed is refused whole, and a thinner feed does no
   for (const text of ['', '{"truncated": [', '<html><body>503</body></html>', feed(''), feed('<gate id="1" name="Uno" lat="x" lng="y"/>'), 'x'.repeat(300_000)]) {
     assert.throws(() => parseAccessControl(text, '2026-12-19'), /Unreadable/, text.slice(0, 30));
   }
+  // Overlong tags are rejected/skipped quickly without handing them to the attribute reader.
+  const started = performance.now();
+  assert.throws(() => parseAccessControl(`<access_control_info ${'A'.repeat(200_000)}>`, '2026-12-19'), /Unreadable/);
+  const withOverlongGate = parseAccessControl(feed([
+    `<gate ${'A'.repeat(100_000)} id="37" name="Troppo lungo" lat="45.062024" lng="7.681702" heading="25"/>`,
+    '<gate id="38" name="Valido" lat="45.069068" lng="7.694834" heading="10"/>',
+  ].join(' ')), '2026-12-19');
+  assert.deepEqual(withOverlongGate.zones[0]!.gates.map(gate => gate[1]), ['Valido']);
+  assert.ok(performance.now() - started < 500, 'no slow scan of a garbled tag');
+  assert.equal(Object.getPrototypeOf(xmlAttributes('id="1" __proto__="x"')), null);
+  assert.deepEqual(Object.keys(xmlAttributes(`id="1" ${'a'.repeat(1001)}`)), []);
   const same = parseAccessControl(feed(bundled.zones[0]!.gates.map(([id, name, x, y, heading]) => `<gate id="${id}" name="${name}" lat="${y / 1e6}" lng="${x / 1e6}" heading="${heading}"/>`).join(' ')), '2026-12-20');
   assert.deepEqual(same.zones, bundled.zones, 'the committed copy is what the reader makes of the feed');
   assert.ok(acceptableFeed(same, bundled));

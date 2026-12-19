@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Builds src/data/transit-stops.json, the bundled copy of MATO's stop list, from a saved answer to
- * the whole-list request (docs/research/online-services.md gives the command). Only GTT's feed is
- * bundled, under GTT's licence; the phone refreshes its own copy with the same reader and keeps
- * every operator MATO lists (src/services/data-updates.ts).
+ * the whole-list request (docs/research/online-services.md gives the command). Both the bundled
+ * copy and the phone's weekly refresh (src/services/data-updates.ts) use the same reader and keep
+ * every non-rail operator MATO lists.
  *
  * Usage: bun scripts/transit-stops.ts <stops.json> [retrievedAt YYYY-MM-DD] [--output <file>]
  */
@@ -19,6 +19,6 @@ if (!input || !output) {
   console.error('usage: bun scripts/transit-stops.ts <stops.json> [YYYY-MM-DD] [--output <file>]');
   process.exit(2);
 }
-const result = buildStopList((JSON.parse(readFileSync(input, 'utf8')) as { data?: unknown }).data, retrievedAt, ['gtt']);
+const result = buildStopList((JSON.parse(readFileSync(input, 'utf8')) as { data?: unknown }).data, retrievedAt);
 writeFileSync(output, `${JSON.stringify(result)}\n`);
 console.log(JSON.stringify({ stops: result.stops.length, retrievedAt: result.retrievedAt }));

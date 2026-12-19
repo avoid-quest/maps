@@ -10,14 +10,16 @@ import { addDays, compactDate, distanceMeters, encodePolyline, hash, romeEpoch, 
  * units follow the OTP GTFS GraphQL schema: `Stoptime` times are seconds from `serviceDay` (epoch
  * seconds of noon minus 12 h), plan and leg times are epoch milliseconds, delays are seconds.
  */
-export interface MatoContext { modes: Modes; now: number; unknownFields: Set<string> }
-export type MatoArea = 'plan' | 'stops' | 'datasets';
+interface MatoContext { modes: Modes; now: number; unknownFields: Set<string> }
+type MatoArea = 'plan' | 'stops' | 'datasets';
 
 const FEED = 'gtt';
 const WALK_SPEED = 1.25;
 const WALK_DETOUR = 1.25;
 const BOARDING_SLACK_S = 60;
-const REALTIME_HORIZON_MS = 30 * 60_000;
+// Keep predictions below the shortest 5-departure window (8 min headway minus 2 min lookback = ~27.5 min),
+// so a board cutoff never hides every SCHEDULED row on stop 472.
+const REALTIME_HORIZON_MS = 20 * 60_000;
 const gtfs = (id: string) => `${FEED}:${id}`;
 // Live MATO (probed 2026-12-15) identifies a GTT stop by its public code (`gtt:472`), names it
 // without the "Fermata 472 - " prefix, and publishes metro stations without a code.
@@ -65,7 +67,8 @@ function visits(pattern: FixturePattern, stopId: string, from: number, to: numbe
   }
   return result;
 }
-const nextVisit = (pattern: FixturePattern, stopId: string, notBefore: number) => visits(pattern, stopId, notBefore, notBefore + pattern.headwayMinutes * 60_000 + 60_000)[0]!;
+/** None in the few minutes a 23 h or 25 h service day leaves between its last trip and the next day's first. */
+const nextVisit = (pattern: FixturePattern, stopId: string, notBefore: number): Visit | undefined => visits(pattern, stopId, notBefore, notBefore + pattern.headwayMinutes * 60_000 + 60_000)[0];
 const visitOf = (trip: Trip, stopId: string): Visit => {
   const position = trip.pattern.stops.findIndex(([id]) => id === stopId);
   return { trip, position, stop: stopById.get(stopId)!, scheduledAt: dayStart(trip.serviceDate) + (trip.start + trip.pattern.stops[position]![1]) * 1000 };
@@ -73,13 +76,13 @@ const visitOf = (trip: Trip, stopId: string): Visit => {
 const patternFor = (route: string, direction: 0 | 1) => PATTERNS.find(pattern => pattern.route === route && pattern.direction === direction)!;
 
 /** Realtime as the `stops` mode reports it; GTT publishes no metro predictions, so M1 stays scheduled. */
-function stopTiming(visit: Visit, modes: Modes, now: number): Timing {
+function stopTiming(visit: Visit, modes: Modes, now: number, cancelledTripId?: string): Timing {
   const { trip } = visit;
   if (trip.route.mode === 'SUBWAY' || modes.stops === 'no-realtime') return { state: 'SCHEDULED', delay: 0, realtime: false };
   // The next trip to leave the pattern's first stop is cancelled for its whole run.
   if (modes.stops === 'cancelled') {
-    const first = nextVisit(trip.pattern, trip.pattern.stops[0]![0], now);
-    if (first.trip.id === trip.id) return { state: 'CANCELED', delay: 0, realtime: true };
+    const cancelled = cancelledTripId ?? nextVisit(trip.pattern, trip.pattern.stops[0]![0], now)?.trip.id;
+    if (cancelled === trip.id) return { state: 'CANCELED', delay: 0, realtime: true };
   }
   if (visit.scheduledAt - now > REALTIME_HORIZON_MS) return { state: 'SCHEDULED', delay: 0, realtime: false };
   const delay = modes.stops === 'delayed' ? 180 : modes.stops === 'early' ? -60 : [0, 60, 120, -30][hash(trip.id) % 4]!;
@@ -161,8 +164,12 @@ function stoptimes(stop: FixtureStop, args: Record<string, GraphValue>, context:
   // OTP's schema default omits cancelled trips; clients pass omitCanceled: false to see them.
   const omitCanceled = args.omitCanceled !== false;
   // Delayed vehicles still due count as upcoming: look back far enough for the largest delay.
-  return (only ? [only] : PATTERNS).flatMap(pattern => visits(pattern, stop.id, start - 5 * 60_000, start + range))
-    .map(visit => ({ visit, timing: stopTiming(visit, context.modes, context.now) }))
+  return (only ? [only] : PATTERNS).flatMap(pattern => {
+    const cancelled = context.modes.stops === 'cancelled' && routeById.get(pattern.route)?.mode !== 'SUBWAY'
+      ? nextVisit(pattern, pattern.stops[0]![0], context.now)?.trip.id : undefined;
+    return visits(pattern, stop.id, start - 5 * 60_000, start + range)
+      .map(visit => ({ visit, timing: stopTiming(visit, context.modes, context.now, cancelled) }));
+  })
     .filter(({ visit, timing }) => visit.scheduledAt + timing.delay * 1000 >= start && !(omitCanceled && timing.state === 'CANCELED'))
     .sort((a, b) => a.visit.scheduledAt + a.timing.delay * 1000 - (b.visit.scheduledAt + b.timing.delay * 1000))
     .slice(0, Math.max(0, count))
@@ -250,7 +257,7 @@ function direct(from: Coordinate, to: Coordinate, departAt: number, mode: Mode) 
   const origin = place('Origin', from); const destination = place('Destination', to);
   const board = stopById.get('1687')!;
   const toStop = walkSeconds(from, at(board));
-  const visit = nextVisit(patternFor('4U', 0), board.id, departAt + (toStop + BOARDING_SLACK_S) * 1000);
+  const visit = nextVisit(patternFor('4U', 0), board.id, departAt + (toStop + BOARDING_SLACK_S) * 1000)!;
   const alight = visitOf(visit.trip, '1626');
   const delay = mode === 'delayed' ? 180 : 60;
   const ride = transitLeg(visit, alight, mode === 'cancelled' ? { state: 'CANCELED', departureDelay: 0, arrivalDelay: 0 } : { state: 'UPDATED', departureDelay: delay, arrivalDelay: delay });
@@ -262,11 +269,11 @@ function transfer(from: Coordinate, to: Coordinate, departAt: number, mode: Mode
   const origin = place('Origin', from); const destination = place('Destination', to);
   const metroStop = stopById.get('3634')!; const tramStop = stopById.get('1870')!;
   const toStop = walkSeconds(from, at(metroStop));
-  const metro = nextVisit(patternFor('METROU', 0), metroStop.id, departAt + (toStop + BOARDING_SLACK_S) * 1000);
+  const metro = nextVisit(patternFor('METROU', 0), metroStop.id, departAt + (toStop + BOARDING_SLACK_S) * 1000)!;
   const metroOff = visitOf(metro.trip, '3630');
   const change = walkSeconds(at(metroOff.stop), at(tramStop));
   // The connection is chosen from the timetable; a missed connection then delays only the metro.
-  const tram = nextVisit(patternFor('13U', 1), tramStop.id, metroOff.scheduledAt + (change + BOARDING_SLACK_S) * 1000);
+  const tram = nextVisit(patternFor('13U', 1), tramStop.id, metroOff.scheduledAt + (change + BOARDING_SLACK_S) * 1000)!;
   const tramOff = visitOf(tram.trip, '3018');
   // Missed connection: the metro reaches the change two minutes after the tram has left.
   const late = mode === 'missed-connection' ? (tram.scheduledAt - metroOff.scheduledAt) / 1000 + 120 : 0;

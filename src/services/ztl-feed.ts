@@ -1,4 +1,5 @@
 import { BOUNDS } from './surveillance-build';
+import { xmlAttributes } from './xml';
 
 /**
  * The City of Turin's open access-control feed, published by 5T under IODL 2.0: the camera gates of
@@ -25,13 +26,6 @@ export interface ZtlFeedPackage {
 }
 
 const MAX_BYTES = 256 * 1024;
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'' };
-const decode = (value: string) => value.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name]!);
-function attributes(tag: string): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const [, key, value] of tag.matchAll(/([\w:]+)\s*=\s*"([^"]*)"/g)) found[key!] = decode(value!);
-  return found;
-}
 const label = (value: string | undefined, limit: number) =>
   value !== undefined && value.trim() && value.length <= limit && !/[\u0000-\u001f\u007f-\u009f<>]/.test(value) ? value.replace(/\s+/g, ' ').trim() : null;
 const day = (value: string | undefined) => value && /^\d{4}-\d{2}-\d{2}/.test(value) && Number.isFinite(Date.parse(value.slice(0, 10))) ? value.slice(0, 10) : null;
@@ -40,18 +34,19 @@ const clock = (value: string | undefined) => value && /^(?:[01]\d|2[0-3]):[0-5]\
 /** Reads the feed. A file that is not this feed, or carries no usable gate, is refused whole. */
 export function parseAccessControl(xml: string, retrievedAt: string): ZtlFeedPackage {
   if (typeof xml !== 'string' || xml.length > MAX_BYTES) throw new Error('Unreadable access-control feed');
-  const root = /<access_control_info\b([^>]*)>/.exec(xml);
+  // Tags are bounded in length, so a garbled answer cannot make the attribute reader crawl.
+  const root = /<access_control_info\b([^>]{0,1000})>/.exec(xml);
   if (!root) throw new Error('Unreadable access-control feed');
-  const meta = attributes(root[1]!);
+  const meta = xmlAttributes(root[1]!);
   const [west, south, east, north] = BOUNDS;
   const zones: ZtlFeedZone[] = [];
-  for (const [, head, body] of xml.matchAll(/<ztl\b([^>]*)>([\s\S]*?)<\/ztl>/g)) {
-    const { id, name } = attributes(head!);
+  for (const [, head, body] of xml.matchAll(/<ztl\b([^>]{0,600})>([\s\S]*?)<\/ztl>/g)) {
+    const { id, name } = xmlAttributes(head!, 600);
     const zoneId = label(id, 16), zoneName = label(name, 80);
     if (!zoneId || !zoneName || zones.length >= 20) continue;
     const gates: GateRow[] = [];
-    for (const [, tag] of body!.matchAll(/<gate\b([^>]*?)\/?>/g)) {
-      const gate = attributes(tag!);
+    for (const [, tag] of body!.matchAll(/<gate\b([^>]{0,600}?)\/?>/g)) {
+      const gate = xmlAttributes(tag!, 600);
       const gateId = label(gate.id, 16), gateName = label(gate.name, 80);
       const latitude = Number(gate.lat), longitude = Number(gate.lng), heading = Number(gate.heading);
       if (!gateId || !gateName || !(longitude >= west && longitude <= east && latitude >= south && latitude <= north) || gates.length >= 500
@@ -60,9 +55,9 @@ export function parseAccessControl(xml: string, retrievedAt: string): ZtlFeedPac
         gate.heading !== undefined && gate.heading !== '' && heading >= 0 && heading <= 360 ? Math.round(heading) % 360 : null]);
     }
     if (!gates.length) continue;
-    const weekday = /<weekday\b([^>]*?)\/?>/.exec(body!);
-    const hours = weekday ? attributes(weekday[1]!) : {};
-    const start = clock(hours.start_time), end = clock(hours.end_time);
+    const weekday = /<weekday\b([^>]{0,400}?)\/?>/.exec(body!);
+    const hours = weekday ? xmlAttributes(weekday[1]!, 400) : undefined;
+    const start = clock(hours?.start_time), end = clock(hours?.end_time);
     zones.push({ id: zoneId, name: zoneName, weekday: start && end && start < end ? [start, end] : null, gates });
   }
   if (!zones.length) throw new Error('Unreadable access-control feed');

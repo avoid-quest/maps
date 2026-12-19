@@ -4,8 +4,8 @@ import { startMockServer, type MockServer } from './mock';
 import { romeEpoch, romeParts, serviceDayLength, serviceDayStart } from './time';
 
 /**
- * The mock itself: control endpoint, transport modes and the MATO stop/departure query shapes the
- * on-demand transit client will send (no app client uses them yet, so these pin the fixtures).
+ * The mock itself: control endpoint, transport modes and the MATO stop, departure, line and alert
+ * query shapes.
  */
 let mock: MockServer;
 before(async () => { mock = await startMockServer({ slowMs: 150, hangMs: 100 }); });
@@ -60,7 +60,7 @@ test('MATO stop boards: departures relative to now, with SCHEDULED, UPDATED and 
   assert.ok(times.every((time, index) => !index || time.serviceDay + time.realtimeDeparture >= times[index - 1]!.serviceDay + times[index - 1]!.realtimeDeparture));
   assert.ok(times.some(time => time.realtimeState === 'UPDATED' && time.realtime));
   // A few seconds of slack: the mock reads its clock after the test does.
-  assert.ok(times.every(time => time.realtimeState !== 'UPDATED' || time.serviceDay + time.scheduledDeparture - now <= 30 * 60 + 5));
+  assert.ok(times.every(time => time.realtimeState !== 'UPDATED' || time.serviceDay + time.scheduledDeparture - now <= 20 * 60 + 5));
   assert.deepEqual(stop.alerts, []);
 
   mock.setScenario({ name: 'stops-delayed' });

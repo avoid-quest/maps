@@ -2,8 +2,7 @@ import { ActivityIndicator, View } from 'react-native';
 import { TRANSITOUS_PRIVACY_URL, TRANSITOUS_SOURCES_URL } from '../../services/transitous';
 import { useThemeColors } from '../../theme';
 import { Button, EmptyState, IconButton, Notice, Num, Text, TransitLineBadge, useHairlines } from '../../ui';
-import { journeyTime } from '../planner/journey-presentation';
-import { providerRowView, upcomingProviderRows, type ProviderTone } from './provider-board';
+import { providerBoardStatus, providerRowView, upcomingProviderRows, type ProviderTone } from './provider-board';
 import type { ProviderBoardState } from './useProviderBoard';
 
 const TONE: Record<ProviderTone, string> = {
@@ -33,11 +32,12 @@ export function ProviderBoardView({ state, now, onLink, emptyTitle }: { state: P
   const { board, loading, error, refresh } = state;
   const fresh = board ? now < board.nextRefreshAt : false;
   const upcoming = board ? upcomingProviderRows(board.rows, now) : [];
+  const status = board ? providerBoardStatus(board, now) : null;
+  const statusTone = status?.caution ? 'text-caution' : 'text-secondary';
   return <View className="gap-3">
     <View className="flex-row items-center gap-2 px-4">
-      <Text className="min-w-0 flex-1 text-sm leading-5 text-secondary">
-        Fonte online: Transitous{board ? <> · consultato alle <Num className="text-sm text-secondary">{journeyTime(board.retrievedAt)}</Num></> : null}
-        {board && now - board.retrievedAt > 120_000 ? ' · da aggiornare' : ''}
+      <Text className={`min-w-0 flex-1 text-sm leading-5 ${statusTone}`}>
+        Fonte online: Transitous{status ? <>{status.prefix}<Num className={`text-sm ${statusTone}`}>{status.time}</Num>{status.suffix}</> : null}
       </Text>
       <IconButton icon="refresh-outline" label={fresh ? 'Aggiorna (dati appena consultati)' : 'Aggiorna da Transitous'} busy={loading} disabled={loading} onPress={refresh} />
     </View>

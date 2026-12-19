@@ -25,7 +25,7 @@ export interface RequestLogEntry {
   seq: number; at: string; method: string; provider: string; path: string; query: string;
   /** GraphQL root fields for MATO requests, e.g. ["plan"] or ["stop"]. */
   operations?: string[];
-  /** GraphQL variables of a MATO request (stop IDs, the rounded area centre), for request assertions. */
+  /** GraphQL variables of a MATO request (such as stop IDs or line names), for request assertions. */
   variables?: Record<string, unknown>;
   mode: string; status: number; durationMs: number;
 }

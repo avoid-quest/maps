@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { AppSheet, EditingSheet, IconButton, SheetHeader, SheetScrollView, SHRINKING_FILL, type SheetHeights, type SheetSnap } from "../../ui";
 import { placeCategoryLabel } from "../places/category-label";
+import { isParkingPlace } from "../../services/parking";
 import { isWatchPlace } from "../../services/surveillance";
 import { PlaceDetail } from "../places/PlaceDetail";
 import { WatchDetail } from "../places/WatchDetail";
@@ -26,6 +27,7 @@ import { useSheet } from "./sheet";
 import { placeNameInBody, sheetHeaderNavigation, toggleExpands, toggledSnap } from "./sheet-model";
 import { detailKey, topTask, type Task } from "./task-model";
 import { useShellActions } from "./useShellActions";
+import { useNow } from "./useNow";
 import { useTaskState } from "./useTaskModel";
 
 function taskTitle(task: Task, search: Search): string {
@@ -49,13 +51,13 @@ function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }
     case "transit": return <NearbyStops />;
     case "roadSteps": return <RoadSteps index={task.index} />;
     case "saved": return <SavedSheet section={task.section} />;
-    case "settings": return <SheetScrollView><SettingsSheet page={task.page} /></SheetScrollView>;
+    case "settings": return <SheetScrollView><SettingsSheet page={task.page} now={now} /></SheetScrollView>;
     case "planner": {
       const planner = <PlannerSheet headerBookmark={headerBookmark} task={task} now={now} bodyHeight={bodyHeight} />;
       return task.editing ? planner : <SheetScrollView>{planner}</SheetScrollView>;
     }
     case "place": return <SheetScrollView>{isWatchPlace(task.place)
-      ? <WatchDetail place={task.place} fullName={fullName} now={now} /> : <PlaceDetail place={task.place} fullName={fullName} />}</SheetScrollView>;
+      ? <WatchDetail place={task.place} fullName={fullName} now={now} /> : <PlaceDetail place={task.place} fullName={fullName} now={now} />}</SheetScrollView>;
     case "journeyStop": case "stop": return <SheetScrollView><StopSheet now={now} /></SheetScrollView>;
     case "station": return <SheetScrollView><RailStationSheet station={task.station} now={now} /></SheetScrollView>;
     case "browse": return null;
@@ -63,12 +65,18 @@ function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }
 }
 
 /** The single task card: one task owns the sheet at a time. */
-export function TaskSheet({ snap, resting, heights, typing, notice, now, windowHeight, width, plannerLayout }: { snap: SheetSnap; resting: SheetSnap; heights: SheetHeights; typing: boolean; notice: ReactNode; now: number; windowHeight: number; width: number; plannerLayout: ReturnType<typeof layoutForPlanner> }) {
+export function TaskSheet({ snap, resting, heights, typing, notice, windowHeight, width, plannerLayout }: { snap: SheetSnap; resting: SheetSnap; heights: SheetHeights; typing: boolean; notice: ReactNode; windowHeight: number; width: number; plannerLayout: ReturnType<typeof layoutForPlanner> }) {
   const tasks = useTaskState();
   const sheet = useSheet();
   const search = useSearchContext();
   const { closeTask, closeTopTask } = useShellActions();
   const top = topTask(tasks);
+  // Only tasks that display live clocks, zone rules or freshness labels tick every 30 s.
+  // StopSheet owns its own 10 s clock for minute countdowns.
+  const needsClock = top.kind === "planner" || top.kind === "station"
+    || (top.kind === "place" && (isWatchPlace(top.place) || isParkingPlace(top.place)))
+    || (top.kind === "settings" && top.page === "layers");
+  const now = useNow(30_000, needsClock);
   const { pinNames } = usePlacesContext();
   const pinTitle = top.kind === "place" ? pinNames?.get(top.place.id) : undefined;
   const { camera: { searchCenter } } = useMapContext();

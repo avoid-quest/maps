@@ -9,7 +9,7 @@ export const PROVIDER_MODES = {
   osrm: ['normal', 'no-route', 'slow', 'hang', 'error', 'rate-limit', 'malformed'],
   /** MATO GraphQL `plan`. */
   plan: ['normal', 'delayed', 'cancelled', 'missed-connection', 'empty', 'slow', 'hang', 'error', 'graphql-error', 'malformed'],
-  /** MATO GraphQL stops, departures, stop and line search (`stop`, `stops`, `stopsByRadius`, `routes`, `route`). */
+  /** MATO GraphQL stop boards, code lookup and line search (`stop`, `stops`, `routes`, `route`). */
   stops: ['normal', 'delayed', 'early', 'cancelled', 'no-realtime', 'empty', 'slow', 'hang', 'error', 'graphql-error', 'malformed'],
   /** MATO service alerts (`Stop.alerts`, `Route.alerts`, root `alerts`). */
   alerts: ['none', 'active'],

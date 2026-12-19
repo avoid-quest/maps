@@ -53,12 +53,13 @@ export function buildIndex(catalog: IndexedCatalog, data = generatePostings(cata
 }
 
 const bundled = deferredSearchData(function* () {
+  yield 'places.compact';
   const catalog = readBundledPlaces();
-  yield;
+  yield 'places.index';
   const businesses = buildIndex(catalog, readPack('places.index'));
-  yield;
+  yield 'osm-pois';
   const venues = osmVenues();
-  yield;
+  yield 'osm-pois.index';
   const mapped = buildIndex(venues, readPack('osm-pois.index'));
   return pairIndexes(businesses, mapped);
 });

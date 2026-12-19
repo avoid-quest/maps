@@ -184,6 +184,32 @@ test('MATO stop fixtures reach boards with predictions and cancellations, and li
   assert.ok(line!.stops.some(item => item.stop.id === 'gtt:471'));
 });
 
+test('stop gtt:472 keeps predicted, scheduled and cancelled rows across a full headway cycle', async () => {
+  const base = Date.parse('2026-12-19T10:00:00Z');
+  let clock = base;
+  const realNow = Date.now;
+  const timed = await startMockServer({ now: () => clock, slowMs: 10, hangMs: 50 });
+  const restore = overrideEndpoints(timed.url);
+  Date.now = () => clock;
+  try {
+    timed.setScenario({ name: 'stops-cancelled', modes: { alerts: 'active' } });
+    // Every 30 s over 20 min covers every line's headway at stop 472 (8, 9, 10, 12, 15 min) and the 2 min lookback.
+    for (let seconds = 0; seconds < 20 * 60; seconds += 30) {
+      clock = base + seconds * 1000;
+      advanceMonotonicClock();
+      const rows = boardDepartures(await fetchStopBoard('gtt:472'));
+      const label = new Date(clock).toISOString();
+      assert.ok(rows.some(row => row.state === 'predicted'), `missing predicted row at ${label}`);
+      assert.ok(rows.some(row => row.state === 'scheduled'), `missing scheduled row at ${label}`);
+      assert.ok(rows.some(row => row.state === 'cancelled'), `missing cancelled row at ${label}`);
+    }
+  } finally {
+    Date.now = realNow;
+    restore();
+    await timed.close();
+  }
+});
+
 test('MATO plan failures become the app’s journey errors', async () => {
   const cases = [['empty', 'unavailable', /Nessun viaggio trovato/], ['error', 'unavailable', /HTTP 500/], ['graphql-error', 'unavailable', /MATO non riesce/],
     ['malformed', 'invalid', /non validi/]] as const;
@@ -345,8 +371,8 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.deepEqual(requests.map(entry => [entry.provider, entry.method, entry.path, entry.query]), [['overpass', 'POST', '/api/interpreter', ''], ['torino5t', 'GET', '/get_access_control', ''],
     ['mato', 'POST', '/routing/v1/routers/mat/index/graphql', '']]);
   assert.deepEqual([requests[2]!.operations, requests[2]!.variables ?? {}], [['stops'], {}], 'the stop list is asked for whole, naming no place');
-  // The bundled list holds GTT's stops; the phone's own copy has every operator's, and nearby stops read it at once.
-  assert.ok(seedStops.stops.every(row => row[0].startsWith('gtt:')) && stopByCode('472'));
+  // The bundled list already includes every non-rail operator in MATO; a refresh adds the marked test stop at once.
+  assert.ok(seedStops.stops.some(row => row[0].startsWith('gtt:')) && seedStops.stops.some(row => !row[0].startsWith('gtt:')) && stopByCode('472'));
   assert.equal(listedStops(), seedStops.stops.length + 1);
   assert.deepEqual(stopsAround({ latitude: TEST_STOP.lat, longitude: TEST_STOP.lon }, 50).map(stop => [stop.id, stop.name, stop.lines]), [[TEST_STOP.gtfsId, TEST_STOP.name, ['QA1']]]);
   assert.notEqual(readPack<StopListPackage>('transit-stops').retrievedAt, seedStops.retrievedAt);
@@ -385,5 +411,32 @@ test('a data refresh replaces the bundled copies only with whole answers, throug
   assert.equal(unreadable.getSnapshot().automatic, false);
   await unreadable.refresh({ manual: true });
   assert.deepEqual([JSON.parse(memory.get(DATA_UPDATES_KEY)!).automatic, JSON.parse(memory.get(DATA_UPDATES_KEY)!).app], [false, 'newer']);
+  discardStoredPacks(['osm-surveillance', 'ztl-gates', 'transit-stops']);
+});
+
+test('leaving the app while the fetched stop list is being read stops the read and keeps the list in use', async () => {
+  const memory = new Map<string, string>();
+  const storage = { async getItem(key: string) { return memory.get(key) ?? null; }, async setItem(key: string, value: string) { memory.set(key, value); } };
+  const clock = Date.parse(readPack<StopListPackage>('transit-stops').retrievedAt) + 30 * 86_400_000;
+  const updates = createDataUpdates(() => clock);
+  await updates.initialize(storage, 'test');
+  const seedStops = readPack<StopListPackage>('transit-stops');
+  scenario({ name: 'normal' });
+  const sent = mock.requests().length;
+  // The list is read a few hundred stops at a time, with a pause after each slice: the app is left at the third.
+  let pauses = 0;
+  const timer = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void, ms?: number) => {
+    if (!ms && mock.requests().slice(sent).some(entry => entry.operations?.includes('stops')) && ++pauses === 3) updates.cancel();
+    return timer(run, ms);
+  }) as typeof setTimeout;
+  try {
+    assert.deepEqual(await updates.refresh({ manual: true }), { 'osm-surveillance': 'updated', 'ztl-gates': 'updated', 'transit-stops': 'skipped' });
+  } finally { globalThis.setTimeout = timer; }
+  assert.equal(pauses, 3, 'no slice was read after the app was left');
+  assert.equal(readPack<StopListPackage>('transit-stops'), seedStops);
+  // Not an answer and not a failed attempt: the next visit asks again.
+  const stored = JSON.parse(memory.get(DATA_UPDATES_KEY)!);
+  assert.deepEqual([stored.checkedAt['transit-stops'], stored.attemptedAt['transit-stops'], stored.checkedAt['ztl-gates']], [undefined, undefined, clock]);
   discardStoredPacks(['osm-surveillance', 'ztl-gates', 'transit-stops']);
 });

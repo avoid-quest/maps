@@ -75,7 +75,7 @@ export function useTransitLookup(text: string | null, center: Coordinate, option
   // metro station ("Marconi metro") wherever they are in town, "Castello" beside places only within a walk.
   const named = !!intent?.named?.words.length;
   const townwide = named && !intent.nearby && (intent.only || intent.named?.mode === 'metro');
-  const area = useAreaStops(!wanted.area ? null : intent?.nearby || !named ? center : mapCenter, townwide ? STATION_SEARCH_RADIUS_METERS : AREA_RADIUS_METERS);
+  const area = useAreaStops(!wanted.area ? null : intent?.nearby || !named ? center : mapCenter, townwide ? STATION_SEARCH_RADIUS_METERS : AREA_RADIUS_METERS, false);
   const retry = useCallback(() => setAttempt(value => value + 1), []);
   const { latitude, longitude } = center;
   const result = useMemo(() => {

@@ -8,6 +8,8 @@ import { gateData, watchData } from "../../services/surveillance";
 import { Notice } from "../../ui";
 import { routeNoticeLines } from "./route-notice-text";
 
+const selectDataRevision = () => dataUpdates.getSnapshot().revision;
+
 /**
  * What the bundled OpenStreetMap extract knows along the planned road route, computed on the
  * device: nothing is sent for it. The geometry is checked once per route; a zone's state follows
@@ -15,7 +17,7 @@ import { routeNoticeLines } from "./route-notice-text";
  */
 export function RouteNoticeList({ route, mode, now }: { route: RoutePlan; mode: Exclude<TravelMode, "transit">; now: number }) {
   const snapshot = useSyncExternalStore(layerPreferences.subscribe, layerPreferences.getSnapshot, layerPreferences.getSnapshot);
-  const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
+  const revision = useSyncExternalStore(dataUpdates.subscribe, selectDataRevision, selectDataRevision);
   const found = useMemo(() => {
     try { return routeNotices(route.geometry, watchData(), gateData().gates); } catch { return null; }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
