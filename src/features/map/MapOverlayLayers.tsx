@@ -8,6 +8,14 @@ import { markerHit } from './map-selection';
 
 const EMPTY = { type: 'FeatureCollection' as const, features: [] };
 const HITBOX = { left: 12, top: 12, right: 12, bottom: 12 };
+// The source component turns an object into text on every render, and a press handler makes it
+// render with the map. Thousands of stops are written out once per copy of the data instead.
+const written = new WeakMap<object, string>();
+function text(shapes: object): string {
+  let value = written.get(shapes);
+  if (value === undefined) written.set(shapes, value = JSON.stringify(shapes));
+  return value;
+}
 
 /**
  * The optional layers (see map-overlays.ts). A source is mounted only while its layer is on, with
@@ -28,7 +36,7 @@ export function MapOverlayLayers({ overlays, colors, scheme, onPress }: {
       const shapes = data[source];
       if (!shapes) return null;
       const pressable = onPress && PRESSABLE_OVERLAYS.includes(source as OverlaySource);
-      return <GeoJSONSource key={source} id={source} data={shapes} {...(pressable ? {
+      return <GeoJSONSource key={source} id={source} data={text(shapes)} {...(pressable ? {
         hitbox: HITBOX,
         onPress: event => {
           event.stopPropagation();
