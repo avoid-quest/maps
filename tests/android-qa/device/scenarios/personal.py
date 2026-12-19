@@ -89,6 +89,26 @@ def layers_switch_persist(ctx):
     app.wait_neutral()
 
 
+@scenario("layers.parking_free_spaces", "layers", "Parcheggi asks 5T once when switched on, shows when the numbers were measured, and a car park opens with its free spaces")
+def parking_free_spaces(ctx):
+    ui, app, mock = ctx.ui, ctx.app, ctx.mock
+    _stop_automatic_updates(ctx)
+    mock.scenario("normal")
+    since = mock.mark()
+    _open_layers(ctx)
+    switch = app.scroll_sheet_to(literal("Parcheggi"), clickable=True)
+    ctx.check(not switch.checked, "Parcheggi is on before the user chose it")
+    mock.assert_not_called("torino5t", since, why="before the layer is switched on")
+    ui.tap(switch)
+    # Switching the layer on is the request, also with automatic updates off.
+    mock.wait_request("torino5t", since, status=200)
+    app.scroll_sheet_to(r"3 parcheggi, posti liberi misurati alle \d\d:\d\d")
+    ctx.check(mock.count("torino5t", since) == 1, "Switching Parcheggi on must ask 5T once")
+    for provider in ("photon", "osrm", "mato", "transitous", "overpass"):
+        mock.assert_not_called(provider, since, why="for the parking layer")
+    app.to_map()
+
+
 @scenario("personal.home_note_list_shortcut", "personal", "A saved place becomes home with a note and a list, and the shortcut plans the route")
 def home_note_list(ctx):
     ui, app = ctx.ui, ctx.app

@@ -13,6 +13,17 @@ const data = (name: string) => JSON.parse(readFileSync(join(__dirname, '../../..
 /** A public point in Piazza Castello, Turin. */
 export const TEST_CAMERA = { id: 9_000_000_001, lat: 45.07095, lon: 7.68525, name: 'Telecamera di prova' };
 export const TEST_GATE = { id: '999', name: 'Varco di prova', lat: 45.0703, lon: 7.6861 };
+/** Turin's parking feed: two measured car parks and one the source reports no count for, measured in the five minutes before now. */
+export function parkingFeed(now: number): string {
+  const end = Math.floor(now / 300_000) * 300_000;
+  const iso = (at: number) => new Date(at).toISOString();
+  return `<?xml version="1.0" encoding="utf-8" ?><traffic_data xmlns="https://simone.5t.torino.it/ns/traffic_data.xsd" datatype="misura" source="5T" generation_time="${iso(now)}" start_time="${iso(end - 300_000)}" end_time="${iso(end)}">`
+    + '<location_reference><tmc_info tabcd="1" cid="25"/></location_reference>'
+    + '<PK_data Name="BODONI" ID="2" status="1" Total="460" Free="12" tendence="1" lat="45.063553" lng="7.683574"/>'
+    + '<PK_data Name="BOLZANO" ID="3" status="1" Total="858" Free="480" tendence="-1" lat="45.072478" lng="7.667162"/>'
+    + '<PK_data Name="RACCONIGI" ID="17" status="0" Total="100" tendence="1" lat="45.069825" lng="7.646689"/></traffic_data>';
+}
+
 /** A stop of another operator than GTT, in the Pellerina park: the bundled list does not have it, a phone's own refresh does. */
 export const TEST_STOP = { gtfsId: '4:999001', code: '999001', name: 'COLLAUDO', lat: 45.0865, lon: 7.64 };
 const VEHICLE = { metro: 'SUBWAY', tram: 'TRAM', bus: 'BUS', rail: 'RAIL' } as const;

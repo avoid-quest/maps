@@ -34,6 +34,7 @@ function control(props) {
   return null;
 }
 mock.module('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   StyleSheet: {},
   useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
   Platform: { OS: 'android' }, Switch: noop, ActivityIndicator: noop, Keyboard: { dismiss: noop, isVisible: () => false },

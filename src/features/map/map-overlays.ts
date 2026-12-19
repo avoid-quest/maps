@@ -12,16 +12,20 @@ import type { MapCoordinate } from './MapCanvas.types';
 
 /** A saved place drawn on the map whatever task is open. The label is the private name when there is one. */
 export interface SavedPin { id: string; coordinate: MapCoordinate; icon: 'saved' | 'home' | 'work'; label: string }
-/** Which optional layers the map draws. Everything comes from data already on the device. */
+/** A car park with its free spaces as the label ("?" when the source reports none). */
+export interface ParkingPin { id: string; coordinate: MapCoordinate; label: string }
+/** Which optional layers the map draws. Everything comes from data already on the device, except the car parks' free spaces. */
 export interface MapOverlays {
   saved: readonly SavedPin[];
+  /** Empty while the Parcheggi layer is off or has no answer yet. */
+  parking: readonly ParkingPin[];
   stops: boolean; water: boolean; toilets: boolean; zones: boolean; enforcement: boolean; cameras: boolean; sites: boolean; cycleways: boolean;
   /** The states of the bundled zones, in order: a change relabels their outlines. */
   zoneStates: string;
   /** The copy of the refreshable data in use: a refresh on the phone redraws the layers. */
   revision: number;
 }
-export type OverlaySource = 'overlay-saved' | 'overlay-stops' | 'overlay-water' | 'overlay-toilets' | 'overlay-zone-lines' | 'overlay-zone-gates' | 'overlay-enforcement' | 'overlay-cameras' | 'overlay-sites';
+export type OverlaySource = 'overlay-saved' | 'overlay-parking' | 'overlay-stops' | 'overlay-water' | 'overlay-toilets' | 'overlay-zone-lines' | 'overlay-zone-gates' | 'overlay-enforcement' | 'overlay-cameras' | 'overlay-sites';
 
 /** App layers stay below the planned route and the task pins. */
 export const OVERLAY_BEFORE = 'journey-casing';
@@ -36,6 +40,10 @@ const point = (id: string, coordinates: MapCoordinate, properties: Record<string
 
 export function savedPoints(pins: readonly SavedPin[]): FeatureCollection<Point> {
   return collection(pins.map(pin => point(pin.id, pin.coordinate, { icon: pin.icon, label: pin.label })));
+}
+
+export function parkingPoints(pins: readonly ParkingPin[]): FeatureCollection<Point> {
+  return collection(pins.map(pin => point(pin.id, pin.coordinate, { label: pin.label })));
 }
 
 const facilities = new Map<string, FeatureCollection<Point>>();
@@ -203,6 +211,17 @@ export function overlayLayers(colors: MapColors, scheme: ColorScheme): Record<ty
         paint: label,
       },
     ],
+    'overlay-parking': [
+      {
+        id: 'overlay-parking-icon', type: 'symbol', source: 'overlay-parking', minzoom: 10.5,
+        layout: {
+          'icon-image': `parking-${scheme}`, 'icon-size': ['interpolate', ['linear'], ['zoom'], 10.5, 0.6, 14, 0.9] as never, 'icon-allow-overlap': true, 'icon-ignore-placement': true,
+          'text-field': ['step', ['zoom'], '', 12, ['get', 'label']] as never, 'text-font': ['Noto Sans Bold'], 'text-size': 12, 'text-anchor': 'top', 'text-offset': [0, 1.05],
+          'text-allow-overlap': true, 'text-ignore-placement': true,
+        },
+        paint: label,
+      },
+    ],
     'overlay-water': [facilityLayer('overlay-water', 'water', scheme)],
     'overlay-toilets': [facilityLayer('overlay-toilets', 'toilets', scheme)],
     'overlay-saved': [
@@ -233,9 +252,10 @@ export function overlayData(overlays: MapOverlays) {
     'overlay-enforcement': overlays.enforcement ? enforcementPoints() : undefined, 'overlay-sites': overlays.sites ? sitePoints() : undefined,
     'overlay-stops': overlays.stops ? stopPoints() : undefined,
     'overlay-water': overlays.water ? facilityPoints('drinking_water') : undefined, 'overlay-toilets': overlays.toilets ? facilityPoints('toilets') : undefined,
+    'overlay-parking': overlays.parking.length ? parkingPoints(overlays.parking) : undefined,
     'overlay-saved': overlays.saved.length ? savedPoints(overlays.saved) : undefined,
   } as const;
 }
-export const OVERLAY_ORDER = ['overlay-zone-areas', 'overlay-zone-lines', 'overlay-zone-gates', 'overlay-camera-views', 'overlay-cameras', 'overlay-enforcement', 'overlay-sites', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-saved'] as const;
+export const OVERLAY_ORDER = ['overlay-zone-areas', 'overlay-zone-lines', 'overlay-zone-gates', 'overlay-camera-views', 'overlay-cameras', 'overlay-enforcement', 'overlay-sites', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-parking', 'overlay-saved'] as const;
 /** Sources whose features open a sheet. Zone fills and camera wedges only decorate. */
-export const PRESSABLE_OVERLAYS: readonly OverlaySource[] = ['overlay-zone-lines', 'overlay-zone-gates', 'overlay-cameras', 'overlay-enforcement', 'overlay-sites', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-saved'];
+export const PRESSABLE_OVERLAYS: readonly OverlaySource[] = ['overlay-zone-lines', 'overlay-zone-gates', 'overlay-cameras', 'overlay-enforcement', 'overlay-sites', 'overlay-stops', 'overlay-water', 'overlay-toilets', 'overlay-parking', 'overlay-saved'];

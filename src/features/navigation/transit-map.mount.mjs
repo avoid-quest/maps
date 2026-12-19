@@ -45,6 +45,7 @@ let route = {
 };
 let tasks, transit, sheet;
 mock.module('react-native', () => ({
+  AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
   AccessibilityInfo: { addEventListener: () => ({ remove() {} }), isReduceMotionEnabled: async () => false },
   View, Image: noop, ActivityIndicator: noop, Keyboard: { dismiss: noop }, Alert: {}, StyleSheet: { create: styles => styles },
   useWindowDimensions: () => ({ width: 360, fontScale: 1 }),

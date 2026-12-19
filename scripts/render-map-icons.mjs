@@ -61,6 +61,8 @@ const icons = {
   // A speed-limit road sign: a thick ring with an empty 17.6 dp centre; the app draws the limit
   // as map text on top.
   speed: ({ ink, edge }) => disc(edge, ink, 3.2),
+  // The letter "P" as a stroked path: a monitored car park. The free spaces are drawn as map text below it.
+  parking: plain(g => line('M13.4 21.6 V10.6 H16.6 A3.3 3.3 0 0 1 16.6 17.2 H13.4', g, 2.3)),
   // A shield: police and other law-enforcement offices.
   police: plain(g => solid('M16 9.6 L21 11.4 V15.6 C21 18.8 19 21.1 16 22.4 C13 21.1 11 18.8 11 15.6 V11.4 Z', g, 1.4)),
   // A five-pointed star: military areas and buildings.

@@ -4,7 +4,7 @@ import { GraphQLError, type Field } from './graphql';
 import { matoArea, parseMatoRequest, resolveMato } from './mato';
 import { parseRoutePath, osrmRoute } from './osrm';
 import { recordedRoute } from '../gps/recorded-routes';
-import { accessControlFeed, overpassExport } from './datasets';
+import { accessControlFeed, overpassExport, parkingFeed } from './datasets';
 import { photonSearch } from './photon';
 import { NORMAL, PRESETS, PROVIDER_MODES, resolveScenario, type Modes, type Scenario, type ScenarioRequest } from './scenarios';
 import { transitous } from './transitous';
@@ -148,6 +148,7 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
         return { reply: json(200, overpassExport(now(), modes.datasets === 'partial')), mode: modes.datasets };
       }
       case 'torino5t': {
+        if (path === '/get_pk') return { reply: { status: 200, body: parkingFeed(now()), type: 'application/xml' }, mode: modes.datasets };
         if (path !== '/get_access_control') return { reply: json(404, { message: 'Not found' }), mode: modes.datasets };
         return { reply: { status: 200, body: accessControlFeed(now(), modes.datasets === 'partial'), type: 'application/xml' }, mode: modes.datasets };
       }

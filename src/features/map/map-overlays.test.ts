@@ -7,7 +7,7 @@ import { watchData } from '../../services/surveillance';
 import { mapColorsFor, mapStyleFor } from '../../theme/map-style';
 import { CYCLEWAY_LAYER, OVERLAY_BEFORE, OVERLAY_ORDER, overlayData, overlayLayers, PRESSABLE_OVERLAYS, VIEW_METERS, zoneStates, type MapOverlays } from './map-overlays';
 
-const off: MapOverlays = { saved: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
+const off: MapOverlays = { saved: [], parking: [], stops: false, water: false, toilets: false, zones: false, enforcement: false, cameras: false, sites: false, cycleways: false, zoneStates: '', revision: 0 };
 
 test('a hidden layer reads no data, and each layer reads only its own pack', () => {
   // Other test files share this process and may have read packs already: compare with the start.
@@ -33,6 +33,13 @@ test('the stops layer draws every listed stop once, with the code printed at the
   assert.equal(stops.features.find(feature => feature.properties!.id === 'stop:gtt:8224')?.properties!.label, 'M', 'a metro station has no public code');
   assert.ok(PRESSABLE_OVERLAYS.includes('overlay-stops'));
   assert.equal(overlayData({ ...off, stops: true })['overlay-stops'], stops);
+});
+
+test('car parks are drawn only from an answer in hand, labelled with their free spaces', () => {
+  assert.equal(overlayData(off)['overlay-parking'], undefined);
+  const parking = overlayData({ ...off, parking: [{ id: 'parking:5t:2', coordinate: [7.6836, 45.0636], label: '12' }, { id: 'parking:5t:17', coordinate: [7.6467, 45.0698], label: '?' }] })['overlay-parking']!;
+  assert.deepEqual(parking.features.map(feature => feature.properties), [{ id: 'parking:5t:2', label: '12' }, { id: 'parking:5t:17', label: '?' }]);
+  assert.ok(PRESSABLE_OVERLAYS.includes('overlay-parking'));
 });
 
 test('police, military and prison sites are one badge each, named when the map names them', () => {

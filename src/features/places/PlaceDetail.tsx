@@ -27,6 +27,8 @@ import { coordinateText, openStreetMapUrl, placeShareText } from "./place-sharin
 import { nearbyBoards, wantsNearbyBoards } from "./nearby-boards";
 import { useAreaStops } from "../transit/useAreaStops";
 import { facilityAccess, facilityFee, facilityNote } from "./amenities";
+import { isParkingPlace } from "../../services/parking";
+import { ParkingStatus } from "./ParkingStatus";
 import { usePlacesContext } from "./usePlaces";
 import { useReviewedPlace } from "./useReviewedPlace";
 import { PinNameButton } from "./PinNameButton";
@@ -171,6 +173,7 @@ export function PlaceDetail({ place, fullName }: { place: Place; fullName: boole
       ) : null}
       <SheetDetails collapsed={peek}>
         {saved && !addressToCheck ? <SavedNotes id={place.id} /> : null}
+        {isParkingPlace(place) ? <ParkingStatus place={place} /> : null}
         {station ? <ListRow icon="train-outline" title="Partenze e arrivi" subtitle={station.name} onPress={() => openStation(station)} /> : !addressToCheck ? <NearbyDepartures place={place} /> : null}
         {message ? <Text className="px-4 py-2 text-sm leading-5 text-secondary">{message}</Text> : null}
         {website ? <ListRow kind="external" icon="globe-outline" title={websiteAction(website)} subtitle={websiteLabel(website)} subtitleLines={1} onPress={() => openLink(website)} /> : null}
