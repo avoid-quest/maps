@@ -7,7 +7,12 @@ import { roundedArea } from "../../services/mato-transit";
 import { transitCache } from "../../services/transit-cache";
 import { stopAsPlace } from "../../services/transit-search";
 import { matchJourneyStop } from "../../services/transit-stop-matching";
-import { useMemo } from "react";
+import { dataUpdates } from "../../services/data-updates";
+import { layerPreferences } from "../../services/layer-preferences";
+import { osmFacility } from "../../services/osm-venues";
+import { ROLE_LABELS } from "../../services/pin-names";
+import { watchData, watchFeature, watchPlace } from "../../services/surveillance";
+import { useMemo, useSyncExternalStore } from "react";
 import { View } from "react-native";
 import { toCoordinate, toMapCoordinate } from "../map/coordinates";
 import MapCanvas from "../map/MapCanvas";
@@ -15,6 +20,7 @@ import type { MapCompass } from "../map/map-compass";
 import type { MapCoordinate, MapMarker, MapRoute, MapScreenPoint } from "../map/MapCanvas.types";
 import { matchingStop, stopLabel } from "../map/map-selection";
 import { placeMarker, resultMarkers, stopMarker, taskMarkers } from "../map/map-layers";
+import { zoneStates, type MapOverlays, type OverlaySource, type SavedPin } from "../map/map-overlays";
 import { placeResultFrame, plannerCoversPoint, resultFrameBounds } from "../map/map-presentation";
 import { searchMapStops, searchRows } from "../search/search-rows";
 import { useMapContext } from "../map/useMapModel";
@@ -32,6 +38,7 @@ import { savedSections } from "../transit/saved-travel-panel";
 import { boardStop, detailKey, mapEndpoint, plannerInFront, rootTab, selectedPlace, selectedStation, topTask } from "./task-model";
 import { useTaskState } from "./useTaskModel";
 import { useSheet } from "./sheet";
+import { useNow } from "./useNow";
 import { useTheme } from "../../theme";
 
 /** The one mounted map: task pins, planning or guidance route, and camera intent. */
@@ -151,6 +158,44 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
     } else if (stop) transit.openStop(stop);
     else places.openPlace(place.amenity?.unnamed ? place : enrichMapPlace(place));
   }
+  // Optional layers: the user's places and what the bundled OpenStreetMap extracts know.
+  const { layers } = useSyncExternalStore(layerPreferences.subscribe, layerPreferences.getSnapshot, layerPreferences.getSnapshot);
+  // A copy refreshed on the phone redraws the layers built from the previous one.
+  const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
+  const now = useNow();
+  const zoneKey = useMemo(() => {
+    if (!layers.zones) return "";
+    try { return zoneStates(watchData().zones, new Date(now)); } catch { return ""; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the data read inside.
+  }, [layers.zones, now, revision]);
+  const savedPins = useMemo<SavedPin[]>(() => {
+    // The Salvati list already pins them as its results.
+    if (!layers.saved || saved === "places") return [];
+    const shown = new Set(markers.map(marker => marker.id));
+    return places.saved.filter(place => !disputedPin(place) && !shown.has(place.id)).map(place => {
+      const role = places.notes?.get(place.id)?.role;
+      return {
+        id: place.id, coordinate: toMapCoordinate(place.coordinate), icon: role ?? "saved",
+        label: places.pinNames?.get(place.id) ?? (role ? ROLE_LABELS[role] : place.name),
+      };
+    });
+  }, [layers.saved, saved, markers, places.saved, places.notes, places.pinNames]);
+  const overlays = useMemo<MapOverlays | null>(() => navigating ? null : {
+    saved: savedPins, water: layers.water, toilets: layers.toilets, zones: layers.zones, enforcement: layers.enforcement,
+    cameras: layers.cameras, cycleways: layers.cycleways, zoneStates: zoneKey, revision,
+  }, [navigating, savedPins, layers, zoneKey, revision]);
+  function pressOverlay(source: OverlaySource, id: string, at: MapCoordinate) {
+    if (source === "overlay-saved") {
+      const place = places.saved.find(item => item.id === id);
+      if (place) places.openPlace(place);
+    } else if (source === "overlay-water" || source === "overlay-toilets") {
+      const place = osmFacility(id);
+      if (place) places.openPlace(place);
+    } else {
+      const feature = watchFeature(id);
+      if (feature) places.openPlace(watchPlace(feature, feature.kind === "zone" ? toCoordinate(at) : undefined));
+    }
+  }
   // Road guidance: the app-controlled first-person camera; the map never follows on its own.
   const guidance = useGuidanceCamera({ snapshot: navigation.snapshot, camera, viewport: guidanceViewport, active: navigating, transitPlan: navigation.transitPlan });
   useGuidanceTrace(navigation.snapshot, guidance);
@@ -165,6 +210,9 @@ export function AppMap({ height, compass, covered, padding, originAbove, attribu
         selectedMarkerId={navigating ? guidance?.endpoints?.selected ?? target?.id : step ? "route:step" : board?.id ?? (station ? `rail:${station.key}` : selected?.id)}
         userLocation={navigating ? !guidance && navigation.snapshot.location ? toMapCoordinate(navigation.snapshot.location) : null : location.usableForDistances && location.coordinate ? toMapCoordinate(location.coordinate) : null}
         guidance={guidance}
+        overlays={overlays}
+        // A planner, an endpoint choice and settings own map taps: layer symbols then let them through.
+        onPressOverlay={selectable ? pressOverlay : undefined}
         route={navigating ? navRoute : routeGeometry}
         routeFitKey={navigating ? undefined : planner.fitKey}
         routeUnavailable={!navigating && !routeGeometry && (!!planner.routes.error || !!route)}

@@ -2,5 +2,5 @@
 
 from . import (  # noqa: F401
     launch, map, search, places, directions, location, reliability, transit, lifecycle, layout, appearance,
-    links, history, guidance, pending,
+    links, history, guidance, personal, pending,
 )

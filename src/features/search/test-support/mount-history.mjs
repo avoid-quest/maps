@@ -22,6 +22,7 @@ function button({ label, accessibilityLabel, onPress, onValueChange, disabled, c
 }
 mock.module('react-native', () => ({
   ActivityIndicator: empty, Pressable: button, ScrollView: container, Switch: button, TextInput: empty, View: container,
+  Keyboard: { dismiss: () => { keyboardClosed++; } },
   useWindowDimensions: () => ({ width: 360, fontScale: 1, scale: 2 }),
 }));
 mock.module('../../../theme', () => ({ useThemeColors: () => ({}) }));
@@ -34,7 +35,10 @@ mock.module('../../../ui', () => ({
 }));
 const opened = [];
 let accepted = true, term;
-const places = { saved: [], isSaved: () => false, openPlace: place => opened.push(['place', place.id]) };
+const places = { saved: [], roles: {}, isSaved: () => false, openPlace: place => opened.push(['place', place.id]) };
+const reported = [];
+let keyboardClosed = 0;
+const transit = { savedTravel: { stops: [] }, openStop: (value, line) => opened.push(line ? ['stop', value.id, line] : ['stop', value.id]) };
 const task = { editing: 'destination', origin: { ready: false }, destination: address };
 const planner = {
   task, editor: { text: '' }, savedTravel: { stops: [] },
@@ -57,7 +61,8 @@ mock.module('../../places/PlaceRow', () => ({
 mock.module('../../map/useDistanceReference', () => ({ useDistanceReference: () => ({ kind: 'map', coordinate: center }) }));
 mock.module('../../map/useMapModel', () => ({ useMapContext: () => ({ camera: { viewport: () => center } }) }));
 mock.module('../../planner/usePlanner', () => ({ usePlannerContext: () => planner }));
-mock.module('../../transit/useTransit', () => ({ useTransitContext: () => ({ openStop: value => opened.push(['stop', value.id]) }) }));
+mock.module('../../transit/useTransit', () => ({ useTransitContext: () => transit }));
+mock.module('../../app/feedback', () => ({ useFeedback: () => ({ report: text => reported.push(text) }) }));
 mock.module('../../transit/StopRow', () => ({ StopRow: empty }));
 mock.module('../../app/useShellActions', () => ({ useShellActions: () => ({}) }));
 mock.module('../useSearch', () => ({ useSearchContext: () => search }));
@@ -107,6 +112,20 @@ for (const row of rows) await tap(row);
 assert.deepEqual(opened.splice(0), [['category', 'ristoranti'], ['place', address.id], ['route', museum.id], ['stop', 'gtt:472'], ['query', 'pizzeria']]);
 assert.ok(!controls.has(address.id) && !controls.has(museum.id), 'saved shortcuts do not repeat recent entries');
 assert.ok(!controls.has(disputed.id), 'a disputed pin stays in Salvati only');
+
+// The user's own shortcuts: an unset role says how to set it, a set one plans the
+// route in one tap, and a saved stop opens its board with the saved line.
+await tap('Casa');
+assert.match(reported.splice(0)[0], /Per impostare Casa/);
+assert.equal(keyboardClosed, 1, 'the hint is not left hidden behind the keyboard');
+assert.deepEqual(opened.splice(0), []);
+places.roles = { home: museum };
+transit.savedTravel = { stops: [{ current: stop, line: '4' }] };
+await mount(SearchHome);
+await tap('Casa');
+await tap('Porta Nuova · 4');
+assert.deepEqual(opened.splice(0), [['route', museum.id], ['stop', 'gtt:472', '4']]);
+assert.deepEqual(reported, []);
 
 term = 'pizz';
 await mount(SearchResults);

@@ -1,0 +1,77 @@
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { View } from "react-native";
+import { utilities } from "../../data/osm-manifest.json";
+import { dataUpdates } from "../../services/data-updates";
+import { layerPreferences, type MapLayerId } from "../../services/layer-preferences";
+import { dataDates, gateData, gateFreshness, watchData } from "../../services/surveillance";
+import { Button, Notice } from "../../ui";
+import { Text } from "../../ui/Text";
+import { useFeedback } from "../app/feedback";
+import { usePlacesContext } from "../places/usePlaces";
+import { PreferenceSwitch } from "../settings/PreferenceSwitch";
+
+const count = (value: number) => value.toLocaleString("it-IT");
+const Group = ({ title }: { title: string }) => <Text accessibilityRole="header" className="px-4 pb-1 pt-4 text-sm font-semibold text-secondary">{title}</Text>;
+
+/**
+ * Livelli: what the map draws besides the basemap and the open task. Every layer comes from data
+ * already on the device, so a switch sends nothing anywhere. Counts say "mappati": the absence of a
+ * symbol is never evidence that nothing is there.
+ */
+export function LayersSheet() {
+  const snapshot = useSyncExternalStore(layerPreferences.subscribe, layerPreferences.getSnapshot, layerPreferences.getSnapshot);
+  const { saved } = usePlacesContext();
+  const { openLink } = useFeedback();
+  const [failed, setFailed] = useState(false);
+  // The extracts are small and read only here and when one of their layers is on. A refresh on the phone shows at once.
+  const { revision } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `revision` stands for the copies read inside.
+  const watch = useMemo(() => { try { return { ...watchData(), gates: gateData().gates.length, dates: dataDates(), source: gateFreshness() }; } catch { return null; } }, [revision]);
+  // Named only while the data in use still lack them: a refresh can bring a newly mapped zone.
+  const mapped = (name: string) => !!watch?.zones.some(zone => zone.city === 'Torino' && zone.name.toLowerCase().includes(name));
+  const absent = [mapped('romana') ? '' : 'Area Romana', mapped('valentino') ? '' : 'ZTL Valentino', 'le strade riservate ai mezzi pubblici'].filter(Boolean);
+  const missing = `A Torino questi dati non coprono ${absent.join(', ')} e le aree pedonali: `;
+  const row = (id: MapLayerId, label: string, status: string) => (
+    <PreferenceSwitch key={id} label={label} status={status} value={snapshot.layers[id]} disabled={!snapshot.ready}
+      onChange={value => { void layerPreferences.setLayer(id, value).then(stored => setFailed(!stored)); }} />
+  );
+  return (
+    <View className="pb-6">
+      <Group title="I tuoi luoghi" />
+      <View className="gap-2 px-4">
+        {row("saved", "Luoghi salvati", saved.length ? `${count(saved.length)} sulla mappa, con il nome che hai dato` : "Compaiono qui quando salvi un luogo")}
+      </View>
+      <Group title="In giro" />
+      <View className="gap-2 px-4">
+        {row("water", "Fontanelle", `${count(utilities.drinking_water.total)} punti d’acqua potabile mappati`)}
+        {row("toilets", "Bagni pubblici", `${count(utilities.toilets.total)} mappati`)}
+        {row("cycleways", "Piste ciclabili", "Percorsi riservati alle bici; le corsie su strada non sono distinte")}
+      </View>
+      <Group title="In auto" />
+      <View className="gap-2 px-4">
+        {row("zones", "ZTL", watch ? `${count(watch.counts.zones)} zone mappate su OpenStreetMap e ${count(watch.gates)} varchi con telecamera pubblicati dal Comune` : "Dati non disponibili")}
+        {row("enforcement", "Autovelox e semafori", watch ? `${count(watch.counts.speed)} autovelox e ${count(watch.counts.redLight)} controlli al semaforo mappati` : "Dati non disponibili")}
+      </View>
+      <Group title="Sorveglianza" />
+      <View className="gap-2 px-4">
+        {row("cameras", "Telecamere", watch ? `${count(watch.counts.cameras)} telecamere e ${count(watch.counts.plateReaders)} lettori di targhe mappati` : "Dati non disponibili")}
+      </View>
+      {failed ? <View className="px-4 pt-3"><Notice tone="danger" text="Scelta non salvata: vale solo fino alla chiusura dell’app." /></View> : null}
+      <View className="gap-2 px-4 pt-5">
+        <Text className="text-sm leading-5 text-secondary">
+          Telecamere, controlli e zone sono dati OpenStreetMap raccolti da volontari{watch ? `, aggiornati al ${watch.dates.extract}` : ""}: sono incompleti. Dove non vedi simboli possono esserci telecamere, controlli o divieti non mappati. Per ZTL e limiti valgono sempre i cartelli.
+        </Text>
+        {watch ? <Text className="text-sm leading-5 text-secondary">Varchi ZTL. {watch.source}</Text> : null}
+        <Text className="text-sm leading-5 text-secondary">
+          {missing}l’app non può dire che un percorso sia libero da ZTL o telecamere.
+        </Text>
+        <Text className="text-sm leading-5 text-secondary">
+          Il settore davanti a una telecamera indica solo la direzione mappata: portata e ampiezza non sono note. I livelli usano dati già sul dispositivo e non inviano nulla.
+        </Text>
+        <View className="items-start">
+          <Button variant="quiet" role="link" icon="open-outline" onPress={() => openLink("https://www.openstreetmap.org/fixthemap")}>Correggi o aggiungi su OpenStreetMap</Button>
+        </View>
+      </View>
+    </View>
+  );
+}

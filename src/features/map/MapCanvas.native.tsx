@@ -15,13 +15,17 @@ import { BasemapGuidanceAdjustments, GuidanceRouteLayers } from './GuidanceMapLa
 import { guidanceBasemap } from './guidance-basemap';
 import { useGuidanceCameraDriver } from './useGuidanceCameraDriver';
 import { useMapMotion } from './useMapMotion';
+import { MAP_ICONS } from './map-icons';
+import { CyclewayLayer, MapOverlayLayers } from './MapOverlayLayers';
 import { createOrientationReset } from './orientation-reset';
+
+const MAP_IMAGES = { ...GUIDANCE_IMAGES, ...MAP_ICONS };
 
 /**
  * The one native map. An appearance change swaps `mapStyle` and layer paint in place: Map and Camera
  * stay mounted, so the camera, route, markers and position survive a Sistema/Chiaro/Scuro switch.
  */
-export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision, routeFitKey, routeUnavailable, preserveRouteView, routeEndpoints, resultFrame, cameraPadding, attributionTop = 68, attributionLeft = 8, markers = [], selectedMarkerId, route, coverageBounds, userLocation, followLocation, onPressMarker, onMapPress, onDropPin, onPressPlace, selectionKey, onGestureStart, onRegionChanged, onViewChanged, guidance }: MapCanvasProps) {
+export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision, routeFitKey, routeUnavailable, preserveRouteView, routeEndpoints, resultFrame, cameraPadding, attributionTop = 68, attributionLeft = 8, markers = [], selectedMarkerId, route, coverageBounds, userLocation, followLocation, onPressMarker, onMapPress, onDropPin, onPressPlace, selectionKey, onGestureStart, onRegionChanged, onViewChanged, guidance, overlays, onPressOverlay }: MapCanvasProps) {
   const theme = useTheme();
   const map = useRef<MapRef>(null);
   const size = useRef({ width: 412, height: 800 });
@@ -185,12 +189,15 @@ export default function MapCanvas({ compass, center, zoom = 14.5, cameraRevision
         diagnostics.record({ type: 'map', state: 'loaded' });
       }}>
       <Camera ref={camera} initialViewState={{ center, zoom }} />
-      <Images images={GUIDANCE_IMAGES} />
+      <Images images={MAP_IMAGES} />
       {coverage && <GeoJSONSource id="local-coverage" data={coverage}>
         <Layer id="local-coverage-fill" type="fill" paint={paint.coverageFill} />
         <Layer id="local-coverage-line" type="line" paint={paint.coverageLine} />
       </GeoJSONSource>}
       <BasemapGuidanceAdjustments {...guidanceBasemap(guidance)} />
+      <CyclewayLayer visible={!guiding && !!overlays?.cycleways} />
+      {overlays && !guiding && loaded ? <MapOverlayLayers overlays={overlays} colors={theme.map} scheme={theme.scheme}
+        onPress={onPressOverlay ? (source, id, at, point) => { selection.current.revision++; onPressOverlay(source, id, at, point); } : undefined} /> : null}
       {route?.type === 'LineString' && guidance?.route ? <GuidanceRouteLayers route={route} fraction={guidance.route.fraction} arrow={guidance.route.arrow} colors={theme.map} scheme={theme.scheme} /> : null}
       <GeoJSONSource id="journey" data={journey}>
         {lines.map(layer => <Layer key={layer.id} {...layer} beforeId={pins[0]!.id} />)}

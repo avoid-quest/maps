@@ -22,6 +22,8 @@ test('release builds keep the providers they used before the endpoint seam', asy
     fossgis: 'https://routing.openstreetmap.de',
     mato: 'https://mapi.5t.torino.it',
     transitous: 'https://api.transitous.org',
+    overpass: 'https://overpass-api.de',
+    torino5t: 'https://opendata.5t.torino.it',
   });
   assert.equal(matoGraphqlUrl(), 'https://mapi.5t.torino.it/routing/v1/routers/mat/index/graphql');
   assert.equal(roadRouteURL(FROM, TO, 'bicycle'),

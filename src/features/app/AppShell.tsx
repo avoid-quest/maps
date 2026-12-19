@@ -14,7 +14,7 @@ import { NavigationPanel } from "../navigation/NavigationPanel";
 import { TransitFollowPanel } from "../navigation/TransitFollowPanel";
 import { destinationName } from "../navigation/arrival-map";
 import { useNavigationContext } from "../navigation/useNavigation";
-import { PinEditor } from "../places/PinNameButton";
+import { PrivateTextEditor } from "../places/PinNameButton";
 import { usePlacesContext } from "../places/usePlaces";
 import { plannerHalfHeight, plannerLayout } from "../planner/planner-layout";
 import { usePlannerContext } from "../planner/usePlanner";
@@ -63,8 +63,8 @@ export function AppShell() {
   const feedback = useFeedback();
   const shell = useShellActions();
   const planner = usePlannerContext();
-  const { naming } = usePlacesContext();
-  const editingPin = !navigation.visible && naming;
+  const { editing } = usePlacesContext();
+  const editingPin = !navigation.visible && editing;
   const transit = useTransitContext();
   const top = topTask(tasks);
   const panelVisible = sheetVisible(tasks);
@@ -180,6 +180,9 @@ export function AppShell() {
               </View>
             ) : <IconButton floating icon="locate-outline" label="Usa la mia posizione" onPress={() => { void locate(); }} />}
           </View> : null}
+          {mapControls && freeHeight >= 124 ? <View style={{ top: controlsTop + 56 }} className="absolute right-3">
+            <IconButton floating icon="layers-outline" label="Livelli della mappa" active={tasks.settings && tasks.settingsPage === "layers"} onPress={shell.toggleLayers} />
+          </View> : null}
           {message && mapControls && freeHeight > 180 ? <View style={overlayPosition} className="absolute"><Notice tone="caution" text={message} onDismiss={dismissMessage} {...messageAction} /></View> : null}
           {!message && mapControls && areaAction && freeHeight >= 144 ? (
             <View pointerEvents="box-none" style={overlayPosition} className="absolute items-center">
@@ -218,7 +221,7 @@ export function AppShell() {
           )}
         </>}
       </View>
-      {editingPin ? <PinEditor key={editingPin} id={editingPin} height={keyboard.height} /> : null}
+      {editingPin ? <PrivateTextEditor key={`${editingPin.id}:${editingPin.field}`} target={editingPin} height={keyboard.height} /> : null}
     </SafeAreaView>
   );
 }

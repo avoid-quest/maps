@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
 import { Keyboard } from 'react-native';
+import { dataUpdates } from '../../services/data-updates';
 import { LEGACY_CLEANUP_DELAY_MS } from '../../services/legacy-timetable-files';
 import { removeLegacyTimetable } from '../../services/legacy-timetable';
 import { transitous } from '../../services/transitous-runtime';
@@ -19,6 +20,9 @@ import { boardingCheckAt, followBoarding } from '../navigation/transit-follow';
 import { useAreaStops, type AreaStops } from './useAreaStops';
 import { useProviderBoard, type ProviderBoardState } from './useProviderBoard';
 import { useStopBoard, type StopBoardState } from './useStopBoard';
+
+/** A little over the Transitous client's one-minute cache, so each refresh is a new answer. */
+const RAIL_REFRESH_MS = 75_000;
 
 type StationOptions = { fromPlace?: boolean; event?: 'departure' | 'arrival' };
 const NEARBY_LIMIT = 15;
@@ -122,10 +126,13 @@ export function useTransit({ tasks, camera, location, appActive, navigation, ini
     setRailEvent(event);
     requestRail(true);
   }, []);
+  // An open station board follows its trains about once a minute, unless automatic updates are off.
+  const { automatic } = useSyncExternalStore(dataUpdates.subscribe, dataUpdates.getSnapshot, dataUpdates.getSnapshot);
   const railBoard = useProviderBoard({
     identity: railSource ? `${railSource.key}:${railEvent}` : '', enabled: requestedRail && !!railSource && consent.accepted,
     active: !!station && appActive && !navigationVisible && !tasks.state.settings,
     load: signal => transitous.getRailStationBoard(railSource!, { event: railEvent, signal }),
+    intervalMs: automatic ? RAIL_REFRESH_MS : null,
   });
   const following = followBoarding(navigation.snapshot, navigation.transitPlan);
   const followLeg = following?.leg ?? null;

@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { AppSheet, EditingSheet, IconButton, SheetHeader, SheetScrollView, SHRINKING_FILL, type SheetHeights, type SheetSnap } from "../../ui";
 import { placeCategoryLabel } from "../places/category-label";
+import { isWatchPlace } from "../../services/surveillance";
 import { PlaceDetail } from "../places/PlaceDetail";
+import { WatchDetail } from "../places/WatchDetail";
 import { useMapContext } from "../map/useMapModel";
 import { SavedSheet } from "../places/SavedSheet";
 import { usePlacesContext } from "../places/usePlaces";
@@ -52,7 +54,8 @@ function TaskContent({ task, search, now, fullName, bodyHeight, headerBookmark }
       const planner = <PlannerSheet headerBookmark={headerBookmark} task={task} now={now} bodyHeight={bodyHeight} />;
       return task.editing ? planner : <SheetScrollView>{planner}</SheetScrollView>;
     }
-    case "place": return <SheetScrollView><PlaceDetail place={task.place} fullName={fullName} /></SheetScrollView>;
+    case "place": return <SheetScrollView>{isWatchPlace(task.place)
+      ? <WatchDetail place={task.place} fullName={fullName} now={now} /> : <PlaceDetail place={task.place} fullName={fullName} />}</SheetScrollView>;
     case "journeyStop": case "stop": return <SheetScrollView><StopSheet now={now} /></SheetScrollView>;
     case "station": return <SheetScrollView><RailStationSheet station={task.station} now={now} /></SheetScrollView>;
     case "browse": return null;

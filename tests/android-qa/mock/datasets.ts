@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { OverpassExport, SurveillancePackage } from '../../../src/services/surveillance-build';
+import type { ZtlFeedPackage } from '../../../src/services/ztl-feed';
+
+/**
+ * Stand-ins for the two whole-region data sources. Both are rebuilt from the copies bundled with
+ * the app, so an on-device refresh passes the app's "counts did not collapse" check, plus one
+ * marked test object each and a database date of today, so a test can see that the refresh happened.
+ */
+const data = (name: string) => JSON.parse(readFileSync(join(__dirname, '../../../src/data', name), 'utf8')) as unknown;
+/** A public point in Piazza Castello, Turin. */
+export const TEST_CAMERA = { id: 9_000_000_001, lat: 45.07095, lon: 7.68525, name: 'Telecamera di prova' };
+export const TEST_GATE = { id: '999', name: 'Varco di prova', lat: 45.0703, lon: 7.6861 };
+
+export function overpassExport(now: number, partial: boolean): OverpassExport {
+  const bundled = data('osm-surveillance.json') as SurveillancePackage;
+  const timestamp = (day: string | null) => `${day ?? '2026-01-01'}T00:00:00Z`;
+  const nodes: OverpassExport['elements'] = bundled.cameras.map(([id, x, y, plate, type, directions, mount, zone, scope, operator, name, surveyed, edited]) => ({
+    type: 'node', id, lon: x / 1e6, lat: y / 1e6, timestamp: timestamp(edited),
+    tags: {
+      man_made: 'surveillance', ...(plate ? { 'surveillance:type': 'ALPR' } : {}), ...(type ? { 'camera:type': type } : {}),
+      ...(directions ? { 'camera:direction': directions.join(';') } : {}), ...(mount ? { 'camera:mount': mount } : {}),
+      ...(zone ? { 'surveillance:zone': zone } : {}), ...(scope ? { surveillance: scope } : {}), ...(operator ? { operator } : {}),
+      ...(name ? { name } : {}), ...(surveyed ? { 'survey:date': surveyed } : {}),
+    },
+  }));
+  nodes.push({ type: 'node', id: TEST_CAMERA.id, lon: TEST_CAMERA.lon, lat: TEST_CAMERA.lat, timestamp: timestamp(null), tags: { man_made: 'surveillance', 'camera:type': 'fixed', 'camera:direction': '90', name: TEST_CAMERA.name } });
+  for (const [id, x, y, kind, maxspeed, directions, unverified, surveyed, edited] of bundled.enforcement) {
+    nodes.push({
+      type: 'node', id, lon: x / 1e6, lat: y / 1e6, timestamp: timestamp(edited),
+      tags: {
+        ...(kind === 'speed' ? { highway: 'speed_camera', ...(maxspeed ? { maxspeed: String(maxspeed) } : {}) } : { enforcement: 'traffic_signals' }),
+        ...(directions ? { direction: directions.join(';') } : {}), ...(unverified ? { fixme: 'position' } : {}), ...(surveyed ? { 'survey:date': surveyed } : {}),
+      },
+    });
+  }
+  const zones: OverpassExport['elements'] = bundled.zones.map((zone, index) => ({
+    type: 'relation', id: Number(zone.id.split('/')[1]), timestamp: timestamp(zone.edited),
+    tags: {
+      type: 'boundary', boundary: 'limited_traffic_zone', name: zone.name, ...(zone.city ? { alt_name: `ZTL ${zone.city} - ${zone.name.replace(/^ZTL /, '')}` } : {}),
+      ...(zone.access ? { motor_vehicle: zone.access } : {}), ...(zone.conditional ? { 'motor_vehicle:conditional': `${zone.conditional[0]} @ (${zone.conditional[1]})` } : {}),
+      ...Object.fromEntries(zone.exempt.map(name => [name, 'yes'])), ...(zone.note ? { note: zone.note } : {}), ...(zone.website ? { website: zone.website } : {}),
+      ...(zone.checked ? { check_date: zone.checked } : {}),
+    },
+    members: [...zone.outer.map(ring => ['outer', ring] as const), ...zone.inner.map(ring => ['inner', ring] as const)].map(([role, ring], member) => ({
+      type: 'way', ref: 900_000 + index * 100 + member, role, geometry: ring.map(([x, y]) => ({ lon: x / 1e6, lat: y / 1e6 })),
+    })),
+  }));
+  return {
+    osm3s: { timestamp_osm_base: new Date(now).toISOString().replace(/\.\d+Z$/, 'Z') },
+    // A query the public instance cuts short still answers 200: a remark, and whatever it had
+    // collected. Here that is nearly everything, so only the remark tells it from a whole answer.
+    ...(partial ? { remark: 'runtime error: Query timed out in "query" at line 1 after 91 seconds.' } : {}),
+    elements: partial ? [...nodes.slice(0, -40), ...zones] : [...nodes, ...zones],
+  };
+}
+
+export function accessControlFeed(now: number, partial: boolean): string {
+  const bundled = data('ztl-gates.json') as ZtlFeedPackage;
+  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const day = new Date(now).toISOString().slice(0, 10);
+  const zones = bundled.zones.map(zone => {
+    const rows = partial ? zone.gates.slice(0, 3) : [...zone.gates, [TEST_GATE.id, TEST_GATE.name, TEST_GATE.lon * 1e6, TEST_GATE.lat * 1e6, 90] as const];
+    const gates = rows.map(([id, name, x, y, heading]) => `<gate id="${escape(id)}" name="${escape(name)}" type="" lat="${y / 1e6}" lng="${x / 1e6}" heading="${heading ?? ''}"/>`).join(' ');
+    const hours = zone.weekday ? `<weekday start_time="${zone.weekday[0]}:00" end_time="${zone.weekday[1]}:00"/>` : '<weekday/>';
+    return `<ztl id="${escape(zone.id)}" name="${escape(zone.name)}"> <polyline/> <gates> ${gates} </gates> <access_policy> <time_policy> <day_of_week/> ${hours} <day_before_holiday/> <holiday/> </time_policy> </access_policy> </ztl>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?> <access_control_info xmlns="https://simone.5t.torino.it/ns/access_control.xsd" generation_time="${day}T10:00:01Z" start_time="2022-01-01T00:00:00Z" end_time="${Number(day.slice(0, 4)) + 1}-12-31T00:00:00Z" > ${zones.join(' ')} </access_control_info>`;
+}

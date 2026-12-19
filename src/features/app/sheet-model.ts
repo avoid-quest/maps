@@ -60,7 +60,8 @@ export function sheetHeights({ availableHeight, fontScale, peekContent, searchBa
 export function defaultSnap(tasks: TaskState): SheetSnap {
   const top = topTask(tasks);
   switch (top.kind) {
-    case 'settings':
+    // Layer switches show their effect on the map beside them.
+    case 'settings': return top.page === 'layers' ? 'half' : 'full';
     // The operator disclosure or first trains should be reachable in the
     // initial viewport. The map can still be uncovered with one tap.
     case 'station': return 'full';

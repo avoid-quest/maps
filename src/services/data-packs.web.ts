@@ -11,8 +11,24 @@ const packs: Record<DataPack, () => unknown> = {
   'osm-streets': () => require('../data/osm-streets.json'),
   'osm-streets.index': () => require('../data/osm-streets.index.json'),
   'italian-towns': () => require('../data/italian-towns.json'),
+  'osm-surveillance': () => require('../data/osm-surveillance.json'),
+  'ztl-gates': () => require('../data/ztl-gates.json'),
 };
 
+const refreshed = new Map<DataPack, unknown>();
+let revision = 0;
+
 export function readPack<T>(name: DataPack): T {
-  return packs[name]() as T;
+  return (refreshed.get(name) ?? packs[name]()) as T;
 }
+
+/** The browser preview keeps a refreshed copy for the session only. */
+export function storePack(name: DataPack, value: unknown): void {
+  refreshed.set(name, value);
+  revision++;
+}
+export function discardStoredPacks(names: readonly DataPack[]): void {
+  for (const name of names) refreshed.delete(name);
+  revision++;
+}
+export const packRevision = () => revision;

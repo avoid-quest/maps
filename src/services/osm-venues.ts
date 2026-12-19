@@ -97,3 +97,15 @@ function readVenues(): IndexedCatalog {
 
 let bundled: IndexedCatalog | undefined;
 export const osmVenues = () => bundled ??= readVenues();
+
+/**
+ * Points of one public-facility category for a map layer. Reads only that category's rows: the
+ * search catalogue is built on the first search or the first opened facility, never to draw dots.
+ */
+export function osmFacilityPoints(category: 'drinking_water' | 'toilets'): { id: string; longitude: number; latitude: number }[] {
+  const rows = readPack<Package>('osm-pois').categories[`amenity:${category}`] ?? [];
+  return rows.map(row => ({ id: osmId(row[1]), longitude: row[2] / 1e6, latitude: row[3] / 1e6 }));
+}
+
+/** A facility opened from its map symbol, with the same details and sources as a search result. */
+export const osmFacility = (id: string): Place | undefined => osmVenues().materialize(id);

@@ -12,6 +12,7 @@ import { EndpointEditor } from "./EndpointEditor";
 import { JourneyBookmark } from "./JourneyBookmark";
 import { JourneyResults } from "./TransitJourney";
 import { PlannerEndpoints } from "./PlannerEndpoints";
+import { RouteNoticeList } from "./RouteNoticeList";
 import { ManualOrigin } from "./SavedEndpoints";
 import { TransitTimeControl } from "./TransitTimeControl";
 import { journeyDate, journeyTime } from "./journey-presentation";
@@ -89,6 +90,7 @@ function PlannerPreview({ task, now, bodyHeight, headerBookmark }: PlannerSheetP
               <Button icon="list-outline" variant="secondary" onPress={planner.openSteps}>Indicazioni passo per passo</Button>
             ) : null}
             {error ? <Notice tone="danger" text={`${error} Mostro il percorso precedente.`} /> : null}
+            {route.mode !== "transit" ? <RouteNoticeList route={route} mode={route.mode} now={now} /> : null}
             <Disclosure title="Dettagli e fonti">
               <Text className="text-sm leading-5 text-secondary">
                 Consultato il {journeyDate(route.fetchedAt)} alle <Num className="text-sm text-secondary">{journeyTime(route.fetchedAt)}</Num>. {planner.routes.saved || planner.routes.resumed ? "Da aggiornare." : ""}

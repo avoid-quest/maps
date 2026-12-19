@@ -4,6 +4,7 @@ import { GraphQLError, type Field } from './graphql';
 import { matoArea, parseMatoRequest, resolveMato } from './mato';
 import { parseRoutePath, osrmRoute } from './osrm';
 import { recordedRoute } from '../gps/recorded-routes';
+import { accessControlFeed, overpassExport } from './datasets';
 import { photonSearch } from './photon';
 import { NORMAL, PRESETS, PROVIDER_MODES, resolveScenario, type Modes, type Scenario, type ScenarioRequest } from './scenarios';
 import { transitous } from './transitous';
@@ -39,8 +40,8 @@ export interface MockServer {
 
 type Reply = { status: number; body: unknown; type?: string; headers?: Record<string, string> };
 const json = (status: number, body: unknown): Reply => ({ status, body });
-type Upstream = 'photon' | 'osrm' | 'mato' | 'transitous';
-const PROVIDER_PREFIX: Record<string, Upstream> = { photon: 'photon', fossgis: 'osrm', mato: 'mato', transitous: 'transitous' };
+type Upstream = 'photon' | 'osrm' | 'mato' | 'transitous' | 'overpass' | 'torino5t';
+const PROVIDER_PREFIX: Record<string, Upstream> = { photon: 'photon', fossgis: 'osrm', mato: 'mato', transitous: 'transitous', overpass: 'overpass', torino5t: 'torino5t' };
 
 export async function startMockServer(options: MockOptions = {}): Promise<MockServer> {
   const now = options.now ?? Date.now;
@@ -138,6 +139,17 @@ export async function startMockServer(options: MockOptions = {}): Promise<MockSe
       case 'transitous': {
         const result = transitous(path, url.searchParams, now(), modes.transitous);
         return { reply: json(result.status, result.body), mode: modes.transitous };
+      }
+      case 'overpass': {
+        if (path !== '/api/interpreter') return { reply: json(404, { message: 'Not found' }), mode: modes.datasets };
+        if (request.method !== 'POST') return { reply: json(405, { message: 'POST the query as data=' }), mode: modes.datasets };
+        // The query is fixed: answer it only when the app sends one, as the public instance would.
+        if (!new URLSearchParams(await readBody(request)).get('data')?.includes('man_made')) return { reply: json(400, { message: 'Missing query' }), mode: modes.datasets };
+        return { reply: json(200, overpassExport(now(), modes.datasets === 'partial')), mode: modes.datasets };
+      }
+      case 'torino5t': {
+        if (path !== '/get_access_control') return { reply: json(404, { message: 'Not found' }), mode: modes.datasets };
+        return { reply: { status: 200, body: accessControlFeed(now(), modes.datasets === 'partial'), type: 'application/xml' }, mode: modes.datasets };
       }
       case 'mato': {
         if (path !== MATO_PATH) return { reply: json(404, { message: 'Not found' }), mode: 'normal' };

@@ -41,16 +41,19 @@ export interface ProviderBoardState {
 }
 
 /**
- * An explicitly requested online board (Transitous). It never polls: the first request follows the
- * user's action once `enabled`, later ones only the refresh control. The client's cache answers
- * refreshes inside its minimum interval with the same snapshot.
+ * An explicitly requested online board (Transitous). The first request follows the user's action
+ * once `enabled`. With `intervalMs` the board then refreshes at that pace only while it is visible
+ * and the app is in front; without it, later requests follow only the refresh control. The client's
+ * cache answers refreshes inside its minimum interval with the same snapshot.
  */
-export function useProviderBoard({ identity, enabled, active, load }: {
+export function useProviderBoard({ identity, enabled, active, load, intervalMs = null }: {
   /** Stop/station and event; a change discards the shown board. */
   identity: string;
   enabled: boolean;
   active: boolean;
   load: (signal: AbortSignal) => Promise<TransitBoardSnapshot>;
+  /** Null never refreshes on its own. */
+  intervalMs?: number | null;
 }): ProviderBoardState {
   const [state, update] = useReducer(retainedResourceReducer<TransitBoardSnapshot>, emptyResource<TransitBoardSnapshot>());
   const controller = useRef<ActiveRefresh | null>(null);
@@ -59,11 +62,13 @@ export function useProviderBoard({ identity, enabled, active, load }: {
   const activity = useRef(active);
   activity.current = active;
   const key = enabled ? identity : '';
+  const pace = useRef(intervalMs);
+  pace.current = intervalMs;
   useLayoutEffect(() => {
     update({ type: 'identity', identity: key });
     if (!key) return;
     const next = createActiveRefresh<TransitBoardSnapshot>({
-      intervalMs: null,
+      intervalMs: pace.current,
       load: async signal => { const board = await latestLoad.current(signal); return { value: board, fetchedAt: board.retrievedAt }; },
       onSuccess: board => update({ type: 'success', identity: key, data: board }),
       onError: error => update({ type: 'failure', identity: key, error: error instanceof Error ? error.message : 'Orari non disponibili.' }),
@@ -75,6 +80,8 @@ export function useProviderBoard({ identity, enabled, active, load }: {
     next.refresh();
     return () => { next.dispose(); if (controller.current === next) controller.current = null; };
   }, [key]);
+  // The pace can change under an open board: the same controller keeps its state, and no request follows the change.
+  useLayoutEffect(() => { controller.current?.setInterval(intervalMs); }, [intervalMs]);
   useLayoutEffect(() => { controller.current?.setActive(active); }, [active, key]);
   // A request interrupted by leaving the app is repeated on return, once; later ones stay manual.
   const hasData = !!visibleResource(state, key).data;

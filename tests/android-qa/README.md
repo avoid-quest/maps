@@ -14,6 +14,8 @@ Release builds are unchanged: without the build variable every provider keeps it
 | `fossgis` | `https://routing.openstreetmap.de` | `/fossgis/routed-foot/route/v1/driving/…` | Road previews (JavaScript) and Android route requests, Start and rerouting (`RoadRequestCoordinator.kt`) |
 | `mato` | `https://mapi.5t.torino.it` | `/mato/routing/v1/routers/mat/index/graphql` | Journey planning (`plan`), nearby stops, stop boards, stop codes, lines and alerts |
 | `transitous` | `https://api.transitous.org` | `/transitous/api/v6/stoptimes`, `/trip`, `/api/v1/geocode`, `/api/v6/map/stops` | Rail station boards |
+| `overpass` | `https://overpass-api.de` | `/overpass/api/interpreter` (`POST`) | The camera, enforcement and zone extract the phone refreshes |
+| `torino5t` | `https://opendata.5t.torino.it` | `/torino5t/get_access_control` | Turin's ZTL gate file the phone refreshes |
 
 Not routed:
 
@@ -80,6 +82,7 @@ Every non-default `<provider>-<mode>` pair is a preset, for example `photon-slow
 | `stops` | `normal`, `delayed`, `early`, `cancelled`, `no-realtime`, `empty`, `slow`, `hang`, `error`, `graphql-error`, `malformed` |
 | `alerts` | `none`, `active` |
 | `transitous` | `normal`, `empty`, `slow`, `hang`, `error`, `rate-limit`, `not-found` (404), `malformed` |
+| `datasets` | `normal`, `partial` (a 200 with a fraction of the data), `error`, `malformed` |
 
 Combined presets:
 
@@ -128,6 +131,8 @@ Other in-trip times and all headways are fixture choices. Service runs all day, 
   - `cancelled` marks `CANCELED` the next trip of each bus and tram pattern to leave the pattern's first fixture stop.
   - As the live schema declares (`omitCanceled: true` by default for `stoptimesForPatterns` and `stoptimesWithoutPatterns`), cancelled trips are returned only when the query passes `omitCanceled: false`, which the app's board query does. No cancelled trip existed during the live probe, so the server's handling of one was not observed.
 - `alerts-active` serves three alerts, worded as test text, with periods aligned to the hour so they stay the same between polls: a stop alert at stop 472, a line 13 alert and a line 15 alert that starts tomorrow. `Stop.alerts` returns the stop's own alerts by default. `alerts(types: [STOP, ROUTES])` adds the alerts of the lines serving the stop.
+
+**Data refreshes.** `overpass` and `torino5t` answer with the data bundled in the app, rebuilt into each source's own format, plus one marked object each (a camera and a gate in Piazza Castello) and today's date, so a test can see that a refresh took effect. `datasets-partial` answers 200 with a fraction of the data, as a busy public server can; the app must keep the copies in use.
 
 **Transitous.** Station boards for Porta Nuova, Porta Susa and Lingotto, with departures or arrivals (`arriveBy=true`) and a track on every row. Trains due within 90 minutes are `PREDICTED` with a delay of 0–5 minutes. Later trains are `NO_RT_DATA`. In the next clock hour, one train is cancelled and one train's platform changes. Lingotto includes the published "Ciri" spelling, which the app corrects to Ciriè. The former GTT stop fallback (`it-Piemonte-Gruppo-Torinese-Trasporti_<stop_id>`) still answers but the app no longer requests it. `trip`, `geocode` and `map/stops` also answer. An unknown stop returns 404.
 
@@ -212,6 +217,9 @@ The map is drawn by MapLibre outside the accessibility tree, so a few checks rea
 | `appearance` | Android dark theme under Sistema; Scuro stored across a restart |
 | `links` | `geo:` point, labelled point (the sender's label is not trusted) and address query |
 | `history` | record, reopen, remove one, switch off, clear; history across a restart; Impostazioni pages and Back; 2.0× text |
+| `layers` | layers switch on from data on the device with no request, state their coverage limit and stay on after a restart; Back from Livelli returns to the map |
+| `personal` | a saved place becomes home with a note and a list, leads Salvati with a list filter and directions, survives a restart and plans from the search shortcut |
+| `data` | **Aggiorna ora** sends one request to each source, refuses a partial answer, puts the rebuilt data in use and keeps them and the switch across a restart |
 | `guidance` | car guidance on the recorded car route: countdown, north-up toggle, Interrompi releasing the service and location requests; background and resume; every fix lost (silent providers) and recovered; Back asking before stopping |
 
 The guidance scenarios use the GPS replay tools in `tests/android-qa/gps`: the seed-1 car trace from `generate.ts` (cached under `.local/android-qa/traces/`), played in real time as NMEA by `play.py`. They feed the trace's ground truth rather than its error model, because they check guidance states, not filter quality (`analyze.py` measures that). For GPS loss the providers go silent while the car drives on, as through a tunnel, and fixes resume further along the route. Following a transit trip is listed as `pending` and runs only with `--run-pending`.

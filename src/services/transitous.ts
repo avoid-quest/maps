@@ -34,7 +34,7 @@ const TURIN_REGION = { min: '44.9,7.4', max: '45.3,7.95' } as const;
 
 /** Accurate disclosure strings for the UI. Keep in sync with the parameters each request sends. */
 export const TRANSITOUS_PRIVACY_NOTES = {
-  railBoard: 'Per gli orari, inviamo a Transitous (api.transitous.org) il codice della stazione e la scelta tra arrivi e partenze. La tua posizione resta sul dispositivo. Transitous riceve anche indirizzo IP, ora, nome e versione dell’app e conserva questi log fino a 2 giorni.',
+  railBoard: 'Per gli orari, inviamo a Transitous (api.transitous.org) il codice della stazione e la scelta tra arrivi e partenze. La tua posizione resta sul dispositivo. Transitous riceve anche indirizzo IP, ora, nome e versione dell’app e conserva questi log fino a 2 giorni. Il tabellone aperto si aggiorna circa ogni minuto finché lo vedi; puoi spegnere gli aggiornamenti automatici in Impostazioni.',
   tripDetails: 'Le fermate della corsa sono richieste a Transitous (api.transitous.org) inviando solo il codice della corsa selezionata. La tua posizione non viene inviata.',
   stopSearch: 'La ricerca invia a Transitous (api.transitous.org) il testo digitato e un riquadro fisso dell’area di Torino. La tua posizione non viene inviata.',
 } as const;

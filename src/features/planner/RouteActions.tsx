@@ -53,12 +53,15 @@ export function RouteActions({ task, layout, now }: { now: number; task: Planner
   const cancelled = transit && route?.legs.some(leg => leg.timingStatus === "cancelled");
   const day = route && transit ? departureDay(route.departureAt, now) : undefined;
   const archived = (planner.routes.saved || planner.routes.resumed) && !retainedSelection;
+  // A fresh road preview says when you would arrive leaving now. The estimate ignores traffic.
+  const arrival = route && !transit && !archived && !offlineCopy && !error && !routing ? journeyTime(now + route.durationSeconds * 1000) : undefined;
   const status = action.reason && action.kind !== "search" ? action.reason
     : routing && route ? "Aggiornamento…" : offlineCopy ? "Viaggio salvato · da aggiornare" : error && route ? "Aggiornamento non riuscito · percorso precedente"
       : retainedSelection ? "Selezione da aggiornare"
         : planner.routes.saved ? "Viaggio salvato · da aggiornare" : planner.routes.resumed ? "Percorso da aggiornare"
         : changeEndpoint ? "Scegli un altro punto" : error && !route ? routeFailureHint(planner.routes.failureKind)
-        : transit ? (route ? [day, journeyDuration(route.durationSeconds)].filter(Boolean).join(" · ") : "Mezzi pubblici · MATO") : steps ? "Passaggi ›" : "Anteprima";
+        : transit ? (route ? [day, journeyDuration(route.durationSeconds)].filter(Boolean).join(" · ") : "Mezzi pubblici · MATO")
+          : arrival ? `Arrivo ${arrival}${steps ? " ›" : ""}` : steps ? "Passaggi ›" : "Anteprima";
   const options = transit && route ? transitSummary(route, planner.routes.plans.length) : "";
   const lines = transit && route && layout.verticalSummary ? transitLines(route, 8) : "";
   const boarding = lines ? route?.legs.find(leg => leg.transitLeg) : undefined;
@@ -112,7 +115,7 @@ export function RouteActions({ task, layout, now }: { now: number; task: Planner
         ) : <Pressable
           className={layout.stacked && !layout.verticalSummary && !showRefresh ? "min-h-12 min-w-0 flex-1 flex-row items-center justify-between gap-1" : "min-h-12 min-w-0 flex-1 justify-center"}
           accessibilityRole={steps || transit ? "button" : "text"}
-          accessibilityLabel={[`${summary}, ${status}`, options].filter(Boolean).join(", ")}
+          accessibilityLabel={[`${summary}, ${arrival && status.startsWith("Arrivo") ? `arrivo stimato alle ${arrival} senza traffico` : status}`, options].filter(Boolean).join(", ")}
           accessibilityHint={steps ? "Mostra le indicazioni passo per passo" : transit ? "Mostra gli orari e le alternative" : undefined}
           disabled={!steps && !transit}
           onPress={steps ? planner.openSteps : route ? sheet.revealSection : () => sheet.request("full")}

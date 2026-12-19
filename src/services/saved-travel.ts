@@ -4,6 +4,7 @@ import type { Coordinate, RouteIntermediateStop, RouteLeg, RoutePlan, RouteStep,
 import { isMatoId } from './mato-transit';
 import { diagnostics } from './diagnostics';
 import { resolveTransitTime } from './transit-time';
+import { fitsUtf8 } from './utf8';
 
 export const JOURNEY_STORAGE_KEY = '@avoid-maps/saved-journey-v1';
 export const STOPS_STORAGE_KEY = '@avoid-maps/saved-stops-v1';
@@ -104,18 +105,8 @@ function optional<T>(value: unknown, parse: (value: unknown) => T): T | undefine
   return value === undefined ? undefined : parse(value);
 }
 
-/** No TextEncoder dependency: Hermes and the browser use the same UTF-8 storage bound. */
 export function withinBytes(value: string, maximum: number): void {
-  if (value.length > maximum) invalid('too-large');
-  let bytes = 0;
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    if (code < 0x80) bytes++;
-    else if (code < 0x800) bytes += 2;
-    else if (code >= 0xd800 && code <= 0xdbff && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) { bytes += 4; index++; }
-    else bytes += 3;
-    if (bytes > maximum) invalid('too-large');
-  }
+  if (!fitsUtf8(value, maximum)) invalid('too-large');
 }
 function decode(raw: string, maximum: number): Record<string, unknown> {
   withinBytes(raw, maximum);
@@ -484,6 +475,54 @@ export function createSavedTravel(options: StoreOptions = {}) {
       return previous.filter(item => item.id !== id);
     }, false, true),
     clearStops: () => stops.mutate(() => [], true),
+    /** Everything saved, in the encodings the store itself writes and validates, for a backup file. */
+    exportAll(): { stops: SavedStop[]; journeys: string[] } {
+      // An empty list from a store still loading or unreadable would pass for "nothing saved".
+      if (stops.state().status !== 'ready' || journeys.state().status !== 'ready') invalid('not-ready');
+      return { stops: stops.state().value.slice(), journeys: journeys.state().value.map(encodeJourney) };
+    },
+    /**
+     * Adds the stops and journeys of a backup that are not saved yet, each through the store's own
+     * validation. Nothing saved is replaced or removed. What is damaged or does not fit is left out,
+     * and `failed` says so: only an entry already saved is skipped silently.
+     */
+    async importAll(input: { stops?: unknown; journeys?: unknown }): Promise<{ stops: number; journeys: number; failed: boolean }> {
+      const newStops: SavedStop[] = [], newJourneys: SavedJourney[] = [];
+      const listed = (value: unknown) => Array.isArray(value) ? value : [];
+      let damaged = listed(input.stops).length > MAX_SAVED_STOPS || listed(input.journeys).length > MAX_SAVED_JOURNEYS;
+      for (const value of listed(input.stops).slice(0, MAX_SAVED_STOPS)) {
+        try { newStops.push(savedStop(value)); } catch { damaged = true; /* One damaged entry does not stop the rest. */ }
+      }
+      for (const value of listed(input.journeys).slice(0, MAX_SAVED_JOURNEYS)) {
+        try { newJourneys.push(readJourney(text(value, MAX_JOURNEY_BYTES))); } catch { damaged = true; }
+      }
+      let addedStops = 0, addedJourneys = 0, stopsLeft = false, journeysLeft = false;
+      const stopsStored = !newStops.length || await stops.mutate(previous => {
+        const next = previous.slice();
+        addedStops = 0; stopsLeft = false;
+        for (const item of newStops) {
+          if (next.some(other => other.id === item.id)) continue;
+          if (next.length >= MAX_SAVED_STOPS) { stopsLeft = true; continue; }
+          next.push(item); addedStops++;
+        }
+        return next;
+      }, false, true);
+      const journeysStored = !newJourneys.length || await journeys.mutate(previous => {
+        let next = previous.slice();
+        addedJourneys = 0; journeysLeft = false;
+        for (const item of newJourneys) {
+          if (next.some(other => journeyKey(other) === journeyKey(item))) continue;
+          if (next.length >= MAX_SAVED_JOURNEYS) { journeysLeft = true; continue; }
+          try { encodeJourneys([...next, item]); } catch { journeysLeft = true; continue; }
+          next = [...next, item]; addedJourneys++;
+        }
+        return next;
+      }, next => next.length === 0, true);
+      return {
+        stops: stopsStored ? addedStops : 0, journeys: journeysStored ? addedJourneys : 0,
+        failed: !stopsStored || !journeysStored || damaged || stopsLeft || journeysLeft,
+      };
+    },
   };
 }
 
